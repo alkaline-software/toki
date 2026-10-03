@@ -1,8 +1,8 @@
 # MiniCalendar
 
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-EC662F?style=flat&logo=swift&logoColor=white)
-[![macOS](https://img.shields.io/badge/macOS-14.0+-green.svg)](https://github.com/pingfan-hu/MiniCalendar)
-[![Latest Release](https://img.shields.io/github/v/release/pingfan-hu/MiniCalendar)](https://github.com/pingfan-hu/MiniCalendar/releases)
+[![macOS](https://img.shields.io/badge/macOS-14.0+-green.svg)](https://github.com/alkaline-software/MiniCalendar)
+[![Latest Release](https://img.shields.io/github/v/release/alkaline-software/MiniCalendar)](https://github.com/alkaline-software/MiniCalendar/releases)
 
 A free and open-source mini menu bar calendar for macOS with Chinese lunar calendar support.
 
@@ -16,7 +16,7 @@ Event locations with URLs (like Zoom links) open directly in your browser. Navig
 
 ## Installation
 
-Download the latest DMG from the [Releases page](https://github.com/pingfan-hu/MiniCalendar/releases). Drag MiniCalendar to Applications and launch. The app is signed and notarized by Apple.
+Download the latest DMG from the [Releases page](https://github.com/alkaline-software/MiniCalendar/releases). Drag MiniCalendar to Applications and launch. The app is signed and notarized by Apple.
 
 Right-click the menu bar icon to access Settings.
 

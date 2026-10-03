@@ -247,7 +247,7 @@ git push origin v1.X.X
 
 ```bash
 gh release create v1.X.X \
-  --repo pingfan-hu/MiniCalendar \
+  --repo alkaline-software/MiniCalendar \
   --title "v1.X.X" \
   --notes "$(cat <<'EOF'
 ## What's New in v1.X.X
@@ -274,7 +274,7 @@ EOF
 
 ### 3. Verify Release
 ```bash
-gh release view v1.X.X --repo pingfan-hu/MiniCalendar
+gh release view v1.X.X --repo alkaline-software/MiniCalendar
 ```
 
 Expected assets:
@@ -292,7 +292,7 @@ If you need to overwrite an existing release (e.g., fixing a critical bug):
 ### 1. Delete Existing Release and Tag
 ```bash
 # Delete GitHub release
-gh release delete v1.X.X --yes --repo pingfan-hu/MiniCalendar
+gh release delete v1.X.X --yes --repo alkaline-software/MiniCalendar
 
 # Delete local and remote tags
 git tag -d v1.X.X
@@ -426,7 +426,7 @@ xcrun stapler validate dist/MiniCalendar-v1.X.X.dmg
 git push origin main
 git tag v1.X.X
 git push origin v1.X.X
-gh release create v1.X.X --repo pingfan-hu/MiniCalendar --title "v1.X.X" \
+gh release create v1.X.X --repo alkaline-software/MiniCalendar --title "v1.X.X" \
   --notes "Release notes here..." dist/MiniCalendar-v1.X.X.dmg dist/MiniCalendar-v1.X.X.zip
 
 # 9. Clean up

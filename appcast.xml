@@ -2,14 +2,14 @@
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
     <channel>
         <title>MiniCalendar Changelog</title>
-        <link>https://raw.githubusercontent.com/pingfan-hu/MiniCalendar/main/appcast.xml</link>
+        <link>https://raw.githubusercontent.com/alkaline-software/MiniCalendar/main/appcast.xml</link>
         <description>Most recent changes with links to updates.</description>
         <language>en</language>
 
         <!-- Latest release -->
         <item>
             <title>Version 1.6.2</title>
-            <link>https://github.com/pingfan-hu/MiniCalendar/releases/tag/v1.6.2</link>
+            <link>https://github.com/alkaline-software/MiniCalendar/releases/tag/v1.6.2</link>
             <sparkle:version>1.6.2</sparkle:version>
             <sparkle:shortVersionString>1.6.2</sparkle:shortVersionString>
             <description><![CDATA[
@@ -21,7 +21,7 @@
                 </ul>
             ]]></description>
             <pubDate>Tue, 11 Aug 2026 20:14:05 +0000</pubDate>
-            <enclosure url="https://github.com/pingfan-hu/MiniCalendar/releases/download/v1.6.2/MiniCalendar-v1.6.2.zip"
+            <enclosure url="https://github.com/alkaline-software/MiniCalendar/releases/download/v1.6.2/MiniCalendar-v1.6.2.zip"
                        sparkle:version="1.6.2"
                        sparkle:shortVersionString="1.6.2"
                        length="15565276"
@@ -31,7 +31,7 @@
         <!-- Previous release -->
         <item>
             <title>Version 1.6.1</title>
-            <link>https://github.com/pingfan-hu/MiniCalendar/releases/tag/v1.6.1</link>
+            <link>https://github.com/alkaline-software/MiniCalendar/releases/tag/v1.6.1</link>
             <sparkle:version>1.6.1</sparkle:version>
             <sparkle:shortVersionString>1.6.1</sparkle:shortVersionString>
             <description><![CDATA[
@@ -45,7 +45,7 @@
                 </ul>
             ]]></description>
             <pubDate>Fri, 07 Feb 2026 12:00:00 +0800</pubDate>
-            <enclosure url="https://github.com/pingfan-hu/MiniCalendar/releases/download/v1.6.1/MiniCalendar-v1.6.1.zip"
+            <enclosure url="https://github.com/alkaline-software/MiniCalendar/releases/download/v1.6.1/MiniCalendar-v1.6.1.zip"
                        sparkle:version="1.6.1"
                        sparkle:shortVersionString="1.6.1"
                        length="15561502"
@@ -55,7 +55,7 @@
         <!-- Previous release -->
         <item>
             <title>Version 1.6.0</title>
-            <link>https://github.com/pingfan-hu/MiniCalendar/releases/tag/v1.6.0</link>
+            <link>https://github.com/alkaline-software/MiniCalendar/releases/tag/v1.6.0</link>
             <sparkle:version>1.6.0</sparkle:version>
             <sparkle:shortVersionString>1.6.0</sparkle:shortVersionString>
             <description><![CDATA[
@@ -71,7 +71,7 @@
                 </ul>
             ]]></description>
             <pubDate>Sun, 24 Nov 2025 18:30:00 +0800</pubDate>
-            <enclosure url="https://github.com/pingfan-hu/MiniCalendar/releases/download/v1.6.0/MiniCalendar-v1.6.0.zip"
+            <enclosure url="https://github.com/alkaline-software/MiniCalendar/releases/download/v1.6.0/MiniCalendar-v1.6.0.zip"
                        sparkle:version="1.6.0"
                        sparkle:shortVersionString="1.6.0"
                        length="15560145"

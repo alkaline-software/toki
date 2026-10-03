@@ -13,7 +13,7 @@
 	<key>ATSApplicationFontsPath</key>
 	<string>.</string>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/pingfan-hu/MiniCalendar/main/appcast.xml</string>
+	<string>https://raw.githubusercontent.com/alkaline-software/MiniCalendar/main/appcast.xml</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUScheduledCheckInterval</key>

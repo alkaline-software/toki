@@ -62,7 +62,7 @@ struct SettingsAboutView: View {
             .font(.customSize(14))
             .foregroundStyle(.secondary)
 
-            Link(destination: URL(string:"https://github.com/pingfan-hu/MiniCalendar")!) {
+            Link(destination: URL(string:"https://github.com/alkaline-software/MiniCalendar")!) {
                 Image("github-logo")
                     .resizable()
                     .scaledToFit()
