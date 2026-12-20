@@ -44,6 +44,15 @@
     "de": "Erlauben",
     "es": "Permitir"
   },
+  "Allowed": {
+    "zh-Hans": "已允许",
+    "zh-Hant": "已允許",
+    "ja": "許可済み",
+    "ko": "허용됨",
+    "fr": "Autorisé",
+    "de": "Erlaubt",
+    "es": "Permitido"
+  },
   "Amber": {
     "zh-Hans": "琥珀",
     "zh-Hant": "琥珀",
@@ -538,6 +547,15 @@
     "fr": "Pervenche",
     "de": "Immergrün",
     "es": "Pervinca"
+  },
+  "Permissions": {
+    "zh-Hans": "权限",
+    "zh-Hant": "權限",
+    "ja": "アクセス権",
+    "ko": "권한",
+    "fr": "Autorisations",
+    "de": "Berechtigungen",
+    "es": "Permisos"
   },
   "Pin the Window (⌘⇧P)": {
     "zh-Hans": "固定窗口 (⌘⇧P)",

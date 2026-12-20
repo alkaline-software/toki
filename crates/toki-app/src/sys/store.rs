@@ -5,6 +5,8 @@
 //! and the window's never waits. What comes back is plain values
 //! (`toki_core::agenda`); nothing of EventKit's leaves the thread.
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::mpsc;
@@ -14,10 +16,10 @@ use block2::RcBlock;
 use futures::channel::oneshot;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, Bool};
-use objc2::{msg_send, AllocAnyThread as _};
+use objc2::{msg_send, AllocAnyThread as _, Message as _};
 use objc2_app_kit::{NSColor, NSColorSpace};
-use objc2_event_kit::{EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEvent, EKEventStatus, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceFrequency, EKReminder};
-use objc2_foundation::{NSArray, NSDate, NSDateComponentUndefined, NSError, NSNotification, NSNotificationCenter, NSString};
+use objc2_event_kit::{EKAlarm, EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEvent, EKEventStatus, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceFrequency, EKRecurrenceRule, EKReminder};
+use objc2_foundation::{NSArray, NSCopying as _, NSDate, NSDateComponentUndefined, NSDateComponents, NSError, NSNotification, NSNotificationCenter, NSString};
 use toki_core::agenda::{Access, Due, Event, Every, Reminder, Source};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +51,7 @@ impl Store {
         std::thread::Builder::new()
             .name("calendar".into())
             .spawn(move || {
-                let held = Held(unsafe { EKEventStore::init(EKEventStore::alloc()) });
+                let held = Held(unsafe { EKEventStore::init(EKEventStore::alloc()) }, RefCell::default(), RefCell::default());
                 let told = RcBlock::new(move |_: NonNull<NSNotification>| changed());
                 // Kept to the thread's end, which is the app's.
                 let _observer = unsafe { NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(EKEventStoreChangedNotification), Some(&held.0), None, &told) };
@@ -104,8 +106,25 @@ pub fn access(kind: Kind) -> Access {
     }
 }
 
-/// The store, on its own thread.
-pub struct Held(Retained<EKEventStore>);
+/// The store, on its own thread; each repeating reminder ticked off since
+/// the app began as it was, by its identifier; and, for a copy put away
+/// (`Was`), the reminder it was of, which ⌘Z may still ask for by it.
+pub struct Held(Retained<EKEventStore>, RefCell<HashMap<String, Was>>, RefCell<HashMap<String, String>>);
+
+/// A repeating reminder before its tick. The system answers one by moving
+/// the reminder on to its next day, its alarms with it, and leaving a copy
+/// ticked off on the old day, so taking the tick back is putting these back
+/// and the copy away: unticking alone changes nothing.
+struct Was {
+    due: Option<Retained<NSDateComponents>>,
+    start: Option<Retained<NSDateComponents>>,
+    alarms: Option<Retained<NSArray<EKAlarm>>>,
+    rules: Option<Retained<NSArray<EKRecurrenceRule>>>,
+    /// Where the system moved it: elsewhere since, it is left there.
+    moved: Option<Due>,
+    /// What its list held, which the copy was not among.
+    known: HashSet<String>,
+}
 
 impl Held {
     pub fn sources(&self, kind: Kind) -> Vec<Source> {
@@ -170,14 +189,95 @@ impl Held {
         rx.recv_timeout(Duration::from_secs(20)).unwrap_or_default()
     }
 
+    fn reminder(&self, id: &str) -> Result<Retained<EKReminder>, String> {
+        let item = unsafe { self.0.calendarItemWithIdentifier(&NSString::from_str(id)) }.ok_or("the reminder is gone")?;
+        item.downcast::<EKReminder>().map_err(|_| "not a reminder".into())
+    }
+
+    fn save(&self, r: &EKReminder) -> Result<(), String> {
+        unsafe { self.0.saveReminder_commit_error(r, true) }.map_err(|e| e.localizedDescription().to_string())
+    }
+
+    /// The identifiers of the reminders in a reminder's list that `keep` says.
+    fn beside(&self, r: &EKReminder, keep: impl Fn(&EKReminder) -> bool + 'static) -> HashSet<String> {
+        let Some(list) = (unsafe { r.calendar() }) else { return HashSet::new() };
+        let (tx, rx) = mpsc::channel();
+        let found = RcBlock::new(move |all: *mut NSArray<EKReminder>| {
+            let all = unsafe { all.as_ref() };
+            let _ = tx.send(all.map(|l| l.iter().filter(|r| keep(r)).map(|r| unsafe { r.calendarItemIdentifier() }.to_string()).collect()).unwrap_or_default());
+        });
+        unsafe { self.0.fetchRemindersMatchingPredicate_completion(&self.0.predicateForRemindersInCalendars(Some(&NSArray::from_retained_slice(&[list]))), &found) };
+        rx.recv_timeout(Duration::from_secs(20)).unwrap_or_default()
+    }
+
     /// Ticks a reminder off, or takes the tick back.
     pub fn complete(&self, id: &str, done: bool) -> Result<(), String> {
-        let item = unsafe { self.0.calendarItemWithIdentifier(&NSString::from_str(id)) }.ok_or("the reminder is gone")?;
-        let r = item.downcast::<EKReminder>().map_err(|_| "not a reminder")?;
-        unsafe {
-            r.setCompleted(done);
-            self.0.saveReminder_commit_error(&r, true).map_err(|e| e.localizedDescription().to_string())
+        let of = self.2.borrow().get(id).cloned();
+        let id = of.as_deref().unwrap_or(id);
+        let r = self.reminder(id)?;
+        if done && unsafe { r.hasRecurrenceRules() && !r.isCompleted() } {
+            let mut was = unsafe {
+                Was {
+                    due: r.dueDateComponents().map(|c| c.copy()),
+                    start: r.startDateComponents().map(|c| c.copy()),
+                    alarms: r.alarms().map(|all| NSArray::from_retained_slice(&all.iter().map(|a| msg_send![&a, copy]).collect::<Vec<_>>())),
+                    rules: r.recurrenceRules().map(|all| NSArray::from_retained_slice(&all.iter().map(|a| msg_send![&a, copy]).collect::<Vec<_>>())),
+                    moved: None,
+                    known: self.beside(&r, |_| true),
+                }
+            };
+            unsafe { r.setCompleted(true) };
+            self.save(&r)?;
+            was.moved = unsafe { r.dueDateComponents() }.and_then(|c| due(&c));
+            self.1.borrow_mut().insert(id.into(), was);
+            return Ok(());
         }
+        if !done {
+            // The tick may be taken back on the copy too, which is the row
+            // its day shows.
+            let series = if self.1.borrow().contains_key(id) { Some(id.to_string()) } else { self.1.borrow().iter().find(|(of, was)| self.reminder(of).is_ok_and(|of| was.left(&of, &r))).map(|(of, _)| of.clone()) };
+            if let Some((series, was)) = series.and_then(|of| self.1.borrow_mut().remove(&of).map(|was| (of, was))) {
+                let r = self.reminder(&series)?;
+                if unsafe { !r.isCompleted() && r.dueDateComponents().and_then(|c| due(&c)) == was.moved } {
+                    return self.put_back(&r, was);
+                }
+            }
+        }
+        unsafe { r.setCompleted(done) };
+        self.save(&r)
+    }
+
+    /// A repeating reminder back as it was before its tick, and the copy the
+    /// tick left put away: the one thing new in its list since, of its name,
+    /// ticked off and due on its old day. Any doubt and it stays.
+    fn put_back(&self, r: &EKReminder, was: Was) -> Result<(), String> {
+        unsafe {
+            r.setDueDateComponents(was.due.as_deref());
+            r.setStartDateComponents(was.start.as_deref());
+            r.setAlarms(was.alarms.as_deref());
+            r.setRecurrenceRules(was.rules.as_deref());
+        }
+        self.save(r)?;
+        let of = r.retain();
+        let copies = self.beside(r, move |c| was.left(&of, c));
+        if let [id] = &copies.into_iter().collect::<Vec<_>>()[..] {
+            if let Ok(copy) = self.reminder(id) {
+                if unsafe { self.0.removeReminder_commit_error(&copy, true) }.is_ok() {
+                    self.2.borrow_mut().insert(id.clone(), unsafe { r.calendarItemIdentifier() }.to_string());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Was {
+    /// Whether `copy` is what ticking `of` left behind.
+    fn left(&self, of: &EKReminder, copy: &EKReminder) -> bool {
+        let id = unsafe { copy.calendarItemIdentifier() }.to_string();
+        let day = self.due.as_ref().and_then(|c| due(c));
+        let (ticked, on) = unsafe { (copy.isCompleted(), copy.dueDateComponents().and_then(|c| due(&c))) };
+        ticked && on.is_some() && on == day && title(of) == title(copy) && source_id(of) == source_id(copy) && id != unsafe { of.calendarItemIdentifier() }.to_string() && !self.known.contains(&id)
     }
 }
 
@@ -239,17 +339,19 @@ fn source(c: &EKCalendar) -> Source {
     }
 }
 
+/// The day a reminder is due, and the time where it has one.
+fn due(c: &NSDateComponents) -> Option<Due> {
+    let part = |n: isize| (n != NSDateComponentUndefined).then_some(n);
+    Some(Due {
+        year: i32::try_from(part(c.year())?).ok()?,
+        month: u8::try_from(part(c.month())?).ok()?,
+        day: u8::try_from(part(c.day())?).ok()?,
+        time: part(c.hour()).zip(part(c.minute())).map(|(h, m)| (h as u8, m as u8)),
+    })
+}
+
 fn reminder(r: &EKReminder) -> Reminder {
     unsafe {
-        let due = r.dueDateComponents().and_then(|c| {
-            let part = |n: isize| (n != NSDateComponentUndefined).then_some(n);
-            Some(Due {
-                year: i32::try_from(part(c.year())?).ok()?,
-                month: u8::try_from(part(c.month())?).ok()?,
-                day: u8::try_from(part(c.day())?).ok()?,
-                time: part(c.hour()).zip(part(c.minute())).map(|(h, m)| (h as u8, m as u8)),
-            })
-        });
         Reminder {
             id: r.calendarItemIdentifier().to_string(),
             source: source_id(r),
@@ -257,7 +359,7 @@ fn reminder(r: &EKReminder) -> Reminder {
             notes: text(r.notes()),
             url: r.URL().and_then(|u| text(u.absoluteString())),
             priority: r.priority().min(9) as u8,
-            due,
+            due: r.dueDateComponents().and_then(|c| due(&c)),
             repeats: repeats(r),
             done: r.isCompleted(),
         }

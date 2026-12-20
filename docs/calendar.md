@@ -5,6 +5,7 @@ What Toki shows comes from two places: the system's calendars and reminders (`sy
 ## Rules
 
 - **One thread owns the system's store, and the window's never asks it.** A search of events holds its thread until it is done. Everything is asked through `Store::ask`, and nothing of EventKit's leaves that thread.
+- **What the person allowed is in Settings, General, Permissions,** a row for the calendars and one for the reminders, in every state: allowed, not asked yet, or refused, where the button opens System Settings. It is read again each time the window comes in front (`settings.rs`, `permit`). General wears a dot while one is not asked for.
 - **Every build is signed hardened and with `macos/Toki.entitlements`,** the dev build too. A hardened app without the calendar and reminder entitlements is refused with no question shown, and a dev build signed another way would hide it until the release.
 - **An empty list of calendars is never handed to a search.** The system takes it for all of them, so with every calendar hidden nothing is searched (`Held::shown`).
 - **A repeating reminder is another row once it is ticked** (`toki::row_key`): the system moves it on to its next day under the same identifier.
@@ -21,7 +22,9 @@ What Toki shows comes from two places: the system's calendars and reminders (`sy
 
 On a Mac with nine calendars and three lists, a read took about 10 ms.
 
-Ticking was tried on December 20, 2026 on a reminder made for it: made, ticked, unticked and deleted, each step confirmed by a store opened fresh, and the system's notice was heard. A reminder that repeats has not been tried. Ticking one moves it on to its next day, so ⌘Z may not bring the old day back.
+Ticking was tried on December 20, 2026 on reminders made for it and deleted after: one that does not repeat, and one a week with a time, an alarm and an end after five times, each step confirmed by a store opened fresh.
+
+**A tick on a reminder that repeats is taken back by hand.** The system answers the tick by moving the reminder to its next day, its alarm with it and one fewer time left, and leaves a copy ticked off on the old day. Unticking the reminder then does nothing at all. So its day, start, alarms and rules are kept before the tick (`store::Was`), and ⌘Z puts them back and deletes the copy: the one thing new in its list since, of its name, ticked off and due on its old day. Where there is any doubt the copy stays, and a reminder someone has moved since is left where it is. Unticking the copy, which is the row its day shows, does the same.
 
 ## The reminders' groups
 

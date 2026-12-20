@@ -185,6 +185,9 @@ pub struct Toki {
 #[derive(Default)]
 pub(crate) struct UpdateRow {
     pub checking: bool,
+    /// When GitHub was last asked, so one out of reach is not asked again at
+    /// every opening.
+    pub asked: Option<Instant>,
     pub found: Option<String>,
     /// An update is being fetched and put in place, from the press to the
     /// quit.
@@ -310,7 +313,7 @@ impl Toki {
             settings_focus: None,
             faces: Default::default(),
             lang_at: None,
-            at_login: crate::sys::launches_at_login(),
+            at_login: false,
             login_said: None,
             login_said_at: Default::default(),
             update: UpdateRow::default(),
@@ -318,10 +321,11 @@ impl Toki {
         toki.set_font(cx);
         toki.fetch_chosen(cx);
         toki.arrange();
+        toki.ask_at_login(cx);
         // Read once at launch, so the first opening has its days.
         toki.read(true, cx);
-        if toki.cfg.app.check_updates && !probe {
-            toki.check_updates_later(cx);
+        if !probe {
+            toki.check_updates_daily(cx);
         }
         toki
     }
@@ -632,10 +636,34 @@ impl Toki {
     }
 
     pub(crate) fn set_launch_at_login(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.login_said = crate::sys::set_launch_at_login(on).err();
-        self.login_said_at.set(Said::New);
-        self.at_login = crate::sys::launches_at_login();
+        // The switch goes at once, and back where the system refuses.
+        self.at_login = on;
         cx.notify();
+        let done = cx.background_spawn(async move { (crate::sys::set_launch_at_login(on).err(), crate::sys::launches_at_login()) });
+        cx.spawn(async move |this, cx| {
+            let (refused, at_login) = done.await;
+            let _ = this.update(cx, |this, cx| {
+                (this.login_said, this.at_login) = (refused, at_login);
+                this.login_said_at.set(Said::New);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether Toki opens at login, asked away from the window's thread: the
+    /// system takes 20 ms to say.
+    pub(crate) fn ask_at_login(&self, cx: &mut Context<Self>) {
+        let said = cx.background_spawn(async { crate::sys::launches_at_login() });
+        cx.spawn(async move |this, cx| {
+            let on = said.await;
+            let _ = this.update(cx, |this, cx| {
+                if std::mem::replace(&mut this.at_login, on) != on {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The menu bar item's menu, in the language in use.
@@ -700,14 +728,16 @@ impl Toki {
         crate::sys::in_dock(false);
     }
 
-    fn check_updates_later(&self, cx: &mut Context<Self>) {
-        if update::from_store() {
+    /// The day's check for a newer version, at launch and each time the
+    /// calendar opens: the app runs for weeks, and needs no clock for it.
+    pub(crate) fn check_updates_daily(&self, cx: &mut Context<Self>) {
+        if !self.cfg.app.check_updates || self.update.checking || self.update.installing || self.update.asked.is_some_and(|at| at.elapsed() < Duration::from_secs(3600)) || update::from_store() {
             return;
         }
         let state = update::UpdateState::load();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.);
         if now - state.last_check < 86_400. {
-            if update::is_newer(&state.latest, update::current_version()) {
+            if update::is_newer(&state.latest, update::current_version()) && self.update.found.as_ref() != Some(&state.latest) {
                 let latest = state.latest.clone();
                 cx.spawn(async move |this, cx| {
                     let _ = this.update(cx, |this, cx| {
@@ -733,6 +763,7 @@ impl Toki {
     /// reached.
     pub(crate) fn check_updates(&mut self, asked: bool, cx: &mut Context<Self>) {
         self.update.checking = true;
+        self.update.asked = Some(Instant::now());
         self.update.outcome = None;
         self.update.said.set(Said::New);
         cx.notify();

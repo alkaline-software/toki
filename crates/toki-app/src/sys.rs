@@ -81,10 +81,9 @@ pub fn links_in(text: &str) -> Vec<toki_core::agenda::Link> {
 fn phones_and_places(text: &str) -> Vec<toki_core::agenda::Link> {
     use objc2_foundation::{NSDataDetector, NSMatchingOptions, NSRange, NSString, NSTextCheckingType};
     use toki_core::agenda::{call_link, map_link, not_a_phone, Link};
-    thread_local! {
-        /// Made once: it reads its rules from the disk.
-        static DETECTOR: Option<objc2::rc::Retained<NSDataDetector>> = NSDataDetector::dataDetectorWithTypes_error((NSTextCheckingType::PhoneNumber | NSTextCheckingType::Address).0).ok();
-    }
+    /// Made once: it reads its rules from the disk. It never changes after,
+    /// so every thread asks the one.
+    static DETECTOR: std::sync::OnceLock<Option<objc2::rc::Retained<NSDataDetector>>> = std::sync::OnceLock::new();
     if text.trim().is_empty() {
         return Vec::new();
     }
@@ -95,7 +94,8 @@ fn phones_and_places(text: &str) -> Vec<toki_core::agenda::Link> {
         at.extend(std::iter::repeat_n(i, c.len_utf16()));
     }
     at.push(text.len());
-    let found = DETECTOR.with(|d| d.as_ref().map(|d| d.matchesInString_options_range(&string, NSMatchingOptions::empty(), NSRange::new(0, string.length()))));
+    let detector = DETECTOR.get_or_init(|| NSDataDetector::dataDetectorWithTypes_error((NSTextCheckingType::PhoneNumber | NSTextCheckingType::Address).0).ok());
+    let found = detector.as_ref().map(|d| d.matchesInString_options_range(&string, NSMatchingOptions::empty(), NSRange::new(0, string.length())));
     let mut out = Vec::new();
     for m in found.iter().flat_map(|f| f.iter()) {
         let r = m.range();

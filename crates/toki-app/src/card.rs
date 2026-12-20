@@ -196,6 +196,7 @@ impl Toki {
         self.fade = Fade::coming();
         self.mind_the_day(cx);
         if std::env::var_os("TOKI_GO").is_none() {
+            self.check_updates_daily(cx);
             self.go_today(cx);
             self.tab = "calendar";
         }

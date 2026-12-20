@@ -146,7 +146,7 @@ pub fn open(toki: WeakEntity<Toki>, cx: &mut App) {
                 cx.observe_window_activation(window, move |_, window, cx| {
                     if window.is_window_active() {
                         let _ = watched.update(cx, |m, cx| {
-                            m.at_login = crate::sys::launches_at_login();
+                            m.ask_at_login(cx);
                             m.read(true, cx);
                             cx.notify();
                         });
@@ -392,7 +392,7 @@ impl Toki {
         let theme = cx.theme().clone();
         let current = self.settings_section;
         let waiting = |key: &str| match key {
-            "calendars" => self.events_access == Access::Unasked || self.reminders_access == Access::Unasked,
+            "general" | "calendars" => self.events_access == Access::Unasked || self.reminders_access == Access::Unasked,
             "about" => self.update.found.is_some(),
             _ => false,
         };
@@ -559,7 +559,50 @@ impl Toki {
                 &theme,
             ),
             group(None, None, self.look_rows(cx), &theme),
+            group(
+                Some(t("Permissions").into()),
+                None,
+                vec![
+                    line(t("Calendars").into(), Some(t("Toki shows your events on their days.").into()), Self::permit(Kind::Events, self.events_access, cx), &theme),
+                    line(t("Reminders").into(), Some(t("Toki shows your reminders and ticks them off when you do.").into()), Self::permit(Kind::Reminders, self.reminders_access, cx), &theme),
+                ],
+                &theme,
+            ),
         ]
+    }
+
+    /// What the system has said to a kind of thing: that it is given, or the
+    /// one thing to do about it. One width in all three, so an answer moves
+    /// nothing.
+    fn permit(kind: Kind, given: Access, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let (icon, word) = match given {
+            Access::Given => {
+                return h_flex()
+                    .w(ACCESS_W)
+                    .h(CONTROL_H)
+                    .gap(px(6.))
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(theme.success.opacity(0.1))
+                    .text_size(px(12.5))
+                    .text_color(theme.success)
+                    .child(Icon::default().path("icons/check.svg").with_size(px(14.)))
+                    .child(t("Allowed"))
+                    .into_any_element()
+            }
+            Access::Refused => ("icons/external-link.svg", t("Open System Settings")),
+            Access::Unasked => ("icons/shield.svg", t("Allow")),
+        };
+        choice_pill(SharedString::from(format!("allow-{kind:?}")), icon, word, Press::Primary, false, &theme)
+            .w(ACCESS_W)
+            .justify_center()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                swallow_click(window, cx);
+                this.allow(kind, false, cx);
+            }))
+            .into_any_element()
     }
 
     /// Which calendars and which lists of reminders are shown, a tick each
@@ -569,12 +612,7 @@ impl Toki {
         let (calendars, lists) = (self.calendars.clone(), self.lists.clone());
         let mut kind = |kind: Kind, name: &'static str, why: &'static str, given: Access, all: Vec<Source>| {
             let body = if given != Access::Given {
-                let (icon, word) = if given == Access::Refused { ("icons/external-link.svg", t("Open System Settings")) } else { ("icons/shield.svg", t("Allow")) };
-                let allow = choice_pill(SharedString::from(format!("allow-{kind:?}")), icon, word, Press::Primary, false, &theme).w(ACCESS_W).justify_center().on_click(cx.listener(move |this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.allow(kind, false, cx);
-                }));
-                line(t(name).into(), Some(t(why).into()), allow.into_any_element(), &theme)
+                line(t(name).into(), Some(t(why).into()), Self::permit(kind, given, cx), &theme)
             } else {
                 // Each account's together under its name, which two accounts
                 // with a calendar of one name are told apart by; with one

@@ -64,8 +64,10 @@ enum Thing {
     Reminder(Box<Reminder>),
 }
 
-/// What a person wrote, with the links found in it. Found once, as the
-/// details open: the system is asked, and a frame asks nothing.
+/// What a person wrote, with the links found in it. Found once, before the
+/// details open and away from the window's thread: the system is asked, 20 ms
+/// for the longest notes, and a frame asks nothing.
+#[derive(Default)]
 struct Written {
     text: String,
     links: Vec<Link>,
@@ -82,6 +84,7 @@ impl Written {
 }
 
 /// The parts of it a person wrote.
+#[derive(Default)]
 struct Said {
     title: Written,
     place: Option<Written>,
@@ -155,8 +158,9 @@ impl Toki {
         let top = card_y - ARROW_H;
         let row = (top + f32::from(at.center().y)).clamp(card_y + RADIUS, card_y + self.tall.to - RADIUS);
         let weak = cx.entity().downgrade();
-        let said = Said::of(&thing);
-        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, said, row, card_x, screen, side, holds: Rc::default(), placed: None, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new() });
+        let wrote = thing.clone();
+        let said = cx.background_spawn(async move { Said::of(&wrote) });
+        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, said: Said::default(), row, card_x, screen, side, holds: Rc::default(), placed: None, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new() });
         let most = MOST_H.min(screen.1 - screen.0);
         let place = view.read(cx).frame(most, screen.0);
         let bounds = Bounds::new(place.origin - b.origin, place.size);
@@ -164,6 +168,8 @@ impl Toki {
         let display = display.id();
         // After this update: opening draws the window, which reads `Toki`.
         cx.spawn(async move |this, cx| {
+            let said = said.await;
+            view.update(cx, |d, _| d.said = said);
             let opened = cx.update(|cx| {
                 // Put away again before it opened.
                 if !this.read_with(cx, |m, _| m.detail.as_ref().is_some_and(|d| d.view == view)).unwrap_or(false) {

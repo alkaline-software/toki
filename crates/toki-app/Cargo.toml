@@ -49,7 +49,7 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 # The system's calendars and reminders (`sys/store.rs`).
-objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKRecurrenceRule", "EKReminder", "EKTypes", "bitflags", "block2", "objc2-app-kit"] }
+objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "EKAlarm", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKRecurrenceRule", "EKReminder", "EKTypes", "bitflags", "block2", "objc2-app-kit"] }
 objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSColor", "NSFontManager", "NSButton", "NSControl", "NSColorSpace", "NSImageRep", "NSBitmapImageRep", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "NSEvent", "NSScreen", "NSRunningApplication", "NSWorkspace", "NSAppearance", "NSVisualEffectView", "NSGraphics", "objc2-quartz-core", "objc2-core-foundation", "objc2-core-graphics"] }
 # The blur and the shadow under the calendar (`sys/backing.rs`).
 objc2-core-foundation = "0.3"
