@@ -6,6 +6,22 @@
         <description>Most recent changes with links to updates.</description>
         <language>en</language>
 
+        <!-- MiniCalendar goes on as Toki: told here, with nothing to install. -->
+        <item>
+            <title>MiniCalendar is now Toki</title>
+            <link>https://github.com/alkaline-software/toki/releases/latest</link>
+            <sparkle:version>1.7.0</sparkle:version>
+            <sparkle:shortVersionString>1.7.0</sparkle:shortVersionString>
+            <sparkle:informationalUpdate></sparkle:informationalUpdate>
+            <description><![CDATA[
+                <h2>MiniCalendar is now Toki</h2>
+                <p>Toki is the same calendar, rebuilt: reminders you can tick off, details with links that open, frosted glass, fonts of your choice and eight languages.</p>
+                <p>It is an app of its own, so download it once from the page that opens. macOS will ask for your calendars and reminders again. Then move MiniCalendar to the Trash.</p>
+                <p>MiniCalendar 现已更名为 Toki，请从打开的页面下载一次。首次打开时，macOS 会再次询问日历和提醒事项的权限。之后即可将 MiniCalendar 移到废纸篓。</p>
+            ]]></description>
+            <pubDate>Sun, 20 Dec 2026 12:00:00 +0000</pubDate>
+        </item>
+
         <!-- Latest release -->
         <item>
             <title>Version 1.6.2</title>

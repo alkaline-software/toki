@@ -125,25 +125,7 @@ Every installed MiniCalendar (v1.6.2 and before) reads `appcast.xml` from this r
 
 Toki has another bundle id and its own updater, so MiniCalendar is never handed a Toki build to install. It is told instead: an entry marked `sparkle:informationalUpdate`, with a link and no `enclosure`, shows its words and one button, which opens Toki's download page. Tried on December 20, 2026 on a copy of MiniCalendar v1.6.2 reading a feed on this Mac (the copy under a bundle id of its own, signed with the Developer ID, with a key in `SUPublicEDKey`, which Sparkle wants of a feed that is not https).
 
-The entry goes to `main` only after v1.7.0 is published, since the feed is live the moment it is pushed and the link is to the latest release. It stands first in `appcast.xml`, over "Latest release":
-
-```xml
-        <!-- MiniCalendar goes on as Toki: told here, with nothing to install. -->
-        <item>
-            <title>MiniCalendar is now Toki</title>
-            <link>https://github.com/alkaline-software/toki/releases/latest</link>
-            <sparkle:version>1.7.0</sparkle:version>
-            <sparkle:shortVersionString>1.7.0</sparkle:shortVersionString>
-            <sparkle:informationalUpdate></sparkle:informationalUpdate>
-            <description><![CDATA[
-                <h2>MiniCalendar is now Toki</h2>
-                <p>Toki is the same calendar, rebuilt: reminders you can tick off, details with links that open, frosted glass, fonts of your choice and eight languages.</p>
-                <p>It is an app of its own, so download it once from the page that opens. macOS will ask for your calendars and reminders again. Then move MiniCalendar to the Trash.</p>
-                <p>MiniCalendar 现已更名为 Toki，请从打开的页面下载一次。首次打开时，macOS 会再次询问日历和提醒事项的权限。之后即可将 MiniCalendar 移到废纸篓。</p>
-            ]]></description>
-            <pubDate>Sun, 20 Dec 2026 12:00:00 +0000</pubDate>
-        </item>
-```
+The entry went to `main` after v1.7.0 was published, since the feed is live the moment it is pushed and the link is to the latest release. It stands first in `appcast.xml`, over "Latest release", and stays: its version is past every MiniCalendar's, and later Tokis need no entry.
 
 ## Redoing a release under the same tag
 

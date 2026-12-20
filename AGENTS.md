@@ -4,8 +4,6 @@
 
 **Toki** (時, "time") is a menu bar calendar for the Mac: the month with its lunar dates, solar terms and festivals, and the day's events and reminders from the system's own calendar. It takes the place of MiniCalendar, a Swift app, and goes on in its repository: the versions before v1.7.0 are MiniCalendar's. Rust and GPUI, built to the Alkaline Software standards. It lives in the menu bar: a click on its item opens the calendar, and the settings are its only other window.
 
-**Picking up the work:** `HANDOFF.md` has what is left, until it is deleted.
-
 This file is the map: what the product is, the rules in a line each, and which doc to read before touching what. The detail is in `docs/`, each rule's whole story in `docs/principles.md`.
 
 ## Rules that hold everywhere
