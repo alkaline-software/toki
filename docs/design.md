@@ -46,6 +46,8 @@ What is behind the calendar shows through it, blurred by the system (`sys/backin
 
 The calendar and the details are in a face for every script but Chinese, Japanese and Korean, and one for those (`fonts.rs`), each the system's until the person chooses. Digits and symbols follow the one or the other, as the person says. The settings stay in the system's face.
 
+On the font page a line stands between the studio's faces and the machine's own: the system's under "On this Mac", and under "Custom" the one the person chose, or "Not chosen". The row for Chinese, Japanese and Korean leaves the line's room, so the tiles of both stand in the same columns.
+
 - **Every text of the two windows is a `fonts::words`.** It cuts the text where its writing changes and sets each stretch in its own face. A string handed to a box as it is has the Latin face, and its digits with it.
 - **No face is carried but the wordmark's.** Each is fetched at its tile's press from the studio's font release (`toki_core::faces`, `packs.rs`), which the standards keep (`../standards/docs/fonts.md`).
 

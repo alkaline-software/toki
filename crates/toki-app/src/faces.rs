@@ -1,9 +1,9 @@
 //! Settings, Font: what the calendar and a row's details are set in. The
 //! faces for every script but Chinese, Japanese and Korean, the serifs over
-//! the sans serifs, with the machine's own beside them (the system's, and
-//! one of the person's choice); the faces for those three; and which of the
-//! two sets digits and symbols. Each face is a tile drawn in itself, five
-//! to a row. From Onyx's font page (`onyx/crates/onyx-app/src/settings.rs`),
+//! the sans serifs, with the machine's own past a line (the system's, and
+//! under it one of the person's choice); the faces for those three; and
+//! which of the two sets digits and symbols. Each face is a tile drawn in
+//! itself, five to a row. From Onyx's font page (`onyx/crates/onyx-app/src/settings.rs`),
 //! which has a third for code.
 
 use std::cell::RefCell;
@@ -133,15 +133,23 @@ impl Toki {
         let own_cjk = self.custom_tile(Slot::Cjk, f.cjk == CUSTOM, cx);
         let row = || h_flex().gap(px(TILE_GAP));
         let kind = |name: &'static str| div().h(px(16.)).whitespace_nowrap().text_size(px(11.5)).line_height(px(16.)).text_color(theme.muted_foreground).child(name);
-        // Four columns of faces and one of the machine's own, each as wide
-        // as the next: the first side grows four times the other's, from
-        // the gaps it has. The labels are one height, so the rows meet.
-        let mut faces = v_flex().flex_basis(px(TILE_GAP * 3.)).min_w_0().gap(px(TILE_GAP)).child(kind(t("Serif"))).child(row().children(serifs)).child(kind(t("Sans serif")).mt(px(2.))).child(row().children(sans));
-        faces.style().flex_grow = Some(4.);
-        let mut machine = v_flex().flex_basis(px(0.)).min_w_0().gap(px(TILE_GAP)).child(kind(t("On this Mac"))).child(row().child(system)).child(kind("").mt(px(2.))).child(row().child(own));
-        machine.style().flex_grow = Some(1.);
-        let latin = h_flex().p(px(TILE_PAD)).gap(px(TILE_GAP)).items_start().child(faces).child(machine).into_any_element();
-        let cjk = row().p(px(TILE_PAD)).child(auto).children(cjk).child(own_cjk).into_any_element();
+        // Four columns of faces, a line, and one column of the machine's
+        // own, each column as wide as the next: the first side grows four
+        // times the other's, from the gaps it has. The labels are one
+        // height, so the rows meet. The row for Chinese, Japanese and Korean
+        // leaves the line's room, so its tiles stand under these.
+        let four = |mut side: Div| {
+            side.style().flex_grow = Some(4.);
+            side.flex_basis(px(TILE_GAP * 3.)).min_w_0()
+        };
+        let one = |mut side: Div| {
+            side.style().flex_grow = Some(1.);
+            side.flex_basis(px(0.)).min_w_0()
+        };
+        let faces = four(v_flex()).gap(px(TILE_GAP)).child(kind(t("Serif"))).child(row().children(serifs)).child(kind(t("Sans serif")).mt(px(2.))).child(row().children(sans));
+        let machine = one(v_flex()).gap(px(TILE_GAP)).child(kind(t("On this Mac"))).child(row().child(system)).child(kind(t("Custom")).mt(px(2.))).child(row().child(own));
+        let latin = row().p(px(TILE_PAD)).items_stretch().child(faces).child(div().w(px(1.)).flex_shrink_0().bg(theme.border)).child(machine).into_any_element();
+        let cjk = row().p(px(TILE_PAD)).child(four(row()).child(auto).children(cjk)).child(div().w(px(1.)).flex_shrink_0()).child(one(row()).child(own_cjk)).into_any_element();
         let marks = div().w(px(MARKS_W)).child(self.motion.segmented(
             "marks",
             vec![("latin", "", t("English font").into()), ("cjk", "", t("CJK font").into())],
@@ -321,8 +329,9 @@ impl Toki {
     }
 
     /// A Custom tile: the face chosen, drawn in it and named in its own
-    /// writing and in English where it has both, else "Custom" with the
-    /// row's sample in the window's face; a chevron says it opens a list.
+    /// writing and in English where it has both, else the row's sample in
+    /// the window's face over "Not chosen", or "Custom" in the row that has
+    /// no label to say so; a chevron says it opens a list.
     /// A press chooses its face where it has one and is not in use, else
     /// opens the list; a × at its corner, there while it has a face, puts
     /// the face away.
@@ -338,7 +347,7 @@ impl Toki {
             Slot::Cjk => (native.clone().unwrap_or_else(|| "汉字".into()).into(), CJK_PX),
         };
         let name: SharedString = if none {
-            t("Custom").into()
+            if slot == Slot::Latin { t("Not chosen") } else { t("Custom") }.into()
         } else if slot == Slot::Cjk && native.is_some() {
             family.clone().into()
         } else {
@@ -535,7 +544,8 @@ impl Toki {
 
     /// The list of the system's faces, hanging off its tile: a search
     /// field over the families, each named in its own writing and in
-    /// English where it has both, the one chosen ticked. Only the rows in
+    /// English where it has both, the one chosen ticked, over a clear sheet
+    /// any press puts away, as a menu's (`menu.rs`). Only the rows in
     /// view are drawn, each in the window's face: drawn in its own, every
     /// face scrolled past would be loaded and kept.
     pub(crate) fn render_font_list(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -644,8 +654,11 @@ impl Toki {
             .border_color(theme.border)
             .shadow(crate::widgets::float_shadow(&theme))
             .children(field)
-            .child(body)
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.font_list_close(window, cx)));
-        Some(card.with_animation("font-list-in", Animation::new(crate::widgets::MENU_IN).with_easing(ease_out_quint()), |d, t| d.opacity(t)).into_any_element())
+            .child(body);
+        let card = card.with_animation("font-list-in", Animation::new(crate::widgets::MENU_IN).with_easing(ease_out_quint()), |d, t| d.opacity(t));
+        // A press off the card puts it away and goes no further, its own
+        // tile's too: a second press on the tile closes the list.
+        let sheet = crate::widgets::press_off(div().id("font-list-sheet").absolute().inset_0(), cx.listener(|this, _, window, cx| this.font_list_close(window, cx)));
+        Some(div().absolute().inset_0().child(sheet).child(card).into_any_element())
     }
 }

@@ -969,7 +969,7 @@ impl Toki {
                 // each cost the processor.
                 "sweep" => self.sweep(value.parse().unwrap_or(120), cx),
                 // Where things stand, a line of it.
-                "say" => eprintln!("toki: tab {} month {:?} day {:?} detail {} pinned {} open {} weeks {}", self.tab, self.month, self.chosen, self.detail.is_some(), self.pinned, self.is_open(), self.squares.len() / 7),
+                "say" => eprintln!("toki: tab {} month {:?} day {:?} detail {} pinned {} open {} weeks {} menu {} list {} latin {}", self.tab, self.month, self.chosen, self.detail.is_some(), self.pinned, self.is_open(), self.squares.len() / 7, self.menus.open.is_some(), self.faces.open(), self.cfg.font.latin),
                 "reopen" => self.open(cx),
                 "shutdetail" => self.close_detail(cx),
                 "tab" => self.show_tab(if value == "reminders" { "reminders" } else { "calendar" }, cx),

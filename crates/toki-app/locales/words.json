@@ -467,6 +467,15 @@
     "de": "Ziffern und Zeichen",
     "es": "Números y símbolos"
   },
+  "Not chosen": {
+    "zh-Hans": "未选择",
+    "zh-Hant": "未選擇",
+    "ja": "未選択",
+    "ko": "선택 안 함",
+    "fr": "Aucune",
+    "de": "Keine",
+    "es": "Ninguna"
+  },
   "On this Mac": {
     "zh-Hans": "本机",
     "zh-Hant": "本機",
