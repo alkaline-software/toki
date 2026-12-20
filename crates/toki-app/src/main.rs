@@ -9,8 +9,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod bubble;
 mod card;
 mod csd;
+mod detail;
+mod faces;
 mod fonts;
 mod i18n;
 mod look;
@@ -49,6 +52,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-shift-p", card::TogglePin, on_card),
         KeyBinding::new("secondary-z", card::UndoTick, on_card),
         KeyBinding::new("secondary-shift-z", card::RedoTick, on_card),
+        KeyBinding::new("escape", Escape, Some(detail::CONTEXT)),
         KeyBinding::new("escape", Escape, Some(settings::SETTINGS_CONTEXT)),
         KeyBinding::new("secondary-,", OpenSettings, None),
         KeyBinding::new("secondary-w", CloseWindow, None),
@@ -191,18 +195,18 @@ fn main() {
             let clicks = go.as_deref().map_or(0, |g| g.split(';').filter(|s| *s == "click").count());
             model.update(cx, |m, cx| {
                 if let Some(steps) = go.as_deref() {
-                    // What follows `later` is done with the window open, so
-                    // a picture can be taken of the motion it starts.
-                    let (now, later) = steps.split_once(";later;").unwrap_or((steps, ""));
-                    m.go(now, cx);
-                    if !later.is_empty() {
-                        let later = later.to_string();
-                        cx.spawn(async move |this, cx| {
+                    // What follows a `later` is done with the window open, a
+                    // moment after what came before it, so a picture can be
+                    // taken of the motion it starts.
+                    let mut parts = steps.split(";later;").map(String::from).collect::<Vec<_>>().into_iter();
+                    m.go(&parts.next().unwrap_or_default(), cx);
+                    cx.spawn(async move |this, cx| {
+                        for part in parts {
                             cx.background_executor().timer(std::time::Duration::from_millis(1200)).await;
-                            let _ = this.update(cx, |m, cx| m.go(&later, cx));
-                        })
-                        .detach();
-                    }
+                            let _ = this.update(cx, |m, cx| m.go(&part, cx));
+                        }
+                    })
+                    .detach();
                 }
                 match section.as_deref() {
                     Some(s) => m.open_settings(Some(settings::section_named(s)), cx),

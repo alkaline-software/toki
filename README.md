@@ -6,11 +6,11 @@ A calendar in the Mac's menu bar, with your events, your reminders, and the Chin
 
 Click the icon and the month opens under it. Each day has its lunar date, solar term or festival, and a dot for every calendar with something on it. Under the month is what the chosen day holds. The other tab has every open reminder, grouped by how often it repeats.
 
-- **Events:** press one for its details. A link in the location or the notes opens in the browser.
+- **Events:** press one for its details, beside the calendar. Links, phone numbers and addresses in them open in the browser, the Phone app and Google Maps.
 - **Reminders:** tick one off in either tab. ⌘Z takes it back.
 - **Getting around:** scroll over the month, or use the arrow keys. ⌘T returns to today.
 - **Pin:** keep the window open while you work in another app.
-- **Settings:** which calendars and lists are shown, the day a week starts on, lunar dates, appearance, language. Right-click the icon, or press ⌘,.
+- **Settings:** which calendars and lists are shown, the day a week starts on, lunar dates, appearance, fonts, how much shows through the glass, language. Right-click the icon, or press ⌘,.
 
 Toki reads the calendars and reminders your Mac already has, so there is no account to add. What is in them stays on your Mac.
 

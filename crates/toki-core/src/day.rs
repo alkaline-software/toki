@@ -59,10 +59,13 @@ pub fn month_from(day: Day, months: i32) -> Day {
     Day::new(n.div_euclid(12), n.rem_euclid(12) as u8 + 1, 1)
 }
 
-/// The days drawn for a month: always six weeks, so the window is as tall
-/// for every month. `first` is the day a week starts on, 0 for Sunday.
-pub fn grid(month: Day, first: u8) -> [Day; 42] {
+/// The days a month is drawn with: its own weeks whole, from the first
+/// day of a week (0 for Sunday), so the ends of the months beside it fill
+/// the first and the last. Four weeks to six.
+pub fn grid(month: Day, first: u8) -> Vec<Day> {
     let start = Day::new(month.year, month.month, 1);
-    let before = (start.weekday() + 7 - first % 7) % 7;
-    std::array::from_fn(|i| start.plus(i as i32 - i32::from(before)))
+    let before = i32::from((start.weekday() + 7 - first % 7) % 7);
+    let days = month_from(start, 1).number() - start.number();
+    let weeks = (before + days + 6) / 7;
+    (0..weeks * 7).map(|i| start.plus(i - before)).collect()
 }

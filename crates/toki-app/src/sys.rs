@@ -5,8 +5,13 @@
 use toki_core::agenda::Moment;
 use toki_core::day::Day;
 
-/// Open a file or a link with the app the system gives it.
+/// Open a file or a link with the app the system gives it. A script's copy
+/// says what it would open and opens nothing.
 pub fn open(target: &str) {
+    if std::env::var_os("TOKI_GO").is_some() {
+        eprintln!("toki: opens {target}");
+        return;
+    }
     let _ = opener::open(target);
 }
 
@@ -64,12 +69,66 @@ pub fn set_window_ground(window: &gpui::Window, ground: gpui::Rgba) {
 #[cfg(not(target_os = "macos"))]
 pub fn set_window_ground(_window: &gpui::Window, _ground: gpui::Rgba) {}
 
+/// Every link in what a person wrote: the sites, emails and meetings the
+/// core finds, and the phone numbers and street addresses the system does,
+/// in the forms of every country it knows. A number is called and an
+/// address is on the web's map.
+pub fn links_in(text: &str) -> Vec<toki_core::agenda::Link> {
+    toki_core::agenda::with_links(toki_core::agenda::links(text), phones_and_places(text))
+}
+
+#[cfg(target_os = "macos")]
+fn phones_and_places(text: &str) -> Vec<toki_core::agenda::Link> {
+    use objc2_foundation::{NSDataDetector, NSMatchingOptions, NSRange, NSString, NSTextCheckingType};
+    use toki_core::agenda::{call_link, map_link, not_a_phone, Link};
+    thread_local! {
+        /// Made once: it reads its rules from the disk.
+        static DETECTOR: Option<objc2::rc::Retained<NSDataDetector>> = NSDataDetector::dataDetectorWithTypes_error((NSTextCheckingType::PhoneNumber | NSTextCheckingType::Address).0).ok();
+    }
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let string = NSString::from_str(text);
+    // Its places are in UTF-16.
+    let mut at = Vec::with_capacity(text.len() + 1);
+    for (i, c) in text.char_indices() {
+        at.extend(std::iter::repeat_n(i, c.len_utf16()));
+    }
+    at.push(text.len());
+    let found = DETECTOR.with(|d| d.as_ref().map(|d| d.matchesInString_options_range(&string, NSMatchingOptions::empty(), NSRange::new(0, string.length()))));
+    let mut out = Vec::new();
+    for m in found.iter().flat_map(|f| f.iter()) {
+        let r = m.range();
+        let (Some(from), Some(to)) = (at.get(r.location), at.get(r.location + r.length)) else { continue };
+        let Some(words) = text.get(*from..*to) else { continue };
+        let url = match m.phoneNumber() {
+            Some(_) if not_a_phone(&text[..*from]) => continue,
+            Some(n) => call_link(&n.to_string()),
+            None => map_link(words),
+        };
+        out.push(Link { at: *from..*to, url });
+    }
+    out
+}
+#[cfg(not(target_os = "macos"))]
+fn phones_and_places(_text: &str) -> Vec<toki_core::agenda::Link> {
+    Vec::new()
+}
+
 /// The system's calendars and reminders.
 #[cfg(target_os = "macos")]
 pub mod store;
 #[cfg(not(target_os = "macos"))]
 #[path = "sys/no_store.rs"]
 pub mod store;
+
+/// What is under a window over the desktop: the blur and the shadow.
+#[cfg(target_os = "macos")]
+mod backing;
+#[cfg(not(target_os = "macos"))]
+#[path = "sys/no_backing.rs"]
+mod backing;
+pub use backing::{Backing, Laid};
 
 #[cfg(target_os = "macos")]
 mod dates;
@@ -295,8 +354,8 @@ pub fn click_menu_bar() {}
 /// The calendar's window over every app's, at the floating level, and
 /// borderless: gpui's panel is titled, and the system drew a titled
 /// window's rim and backing round the whole of it, the arrow's strip too,
-/// with a square shadow. Borderless, its shape and its shadow are what it
-/// draws, the shadow in room the window keeps round the card.
+/// with a square shadow. Borderless, its shape and its shadow are its own
+/// (`bubble.rs`), the shadow in room the window keeps round the card.
 #[cfg(target_os = "macos")]
 pub fn float_card_window(window: &gpui::Window) {
     use objc2_app_kit::NSWindowStyleMask;
@@ -307,7 +366,7 @@ pub fn float_card_window(window: &gpui::Window) {
         native.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
         native.setLevel(objc2_app_kit::NSFloatingWindowLevel);
         native.setOpaque(false);
-        // Its shadow is its own (`card::SHADE`): the system's for a window
+        // Its shadow is its own (`Backing`): the system's for a window
         // with the keyboard is deep, a popover's is light.
         native.setHasShadow(false);
         // Faded in from its first frame by its owner (`set_window_alpha`);
@@ -321,6 +380,30 @@ pub fn float_card_window(window: &gpui::Window) {
 }
 #[cfg(not(target_os = "macos"))]
 pub fn float_card_window(_window: &gpui::Window) {}
+
+/// A window's place and size, from the top left of the first screen. Said
+/// once the app is done with the frame it is drawing: the system tells
+/// gpui of the new size as it takes it, and gpui is busy until then.
+#[cfg(target_os = "macos")]
+pub fn set_window_frame(window: &gpui::Window, at: gpui::Bounds<gpui::Pixels>, cx: &mut gpui::App) {
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let Some(native) = ns_view(window).and_then(|v| v.window()) else { return };
+    cx.spawn(async move |_| {
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+        let Some(first) = objc2_app_kit::NSScreen::screens(mtm).firstObject() else { return };
+        let (w, h) = (f64::from(at.size.width), f64::from(at.size.height));
+        let foot = first.frame().size.height - f64::from(at.origin.y) - h;
+        native.setFrame_display(NSRect::new(NSPoint::new(f64::from(at.origin.x), foot), NSSize::new(w, h)), true);
+    })
+    .detach();
+}
+#[cfg(not(target_os = "macos"))]
+pub fn set_window_frame(window: &gpui::Window, at: gpui::Bounds<gpui::Pixels>, cx: &mut gpui::App) {
+    let handle = window.window_handle();
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, window, _| window.resize(at.size));
+    });
+}
 
 /// How much of a window shows, 0 to 1, as the system composes it: the
 /// whole window, its shadow with it, with nothing drawn again.

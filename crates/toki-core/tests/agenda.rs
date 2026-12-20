@@ -1,6 +1,6 @@
 //! What stands on a day and in the list of reminders, on made-up ones.
 
-use toki_core::agenda::{groups, links, on_day, web_link, Due, Event, Every, Group, Item, Moment, Reminder};
+use toki_core::agenda::{call_link, groups, links, map_link, not_a_phone, notes, on_day, place_links, with_links, web_link, Due, Event, Every, Group, Item, Link, Moment, Reminder};
 use toki_core::almanac::{festivals, solar_term, traditional, Lunar};
 use toki_core::day::Day;
 
@@ -8,7 +8,7 @@ const TODAY: Day = Day::new(2026, 12, 20);
 
 fn event(id: &str, from: (Day, u16), to: (Day, u16), all_day: bool) -> Event {
     let at = |(day, minute)| Moment { day, minute };
-    Event { id: id.into(), source: "a".into(), title: id.into(), location: None, notes: None, url: None, all_day, start: 0., end: 0., from: at(from), to: at(to) }
+    Event { id: id.into(), source: "a".into(), title: id.into(), location: None, notes: None, url: None, all_day, start: 0., end: 0., from: at(from), to: at(to), repeats: None, canceled: false, on_map: false }
 }
 
 fn reminder(id: &str, due: Option<(Day, Option<(u8, u8)>)>, repeats: Option<(Every, u32)>) -> Reminder {
@@ -88,12 +88,20 @@ fn a_month_on_from_the_31st_is_a_months_last() {
 
 #[test]
 fn links_are_found_in_what_a_person_wrote() {
-    let found = |s: &str| links(s).into_iter().map(|r| s[r].to_string()).collect::<Vec<_>>();
+    let found = |s: &str| links(s).into_iter().map(|l| s[l.at].to_string()).collect::<Vec<_>>();
+    let opens = |s: &str| links(s).into_iter().map(|l| l.url).collect::<Vec<_>>();
     assert_eq!(found("Join https://zoom.us/j/1?pwd=a.b, or call."), ["https://zoom.us/j/1?pwd=a.b"]);
     assert_eq!(found("(see http://a.org/x_(y)) and https://b.org."), ["http://a.org/x_(y)", "https://b.org"]);
     assert_eq!(found("会议：https://meet.example.com/abc。谢谢"), ["https://meet.example.com/abc"]);
+    assert_eq!(found("会议https://meet.example.com/abc"), ["https://meet.example.com/abc"]);
     assert_eq!(found("<https://c.org/?q=1>"), ["https://c.org/?q=1"]);
-    assert!(found("https:// and httpd and nothing").is_empty());
+    // A site's name alone, an email, another app's link.
+    assert_eq!(opens("Meet at meet.google.com/abc-defg-hij, or www.example.com."), ["https://meet.google.com/abc-defg-hij", "https://www.example.com"]);
+    assert_eq!(opens("会议zoom.us/j/1（密码 22）"), ["https://zoom.us/j/1"]);
+    assert_eq!(opens("Write to ana.b@example.co.uk or tel:+61-2-5550"), ["mailto:ana.b@example.co.uk", "tel:+61-2-5550"]);
+    assert_eq!(opens("zoommtg://zoom.us/join?confno=1"), ["zoommtg://zoom.us/join?confno=1"]);
+    assert!(found("file:///Applications/X.app javascript://x").is_empty());
+    assert!(found("https:// and httpd and nothing, 3.5 kg, notes.md, e.g. this, v1.7.0, a@b, 10:30").is_empty());
 }
 
 #[test]
@@ -120,4 +128,58 @@ fn the_almanacs_words_have_their_traditional_characters() {
     for w in words {
         assert!(!traditional(&w).chars().any(|c| simplified.contains(c)), "{w}");
     }
+}
+
+#[test]
+fn notes_kept_as_a_pages_source_read_as_its_words() {
+    let read = |raw: &str| {
+        let (text, links) = notes(raw);
+        let links: Vec<(String, String)> = links.into_iter().map(|l| (text[l.at].to_string(), l.url)).collect();
+        (text, links)
+    };
+    let plain = |raw: &str| read(raw).0;
+    assert_eq!(plain("  a < b\r\nand c > d\n\n\n\nend \n"), "a < b\nand c > d\n\nend");
+    assert_eq!(plain("One<br>two &amp; three<p>four</p>"), "One\ntwo & threefour");
+    assert_eq!(plain("<html><head><style>p { x }</style></head><p>Seen</p><!-- not --></html>"), "Seen");
+    assert_eq!(plain("Join<br><https://zoom.us/j/1>"), "Join\nhttps://zoom.us/j/1");
+    let (text, links) = read("<p> <a href=\"https://a.org/x?a=1&amp;b=2\"> the plan </a>, <a href='file:///x'>no</a><br><br><br><a href='mailto:b@c.org'>会议</a></p>");
+    assert_eq!(text, "the plan, no\n\n会议");
+    assert_eq!(links, [("the plan".to_string(), "https://a.org/x?a=1&b=2".to_string()), ("会议".into(), "mailto:b@c.org".into())]);
+    // Nothing a person writes is taken for where a link's words are.
+    assert_eq!(read("a\u{E000}b\u{E001}"), ("ab".into(), Vec::new()));
+}
+
+#[test]
+fn a_number_is_called_as_it_is_written() {
+    assert_eq!(call_link("+61 2 9374 4000"), "tel:+61293744000");
+    assert_eq!(call_link("(212) 555-0199;23"), "tel:2125550199,23");
+    assert_eq!(call_link("+16699006833,,868#,,,,*12#"), "tel:+16699006833,,868%23,,,,*12%23");
+    assert_eq!(call_link("1-800-MY-APPLE"), "tel:18006927753");
+    for before in ["会议号：", "Meeting ID: ", "腾讯会议 ", "密码: ", "学号 ", "Passcode: ", "Order #"] {
+        assert!(not_a_phone(before), "{before}");
+    }
+    for before in ["", "电话：", "Call ", "Phone number: ", "Ring David ", "会议号 1\n电话 ", "电话号码：", "paid "] {
+        assert!(!not_a_phone(before), "{before}");
+    }
+}
+
+#[test]
+fn a_place_is_on_the_map_unless_it_is_a_call_or_a_room() {
+    assert_eq!(map_link("5 Rue A,\n75004 Paris"), "https://www.google.com/maps/search/?api=1&query=5+Rue+A%2C+75004+Paris");
+    assert_eq!(map_link("颐和园"), "https://www.google.com/maps/search/?api=1&query=%E9%A2%90%E5%92%8C%E5%9B%AD");
+    let whole = |p: &str| place_links(p, links(p), false).into_iter().map(|l| p[l.at].to_string()).collect::<Vec<_>>();
+    assert_eq!(whole(" 12 Orchard Street "), ["12 Orchard Street"]);
+    assert_eq!(whole("颐和园"), ["颐和园"]);
+    assert_eq!(whole("Room 4, or https://a.org/x"), ["https://a.org/x"]);
+    for p in ["Room 4", "Microsoft Teams Meeting", "三楼会议室", "线上", "", "404"] {
+        assert!(whole(p).is_empty(), "{p}");
+    }
+    assert_eq!(place_links("Room 4", Vec::new(), true).len(), 1);
+}
+
+#[test]
+fn links_over_each_other_are_one() {
+    let l = |at: std::ops::Range<usize>, url: &str| Link { at, url: url.into() };
+    let all = with_links(vec![l(5..9, "a")], vec![l(0..4, "b"), l(8..12, "c"), l(12..14, "d")]);
+    assert_eq!(all.iter().map(|l| l.url.as_str()).collect::<Vec<_>>(), ["b", "a", "d"]);
 }

@@ -4,13 +4,19 @@
 //!
 //! The window is gpui's pop-up panel, which does not make Toki the app in
 //! front, borderless and at the floating level (`sys::float_card_window`),
-//! with the card, its arrow and its shadow drawn here; Onyx's menu bar note
-//! (`onyx/crates/onyx-app/src/menubar.rs`) is where that comes from. It
+//! with the card and its arrow drawn here (`bubble.rs`); Onyx's menu bar
+//! note (`onyx/crates/onyx-app/src/menubar.rs`) is where that comes from. It
 //! goes when another window or app takes the keyboard or a press lands in
 //! another app, unless it is pinned. It opens on today.
 //!
-//! The card is one size: the month is always six weeks, and what is under
-//! it scrolls in its own room, so no day and no month moves anything.
+//! The card is as tall as what it holds: the month's own weeks, and the
+//! day's list up to `MOST_H`, past which the list scrolls. What it holds is
+//! measured as it is drawn, and the card goes to its new height over a
+//! moment, its top where it is (`Toki::fit`). The window takes the larger
+//! height before the card grows and the smaller after it has shrunk.
+//!
+//! A press on a row opens its details in a window beside the card
+//! (`detail.rs`).
 //!
 //! The view (`Card`) draws the app's `Toki`, so every listener here is its
 //! own. It is opened a moment after it is asked for: gpui draws a window as
@@ -25,17 +31,19 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Root, Sizable as _, Theme};
 
-use toki_core::agenda::{groups, links, on_day, web_link, Access, Event, Every, Group, Item, Reminder};
+use toki_core::agenda::{groups, on_day, Access, Event, Every, Group, Item, Reminder};
 use toki_core::almanac::{festivals, solar_term, Lunar};
 use toki_core::config::Config;
 
+use crate::bubble::{Bubble, Fade, Side, ARROW_H, ARROW_W, GO, RADIUS, SHADE};
+use crate::fonts::{words, Words};
 use crate::i18n::{t, tf};
 use crate::settings::passing;
 use crate::sys::store::Kind;
-use crate::sys::{day_text, time_text, Shape};
-use crate::toki::{almanac_text, color, row_key, Escape, OpenSettings, Toki};
+use crate::sys::{day_text, time_text, Backing, Laid, Shape};
+use crate::toki::{almanac_text, color, event_key, row_key, Escape, OpenSettings, Toki};
 use crate::ui_state::UiState;
-use crate::widgets::{edge_fade, next_frame, small_pill, swallow_click, tip, waiting_dot, Press, PAGE_IN, SLIDE};
+use crate::widgets::{edge_fade, next_frame, small_pill, swallow_click, tip, Press, PAGE_IN, SLIDE};
 
 actions!(toki_card, [TogglePin, Today, MonthBefore, MonthAfter, DayBefore, DayAfter, WeekBefore, WeekAfter, CalendarTab, RemindersTab, UndoTick, RedoTick]);
 
@@ -51,26 +59,30 @@ const TODAY: f32 = 37.;
 /// The room at the card's sides.
 const PAD: f32 = 14.;
 pub const CARD_W: f32 = SQUARE_W * 7. + PAD * 2.;
-pub const CARD_H: f32 = 640.;
-/// The arrow under the item, from its tip to the card, and its width where
-/// its sides run into the card's top: a round tip and sides that bend out
-/// into the edge, as a popover's.
-const ARROW_H: f32 = 10.;
-const ARROW_W: f32 = 34.;
+/// The most the card is tall, on a screen with the room.
+const MOST_H: f32 = 720.;
 /// Room kept between the card and the screen's sides, and under the bar.
-const SIDE: f32 = 8.;
+pub const SIDE: f32 = 8.;
 const BELOW: f32 = 2.;
-const RADIUS: f32 = 12.;
-/// Room round the card for the shadow it casts, which it draws itself.
-const SHADE: f32 = 32.;
-const HEAD_H: f32 = 44.;
+/// The row over everything: the tabs, this far in from the card's edges
+/// all round, so their outer corners go round with the card's, and the
+/// line under them.
+const TAB_IN: f32 = 8.;
+const TAB_H: f32 = 30.;
+const HEAD_H: f32 = TAB_IN * 2. + TAB_H + 1.;
+/// The month but its weeks: its name's row, the days' letters, its foot.
+const MONTH_HEAD: f32 = 44.;
+const LETTERS_H: f32 = 18.;
+const MONTH_FOOT: f32 = 8.;
+/// The chosen day's name, over its list.
+const DAY_HEAD: f32 = 38.;
 const BUTTON: f32 = 28.;
-/// The column a row's time or day stands in.
+/// The column a row's time or day stands in: this wide, and wider for a
+/// list with longer ones in it, up to a point (`Toki::when_width`).
 const WHEN_W: f32 = 70.;
+const WHEN_MOST: f32 = 128.;
+const WHEN_PX: f32 = 11.;
 const TICK: f32 = 16.;
-/// In and out, as a menu comes and goes.
-const COME: Duration = Duration::from_millis(150);
-const GO: Duration = Duration::from_millis(110);
 /// A click on the item this soon after the calendar went for another
 /// window is the one that took the keyboard from it: it stays shut.
 const JUST_SHUT: Duration = Duration::from_millis(300);
@@ -80,28 +92,6 @@ const FIRST_STEP: f32 = 36.;
 const NEXT_STEP: f32 = 240.;
 /// Two notches of a mouse's wheel closer than this are one.
 const NOTCH: Duration = Duration::from_millis(90);
-
-/// The window fading in or out as a whole: from how much showed, to how
-/// much will, over how long, from its first frame since the change.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Fade {
-    from: f32,
-    to: f32,
-    since: Option<Instant>,
-    over: Duration,
-}
-
-impl Fade {
-    fn now(&self) -> f32 {
-        let Some(at) = self.since else { return self.from };
-        let t = (at.elapsed().as_secs_f32() / self.over.as_secs_f32().max(0.001)).min(1.);
-        self.from + (self.to - self.from) * (1. - (1. - t).powi(3))
-    }
-
-    fn done(&self) -> bool {
-        self.since.is_some_and(|at| at.elapsed() >= self.over)
-    }
-}
 
 /// The window's root: the app's `Toki`, drawn as the calendar.
 pub struct Card(WeakEntity<Toki>);
@@ -134,12 +124,46 @@ impl Toki {
     /// The window under the item, coming in on today; with the item out of
     /// sight, at the top of the first screen's middle.
     pub(crate) fn open(&mut self, cx: &mut Context<Self>) {
+        self.open_as(false, cx);
+    }
+
+    /// The calendar shown while a setting that changes its look is moved:
+    /// it comes without the keyboard, which stays with the settings, and
+    /// goes by itself a while after the last call.
+    pub(crate) fn show_look(&mut self, cx: &mut Context<Self>) {
+        const LOOKED_AT: Duration = Duration::from_millis(2600);
+        if !self.is_open() {
+            self.open_as(true, cx);
+        }
+        self.looked = Instant::now();
+        if self.looking && !self.looking_waits {
+            self.looking_waits = true;
+            cx.spawn(async move |this, cx| loop {
+                let Ok(left) = this.update(cx, |this, _| LOOKED_AT.checked_sub(this.looked.elapsed())) else { break };
+                if let Some(left) = left {
+                    cx.background_executor().timer(left + Duration::from_millis(10)).await;
+                    continue;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    this.looking_waits = false;
+                    if std::mem::take(&mut this.looking) {
+                        this.close(cx);
+                    }
+                });
+                break;
+            })
+            .detach();
+        }
+    }
+
+    fn open_as(&mut self, looking: bool, cx: &mut Context<Self>) {
+        self.looking = looking;
         crate::sys::read_time_zone();
         crate::sys::forget_dates();
         if self.window.is_some() {
             if std::mem::take(&mut self.going) {
                 // Back from as far as it had gone.
-                self.fade = Fade { from: self.fade.now(), to: 1., since: Some(Instant::now()), over: COME };
+                self.fade = self.fade.turned(1.);
                 crate::sys::set_menu_bar_open(true);
             }
             let focus = self.focus.clone();
@@ -154,12 +178,17 @@ impl Toki {
             return;
         }
         crate::sys::heal_menu_bar();
-        let Some((display, bounds, arrow_x)) = Self::place(cx) else { return };
-        self.arrow_x = arrow_x;
-        self.card_h = f32::from(bounds.size.height) - ARROW_H - SHADE;
+        let Some((display, bounds, at, arrow_x)) = Self::place(cx) else { return };
+        (self.card_at, self.arrow_x) = (at, arrow_x);
+        self.room = f32::from(bounds.size.height) - ARROW_H - SHADE;
+        self.tall = Default::default();
+        self.window_h.set(f32::from(bounds.size.height));
+        self.heights.borrow_mut().retain(|k, _| k != DAY_LIST && k != REMINDER_LIST);
         self.going = false;
-        // From its first frame, so none of the fade is spent before it.
-        self.fade = Fade { from: 0., to: 1., since: None, over: COME };
+        // Before the window, whose first frame makes the one it keeps.
+        self.backing = None;
+        // From the first frame that knows how tall the card is.
+        self.fade = Fade::coming();
         self.mind_the_day(cx);
         if std::env::var_os("TOKI_GO").is_none() {
             self.go_today(cx);
@@ -176,7 +205,7 @@ impl Toki {
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         titlebar: None,
-                        focus: true,
+                        focus: !looking,
                         show: true,
                         kind: WindowKind::PopUp,
                         is_movable: false,
@@ -227,7 +256,9 @@ impl Toki {
                 // it is pinned.
                 cx.observe_window_activation(window, move |_, window, cx| {
                     if !window.is_window_active() {
-                        let _ = weak.update(cx, |this, cx| this.pressed_away(cx));
+                        let _ = weak.update(cx, |this, cx| this.lost_keyboard(cx));
+                    } else {
+                        let _ = weak.update(cx, |this, _| this.looking = false);
                     }
                 })
                 .detach();
@@ -258,12 +289,18 @@ impl Toki {
         });
     }
 
-    /// Where the window goes: the display, its bounds there, and the
-    /// arrow's place from the card's left. Centered under the item and kept
-    /// `SIDE` in from the screen's sides, and no taller than the screen.
-    fn place(cx: &App) -> Option<(DisplayId, Bounds<Pixels>, f32)> {
+    /// Where the window goes: the display, its bounds there, the card's own
+    /// place on the screens, and the arrow's from the card's left. Centered
+    /// under the item and kept `SIDE` in from the screen's sides, as tall
+    /// as the card may grow there.
+    #[allow(clippy::type_complexity)]
+    fn place(cx: &App) -> Option<(DisplayId, Bounds<Pixels>, (f32, f32), f32)> {
         let displays = cx.displays();
-        let (middle, below, display) = match crate::sys::menu_bar_frame() {
+        // A script puts the item where it likes, and the screen's foot with
+        // it: `TOKI_ITEM=40` or `TOKI_ITEM=40,560`.
+        let asked: Vec<f32> = std::env::var("TOKI_ITEM").unwrap_or_default().split(',').filter_map(|n| n.parse().ok()).collect();
+        let frame = asked.first().map(|x| (*x - 11., 4., 22., 22.)).or_else(crate::sys::menu_bar_frame);
+        let (middle, below, display) = match frame {
             Some((x, y, w, h)) => {
                 let center = point(px(x + w / 2.), px(y + h / 2.));
                 let d = displays.iter().find(|d| d.bounds().contains(&center)).or(displays.first())?.clone();
@@ -279,17 +316,39 @@ impl Toki {
         let (left, right) = (f32::from(b.left()) + SIDE, f32::from(b.right()) - SIDE - CARD_W);
         let x = (middle - CARD_W / 2.).clamp(left, right.max(left));
         let arrow_x = (middle - x).clamp(RADIUS + ARROW_W / 2., CARD_W - RADIUS - ARROW_W / 2.);
-        let room = f32::from(display.visible_bounds().bottom()) - below - ARROW_H - SIDE;
-        let h = CARD_H.min(room.max(440.));
+        let room = asked.get(1).copied().unwrap_or(f32::from(display.visible_bounds().bottom())) - below - ARROW_H - SIDE;
+        let h = MOST_H.min(room.max(440.));
         // From the display's top left, grown by the shadow's room at the
         // sides and under the card.
         let origin = point(px(x - SHADE) - b.left(), px(below) - b.top());
-        Some((display.id(), Bounds::new(origin, size(px(CARD_W + 2. * SHADE), px(h + ARROW_H + SHADE))), arrow_x))
+        Some((display.id(), Bounds::new(origin, size(px(CARD_W + 2. * SHADE), px(h + ARROW_H + SHADE))), (x, below + ARROW_H), arrow_x))
+    }
+
+    /// One of the calendar's two windows no longer has the keyboard. When
+    /// the other has it nothing happens; else another window or app has.
+    pub(crate) fn lost_keyboard(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            // The system takes it from one before it gives it to the other.
+            cx.background_executor().timer(Duration::from_millis(30)).await;
+            let Ok(ours) = this.update(cx, |this, _| [this.window, this.detail.as_ref().and_then(|d| d.window)]) else { return };
+            let held = cx.update(|cx| ours.into_iter().flatten().any(|w| w.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false)));
+            if !held {
+                let _ = this.update(cx, |this, cx| this.pressed_away(cx));
+            }
+        })
+        .detach();
     }
 
     /// Another app took the keyboard, or a press landed in another app.
     pub(crate) fn pressed_away(&mut self, cx: &mut Context<Self>) {
-        if self.is_open() && !self.pinned && std::env::var_os("TOKI_GO").is_none() {
+        // A script's copy stays, unless its steps say it `leaves`.
+        let stays = std::env::var("TOKI_GO").is_ok_and(|g| !g.split(';').any(|s| s == "leaves"));
+        if !self.is_open() || self.looking || stays {
+            return;
+        }
+        if self.pinned {
+            self.close_detail(cx);
+        } else {
             self.shut = Some(Instant::now());
             self.close(cx);
         }
@@ -299,12 +358,14 @@ impl Toki {
         if !self.is_open() {
             return;
         }
+        self.close_detail(cx);
         self.going = true;
-        self.fade = Fade { from: self.fade.now(), to: 0., since: Some(Instant::now()), over: GO };
+        self.looking = false;
+        self.fade = self.fade.turned(0.);
         crate::sys::set_menu_bar_open(false);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(GO).await;
-            let gone = this.update(cx, |this, _| if std::mem::take(&mut this.going) { (this.unfolded, this.notice) = (None, None); this.window.take() } else { None });
+            let gone = this.update(cx, |this, _| if std::mem::take(&mut this.going) { (this.notice, this.backing) = (None, None); this.window.take() } else { None });
             if let Ok(Some(handle)) = gone {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
@@ -321,12 +382,19 @@ impl Toki {
         cx.notify();
     }
 
-    fn show_tab(&mut self, tab: &'static str, cx: &mut Context<Self>) {
+    pub(crate) fn show_tab(&mut self, tab: &'static str, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
-            self.unfolded = None;
+            self.close_detail(cx);
         }
         cx.notify();
+    }
+
+    /// What a key does to the month or the day, only while they show.
+    fn on_calendar(&mut self, step: impl FnOnce(&mut Self, &mut Context<Self>), cx: &mut Context<Self>) {
+        if self.tab == "calendar" {
+            step(self, cx);
+        }
     }
 
     /// The wheel over the month: down or to the right goes on a month, as
@@ -361,26 +429,6 @@ impl Toki {
 
 // -- the drawing ---------------------------------------------------------------------
 
-/// The arrow's outline from its tip to `foot`, the card's edge: each side
-/// bends out into the edge, and the tip is round. Filled, it closes under
-/// the edge so the ground covers the card's edge there; drawn, it is the
-/// two sides alone.
-fn arrow_path(tip: Point<Pixels>, foot: Pixels, mut p: PathBuilder, filled: bool) -> Option<gpui::Path<Pixels>> {
-    let at = |dx: f32, y: Pixels| point(tip.x + px(dx), y);
-    let up = |dy: f32| tip.y + px(dy);
-    let half = ARROW_W / 2.;
-    p.move_to(at(-half, foot));
-    p.cubic_bezier_to(at(-3., up(1.8)), at(-half * 0.56, foot), at(-5.2, up(3.6)));
-    p.curve_to(at(3., up(1.8)), at(0., up(-0.4)));
-    p.cubic_bezier_to(at(half, foot), at(5.2, up(3.6)), at(half * 0.56, foot));
-    if filled {
-        p.line_to(at(half, foot + px(1.5)));
-        p.line_to(at(-half, foot + px(1.5)));
-        p.close();
-    }
-    p.build().ok()
-}
-
 /// How far a change begun at `at` has run over `over`, eased, and whether
 /// it still runs.
 fn run(at: Option<Instant>, over: Duration) -> (f32, bool) {
@@ -388,47 +436,8 @@ fn run(at: Option<Instant>, over: Duration) -> (f32, bool) {
     if t >= 1. { (1., false) } else { (ease_out_quint()(t), true) }
 }
 
-/// Words a person wrote, with each link in them one that opens.
-fn written(id: String, words: &str, theme: &Theme) -> AnyElement {
-    let found = links(words);
-    if found.is_empty() {
-        return div().child(words.to_string()).into_any_element();
-    }
-    let urls: Vec<String> = found.iter().map(|r| words[r.clone()].to_string()).collect();
-    let style = HighlightStyle { color: Some(theme.link), underline: Some(UnderlineStyle { thickness: px(1.), color: Some(theme.link.opacity(0.4)), wavy: false }), ..Default::default() };
-    InteractiveText::new(ElementId::Name(id.into()), StyledText::new(words.to_string()).with_highlights(found.iter().map(|r| (r.clone(), style)).collect::<Vec<_>>()))
-        .on_click(found, move |n, window, cx| {
-            swallow_click(window, cx);
-            crate::sys::open(&urls[n]);
-        })
-        .into_any_element()
-}
-
-/// Notes with no room at their ends and one empty line at most between
-/// two others.
-fn plain(words: &str) -> String {
-    let lines: Vec<&str> = words.trim().lines().map(str::trim_end).collect();
-    let mut out: Vec<&str> = Vec::new();
-    for l in lines {
-        if !(l.is_empty() && out.last().is_some_and(|p| p.is_empty())) {
-            out.push(l);
-        }
-    }
-    out.join("\n")
-}
-
-/// The marks the system's own Reminders has for a priority.
-fn priority(p: u8) -> &'static str {
-    match p {
-        1..=4 => "!!!",
-        5 => "!!",
-        6..=9 => "!",
-        _ => "",
-    }
-}
-
 /// How often a group's reminders repeat.
-fn group_name(group: Group) -> String {
+pub(crate) fn group_name(group: Group) -> String {
     match group {
         Group::Once => t("One-time").into(),
         Group::Overdue => t("Overdue").into(),
@@ -445,74 +454,64 @@ fn group_name(group: Group) -> String {
     }
 }
 
-/// A line of an open row's details: its icon, and what it says.
-fn detail(icon: &'static str, words: AnyElement, theme: &Theme) -> Div {
-    h_flex().items_start().gap(px(6.)).child(div().flex_shrink_0().pt(px(2.)).child(Icon::default().path(icon).with_size(px(12.5)).text_color(theme.muted_foreground))).child(div().flex_1().min_w_0().child(words))
-}
+/// What is measured of what the card holds (`Toki::measured`).
+const DAY_LIST: &str = "day-list";
+const REMINDER_LIST: &str = "reminder-list";
 
 impl Toki {
+    /// The card's height from what it holds, as last measured: the window
+    /// made to fit it, and how tall the card is in this frame.
+    fn fit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> f32 {
+        let calendar = self.tab == "calendar";
+        let weeks = (self.squares.len() / 7) as f32 * SQUARE_H;
+        let list = self.heights.borrow().get(if calendar { DAY_LIST } else { REMINDER_LIST }).copied();
+        let first = self.tall.to == 0.;
+        if let Some(list) = list {
+            let whole = HEAD_H + list + if calendar { MONTH_HEAD + LETTERS_H + weeks + MONTH_FOOT + 1. + DAY_HEAD } else { 0. };
+            // Rows that fold take the list's height along by themselves.
+            let folding = !self.left.is_empty() || !self.came_in.is_empty();
+            self.tall.set(whole.ceil().min(self.room), !first && !folding);
+            self.over = whole > self.room + 0.5;
+            self.fade.begin();
+        }
+        self.weeks_h.set(weeks, !first && calendar);
+        let want = if first && list.is_none() { self.window_h.get() } else { self.tall.most() + ARROW_H + SHADE };
+        if self.window_h.replace(want) != want {
+            let at = Bounds::new(point(px(self.card_at.0 - SHADE), px(self.card_at.1 - ARROW_H)), size(px(CARD_W + 2. * SHADE), px(want)));
+            crate::sys::set_window_frame(window, at, cx);
+        }
+        if self.tall.moving() || !self.fade.done() {
+            window.request_animation_frame();
+        }
+        self.tall.now()
+    }
+
     fn render_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.scrollers.begin();
         let theme = cx.theme().clone();
-        let ground = theme.background;
-        let dark = theme.mode.is_dark();
-        // The card's edge, a hairline: its shadow darkens the outside of it
-        // already, and the theme's border beside that read as a double line.
-        let edge = theme.foreground.opacity(if dark { 0.13 } else { 0.07 });
-        let arrow_x = self.arrow_x;
+        let card_h = self.fit(window, cx);
         let calendar = self.tab == "calendar";
-        let page = if calendar { self.render_calendar(cx) } else { self.render_reminders(cx) };
+        let page = if calendar { self.render_calendar(window, cx) } else { self.render_reminders(window, cx) };
         let head = self.render_head(cx);
         let notice = self.render_notice(&theme, cx);
-        // A popover's shadow: a soft wide one a little under it and a close
-        // one that holds its edge, deeper in the dark.
-        let shade = |a: f32, y: f32, blur: f32| BoxShadow { color: gpui::black().opacity(a), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(0.), inset: false };
         let card = v_flex()
             .absolute()
             .top(px(ARROW_H))
             .left(px(SHADE))
             .w(px(CARD_W))
-            .h(px(self.card_h))
-            .rounded(px(RADIUS))
-            .shadow(vec![shade(if dark { 0.34 } else { 0.10 }, 8., 22.), shade(if dark { 0.24 } else { 0.05 }, 1., 3.)])
-            .bg(ground)
-            .border_1()
-            .border_color(edge)
+            .h(px(card_h))
             .overflow_hidden()
             .child(head)
             .child(crate::widgets::page_in(format!("card-{}", self.tab), v_flex().flex_1().min_h_0().child(page)))
             .children(notice);
-        // The ground filled over the card's edge where the two meet, then
-        // the arrow's sides in the edge's color, running on into the card's.
-        let arrow = canvas(
-            |_, _, _| (),
-            move |b, _, window, _| {
-                let tip = point(b.origin.x + px(arrow_x), b.origin.y);
-                let foot = b.origin.y + px(ARROW_H + 0.5);
-                if let Some(p) = arrow_path(tip, foot, PathBuilder::fill(), true) {
-                    window.paint_path(p, ground);
-                }
-                if let Some(p) = arrow_path(tip, foot, PathBuilder::stroke(px(1.)), false) {
-                    window.paint_path(p, edge);
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left(px(SHADE))
-        .w(px(CARD_W))
-        .h(px(ARROW_H + 3.));
+        let shape = Bubble { x: SHADE, y: ARROW_H, w: CARD_W, h: card_h, side: Side::Top, at: self.arrow_x };
+        let backing = self.backing.get_or_insert_with(|| Rc::new(Backing::new(window))).clone();
+        let shape = lay(shape, (CARD_W + 2. * SHADE, self.window_h.get()), self.glass(), backing.as_ref().as_ref(), &theme);
         // The window fades as a whole, as the system composes it, its
         // shadow with it; the system is told only of a change.
-        if self.fade.since.is_none() {
-            self.fade.since = Some(Instant::now());
-        }
         let alpha = self.fade.now();
         if self.alpha_set.replace(Some(alpha)) != Some(alpha) {
             crate::sys::set_window_alpha(window, alpha);
-        }
-        if !self.fade.done() {
-            window.request_animation_frame();
         }
         let router = cx.entity().downgrade();
         div()
@@ -520,29 +519,35 @@ impl Toki {
             .relative()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
-            .font_family(theme.font_family.clone())
+            .font(self.font.clone())
             .text_color(theme.foreground)
             .text_size(px(13.))
+            // A press anywhere on the card puts a row's details away, and the
+            // same press on their own row does not open them again.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.pressed = this.detail.as_ref().map(|d| d.key.clone());
+                this.close_detail(cx);
+            }))
             .on_action(cx.listener(|this, _: &TogglePin, _, cx| this.toggle_pin(cx)))
             .on_action(cx.listener(|this, _: &Today, _, cx| {
                 this.show_tab("calendar", cx);
                 this.go_today(cx);
             }))
-            .on_action(cx.listener(|this, _: &MonthBefore, _, cx| this.step_month(-1, cx)))
-            .on_action(cx.listener(|this, _: &MonthAfter, _, cx| this.step_month(1, cx)))
-            .on_action(cx.listener(|this, _: &DayBefore, _, cx| this.step_day(-1, cx)))
-            .on_action(cx.listener(|this, _: &DayAfter, _, cx| this.step_day(1, cx)))
-            .on_action(cx.listener(|this, _: &WeekBefore, _, cx| this.step_day(-7, cx)))
-            .on_action(cx.listener(|this, _: &WeekAfter, _, cx| this.step_day(7, cx)))
+            .on_action(cx.listener(|this, _: &MonthBefore, _, cx| this.on_calendar(|this, cx| this.step_month(-1, cx), cx)))
+            .on_action(cx.listener(|this, _: &MonthAfter, _, cx| this.on_calendar(|this, cx| this.step_month(1, cx), cx)))
+            .on_action(cx.listener(|this, _: &DayBefore, _, cx| this.on_calendar(|this, cx| this.step_day(-1, cx), cx)))
+            .on_action(cx.listener(|this, _: &DayAfter, _, cx| this.on_calendar(|this, cx| this.step_day(1, cx), cx)))
+            .on_action(cx.listener(|this, _: &WeekBefore, _, cx| this.on_calendar(|this, cx| this.step_day(-7, cx), cx)))
+            .on_action(cx.listener(|this, _: &WeekAfter, _, cx| this.on_calendar(|this, cx| this.step_day(7, cx), cx)))
             .on_action(cx.listener(|this, _: &CalendarTab, _, cx| this.show_tab("calendar", cx)))
             .on_action(cx.listener(|this, _: &RemindersTab, _, cx| this.show_tab("reminders", cx)))
             .on_action(cx.listener(|this, _: &UndoTick, _, cx| this.undo_tick(cx)))
             .on_action(cx.listener(|this, _: &RedoTick, _, cx| this.redo_tick(cx)))
-            .on_action(cx.listener(|this, _: &Escape, _, cx| this.close(cx)))
+            .on_action(cx.listener(|this, _: &Escape, _, cx| if this.detail.is_some() { this.close_detail(cx) } else { this.close(cx) }))
             .on_action(cx.listener(|this, _: &crate::CloseWindow, _, cx| this.close(cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(None, cx)))
+            .child(shape)
             .child(card)
-            .child(arrow)
             // The scroll router, a raw listener in the capture phase,
             // registered at paint, before any scroller hears the wheel.
             .child(
@@ -551,6 +556,8 @@ impl Toki {
                     move |_, _, window, _| {
                         window.on_mouse_event(move |e: &ScrollWheelEvent, phase, window, cx| {
                             if phase == DispatchPhase::Capture {
+                                // The row goes from under its details' arrow.
+                                let _ = router.update(cx, |s, cx| s.close_detail(cx));
                                 match router.update(cx, |s, _| s.scrollers.route(e)) {
                                     Ok(crate::scroll::Route::Stop) => {
                                         cx.stop_propagation();
@@ -572,68 +579,81 @@ impl Toki {
             .into_any_element()
     }
 
-    /// The row over everything: the two tabs, the way to the settings, the
-    /// pin.
+    /// The row over everything: the two tabs with the pin between them. A
+    /// tab fills its end of the card, its outer corner going round with the
+    /// card's and the others square, as MiniCalendar had them.
     fn render_head(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let (accent, hover, pinned) = (theme.primary, theme.foreground.opacity(0.07), self.pinned);
-        let tabs = self.motion.segmented(
-            "card-tab",
-            vec![("calendar", "icons/calendar.svg", t("Calendar").into()), ("reminders", "icons/circle-check.svg", t("Reminders").into())],
-            self.tab,
-            true,
-            Rc::new(|this: &mut Self, key, _, cx| this.show_tab(key, cx)),
-            cx,
-        );
-        let button = |id: &'static str, icon: &'static str, ink: Hsla, label: SharedString| {
-            div()
-                .id(id)
-                .relative()
-                .size(px(BUTTON))
-                .flex_shrink_0()
+        let (accent, ink, pinned) = (theme.primary, theme.foreground, self.pinned);
+        let tab = |key: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            let on = self.tab == key;
+            // The wash goes from one tab to the other where it stands.
+            let moving = self.motion.amount(&format!("card-{key}"), on, cx);
+            let at = moving.unwrap_or(if on { 1. } else { 0. });
+            let corner = |d: Stateful<Div>| if key == "calendar" { d.rounded_tl(px(RADIUS - TAB_IN)) } else { d.rounded_tr(px(RADIUS - TAB_IN)) };
+            corner(div().id(key))
+                .flex_1()
+                .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(7.))
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .managed_tooltip(move |window, cx| tip(label.clone(), window, cx))
-                .child(Icon::default().path(icon).with_size(px(15.)).text_color(ink))
+                .text_size(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if on { accent } else { ink.opacity(0.78) })
+                .bg(accent.opacity(if theme.mode.is_dark() { 0.2 } else { 0.14 } * at))
+                .hover(move |s| if on { s } else { s.bg(accent.opacity(0.06)) })
+                .when(moving.is_some(), |d| d.child(next_frame()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    swallow_click(window, cx);
+                    this.show_tab(key, cx);
+                }))
+                .child(words(label))
         };
-        let waiting = self.update.found.is_some();
-        let dot = self.motion.presence("gear-dot", waiting, cx);
-        h_flex()
+        let calendar = tab("calendar", t("Calendar"), cx);
+        let reminders = tab("reminders", t("Reminders"), cx);
+        let pin = div()
+            .id("card-pin")
+            .group("pin")
+            .w(px(40.))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .managed_tooltip(move |window, cx| tip(if pinned { t("Auto-Hide Window (⌘⇧P)") } else { t("Pin the Window (⌘⇧P)") }, window, cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.toggle_pin(cx);
+            }))
+            .child(
+                div()
+                    .size(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(7.))
+                    .group_hover("pin", move |s| s.bg(ink.opacity(0.07)))
+                    .child(Icon::default().path(if pinned { "icons/pin-filled.svg" } else { "icons/pin.svg" }).with_size(px(15.)).text_color(if pinned { accent } else { theme.muted_foreground })),
+            );
+        // The line is a box of its own: a border on one side of a box with no
+        // ground left a trace of itself along the other.
+        v_flex()
             .h(px(HEAD_H))
             .flex_shrink_0()
-            .pl(px(8.))
-            .pr(px(8.))
-            .gap(px(4.))
-            .items_center()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(div().flex_1().min_w_0().mr(px(4.)).child(tabs))
-            .child(button("card-settings", "icons/settings.svg", theme.muted_foreground, t("Settings (⌘,)").into()).children(waiting_dot(waiting, dot, accent)).on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                this.open_settings(None, cx);
-            })))
-            .child(
-                button("card-pin", if pinned { "icons/pin-filled.svg" } else { "icons/pin.svg" }, if pinned { accent } else { theme.muted_foreground }, if pinned { t("Auto-Hide Window (⌘⇧P)").into() } else { t("Pin the Window (⌘⇧P)").into() })
-                    .when(pinned, |d| d.bg(accent.opacity(0.12)))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.toggle_pin(cx);
-                    })),
-            )
+            .child(h_flex().flex_1().min_h_0().p(px(TAB_IN)).child(calendar).child(pin).child(reminders))
+            .child(div().h(px(1.)).bg(line(&theme)))
             .into_any_element()
     }
 
     // -- the month -------------------------------------------------------------------
 
-    fn render_calendar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_calendar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let month = self.render_month(cx);
-        let day = self.render_day(cx);
-        v_flex().size_full().child(month).child(div().mx(px(PAD)).h(px(1.)).flex_shrink_0().bg(theme.border)).child(day).into_any_element()
+        let day = self.render_day(window, cx);
+        v_flex().size_full().child(month).child(div().mx(px(PAD)).h(px(1.)).flex_shrink_0().bg(line(&theme))).child(day).into_any_element()
     }
 
     fn render_month(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -676,9 +696,9 @@ impl Toki {
                 swallow_click(window, cx);
                 this.go_today(cx);
             }))
-            .child(coming(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(day_text(Shape::Month, self.month))));
+            .child(coming(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(words(day_text(Shape::Month, self.month)))));
         let head = h_flex()
-            .h(px(44.))
+            .h(px(MONTH_HEAD))
             .flex_shrink_0()
             .items_center()
             .justify_between()
@@ -689,8 +709,8 @@ impl Toki {
             .child(arrow("month-after", "icons/chevron-right.svg", 1, "⌘]", cx));
         let first = usize::from(self.week_start());
         let letters = crate::sys::weekday_letters();
-        let week = h_flex().h(px(18.)).flex_shrink_0().children((0..7).map(|n| {
-            div().w(px(SQUARE_W)).flex().justify_center().text_size(px(11.)).text_color(theme.muted_foreground).child(letters.get((n + first) % 7).cloned().unwrap_or_default())
+        let week = h_flex().h(px(LETTERS_H)).flex_shrink_0().children((0..7).map(|n| {
+            div().w(px(SQUARE_W)).flex().justify_center().text_size(px(11.)).text_color(theme.muted_foreground).child(words(letters.get((n + first) % 7).cloned().unwrap_or_default()))
         }));
         // The chosen day's plate, sliding from the day before it.
         let at = |i: usize| ((i % 7) as f32 * SQUARE_W + (SQUARE_W - CHOSEN) / 2., (i / 7) as f32 * SQUARE_H + (SQUARE_H - CHOSEN) / 2.);
@@ -736,12 +756,12 @@ impl Toki {
                         .relative()
                         .items_center()
                         .opacity(pale)
-                        .child(div().h(px(if lunar { 15. } else { 18. })).line_height(px(if lunar { 15. } else { 18. })).text_size(px(if lunar { 13. } else { 14.5 })).text_color(ink).child(day.day.to_string()))
-                        .when(lunar, |d| d.child(div().h(px(11.)).line_height(px(11.)).text_size(px(9.)).text_color(quiet).whitespace_nowrap().children(s.under.clone())))
+                        .child(div().h(px(if lunar { 15. } else { 18. })).line_height(px(if lunar { 15. } else { 18. })).text_size(px(if lunar { 13. } else { 14.5 })).text_color(ink).child(words(day.day.to_string())))
+                        .when(lunar, |d| d.child(div().h(px(11.)).line_height(px(11.)).text_size(px(9.)).text_color(quiet).whitespace_nowrap().children(s.under.clone().map(words))))
                         .child(h_flex().h(px(4.)).mt(px(if lunar { 1. } else { 2. })).gap(px(2.)).children(s.dots.iter().map(|c| div().size(px(4.)).rounded_full().bg(if today { theme.primary_foreground } else { seen(*c, &theme) })))),
                 )
         });
-        let mut rows: Vec<Vec<AnyElement>> = (0..6).map(|_| Vec::new()).collect();
+        let mut rows: Vec<Vec<AnyElement>> = (0..self.squares.len() / 7).map(|_| Vec::new()).collect();
         for (i, s) in squares.enumerate() {
             rows[i / 7].push(s.into_any_element());
         }
@@ -755,22 +775,24 @@ impl Toki {
         v_flex()
             .relative()
             .flex_shrink_0()
-            .px(px(PAD - 1.))
-            .pb(px(8.))
+            .px(px(PAD))
+            .pb(px(MONTH_FOOT))
             .on_scroll_wheel(cx.listener(|this, e, _, cx| this.turn_wheel(e, cx)))
             .child(canvas(move |b, _, _| place.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
             .child(head)
             .child(week)
-            .child(coming(div().child(div().relative().children(plate).child(grid))))
+            // A month of more weeks or fewer opens and shuts over the day's
+            // name under it.
+            .child(div().h(px(self.weeks_h.now())).when(self.weeks_h.moving(), |d| d.overflow_hidden()).child(coming(div().child(div().relative().children(plate).child(grid)))))
             .into_any_element()
     }
 
     // -- the day ---------------------------------------------------------------------
 
-    fn render_day(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_day(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let (t_day, moving) = run(self.day_at, PAGE_IN);
-        let words = self.lunar().then(|| {
+        let almanac = self.lunar().then(|| {
             // The lunar date whole, and every festival and term on it: the
             // square has room for one.
             let mut all: Vec<String> = Lunar::of(self.chosen).map(|l| l.full()).into_iter().collect();
@@ -780,13 +802,13 @@ impl Toki {
         });
         let head = h_flex()
             .flex_shrink_0()
+            .h(px(DAY_HEAD))
             .px(px(PAD))
             .pt(px(12.))
-            .pb(px(8.))
             .gap(px(10.))
             .items_baseline()
-            .child(div().flex_shrink_0().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(day_text(Shape::Long, self.chosen)))
-            .children(words.map(|w| div().flex_1().min_w_0().text_right().truncate().text_size(px(12.)).text_color(theme.muted_foreground).child(w)));
+            .child(div().flex_shrink_0().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(words(day_text(Shape::Long, self.chosen))))
+            .children(almanac.map(|w| div().flex_1().min_w_0().text_right().truncate().text_size(px(12.)).text_color(theme.muted_foreground).child(words(w))));
         let items: Vec<Item> = on_day(&self.events, &self.reminders, self.chosen);
         let here: Vec<String> = items.iter().map(|i| match i {
             Item::Event(e) => event_key(e),
@@ -803,23 +825,40 @@ impl Toki {
             .chain(gone.into_iter().map(|(r, ticked, at)| (Owned::Reminder(r), Some(at), ticked)))
             .collect();
         let empty = items.is_empty();
+        let whens: Vec<Vec<String>> = items
+            .iter()
+            .map(|(item, ..)| match item {
+                Owned::Event(e) => match e.hours_on(self.chosen) {
+                    (None, None) => vec![t("All day").to_string()],
+                    (Some(from), Some(to)) if from == to && e.start == e.end => vec![time_text(from)],
+                    (from, to) => vec![from.map_or("…".into(), time_text), to.map_or("…".into(), time_text)],
+                },
+                Owned::Reminder(r) => vec![r.due.and_then(|d| d.minute()).map_or_else(|| t("All day").to_string(), time_text)],
+            })
+            .collect();
+        self.set_when_width(whens.iter().flatten(), window);
+        let mut seen = self.seen_of(&self.day_scroll, 0.);
         let rows: Vec<AnyElement> = items
             .into_iter()
-            .map(|(item, at, ticked)| match item {
-                Owned::Event(e) => self.render_event(&e, cx),
-                Owned::Reminder(r) => {
-                    let when = match r.due.and_then(|d| d.minute()) {
-                        Some(m) => vec![time_text(m)],
-                        None => vec![t("All day").to_string()],
-                    };
-                    self.render_reminder(&r, when, ticked, at, cx)
+            .zip(whens)
+            .map(|((item, at, ticked), when)| {
+                let key = match &item {
+                    Owned::Event(e) => event_key(e),
+                    Owned::Reminder(r) => row_key(r),
+                };
+                if let Some(away) = seen.passes(&format!("row-{key}"), at.is_some(), &self.heights) {
+                    return away;
+                }
+                match item {
+                    Owned::Event(e) => self.render_event(&e, when, cx),
+                    Owned::Reminder(r) => self.render_reminder(&r, when, ticked, at, cx),
                 }
             })
             .collect();
-        let asks = self.render_asks(&[(Kind::Events, self.events_access == Access::Unasked), (Kind::Reminders, self.reminders_access == Access::Unasked)], cx);
-        let none = (empty && asks.is_none()).then(|| div().absolute().inset_0().pb(px(24.)).flex().items_center().justify_center().text_color(theme.muted_foreground).child(t("No events")));
+        let asks = self.render_asks(&[(Kind::Events, self.events_access == Access::Unasked || self.events_access == Access::Refused && self.asks()), (Kind::Reminders, self.reminders_access == Access::Unasked)], cx);
+        let none = (empty && asks.is_none()).then(|| nothing(t("No events"), &theme));
         self.scrollers.name(&self.day_scroll);
-        let list = v_flex().id("day-list").size_full().overflow_y_scroll().track_scroll(&self.day_scroll).child(v_flex().px(px(PAD)).pb(px(12.)).children(asks).children(rows));
+        let list = v_flex().id("day-list").size_full().overflow_y_scroll().track_scroll(&self.day_scroll).child(self.measured(DAY_LIST, v_flex().px(px(PAD)).pb(px(12.)).children(asks).children(none).children(rows), cx));
         v_flex()
             .flex_1()
             .min_h_0()
@@ -832,7 +871,7 @@ impl Toki {
                     .opacity(t_day)
                     .when(moving, |d| d.child(next_frame()))
                     .child(head)
-                    .child(self.scroller(list.into_any_element(), &self.day_scroll, &theme).children(none)),
+                    .child(self.scroller(list.into_any_element(), &self.day_scroll, &theme)),
             )
             .into_any_element()
     }
@@ -845,13 +884,33 @@ impl Toki {
             .flex_1()
             .min_h_0()
             .child(list)
-            .children(edge_fade(handle, theme.background, true, px(0.)))
-            .children(edge_fade(handle, theme.background, false, px(RADIUS - 1.)))
-            .vertical_scrollbar(handle)
+            // On its way to its height the card is shorter than its list for
+            // a moment, and nothing is cut then.
+            .when(self.over, |d| {
+                d.children(cut_edges(handle, self.glass(), px(0.), theme)).vertical_scrollbar(handle)
+            })
+    }
+
+    /// What the card's height is made from, its own height kept by name as
+    /// it is drawn.
+    fn measured(&self, name: &'static str, content: Div, cx: &mut Context<Self>) -> Div {
+        let (heights, entity) = (self.heights.clone(), cx.entity().downgrade());
+        let seen = canvas(
+            move |b, _, cx| {
+                let h = f32::from(b.size.height);
+                if heights.borrow_mut().insert(name.into(), h).is_none_or(|was| (was - h).abs() > 0.5) {
+                    let _ = entity.update(cx, |_, cx| cx.notify());
+                }
+            },
+            |_, _, _, _| {},
+        );
+        content.relative().flex_shrink_0().child(seen.absolute().inset_0())
     }
 
     /// What the system has to be asked for, a row each, where it would
-    /// stand once given.
+    /// stand once given. One refused says so too, and its button goes to
+    /// where that is changed: an empty day would say there is nothing on it.
+    /// Reminders refused are a choice, said in their own tab alone.
     fn render_asks(&mut self, kinds: &[(Kind, bool)], cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
         let rows: Vec<AnyElement> = kinds
@@ -859,14 +918,15 @@ impl Toki {
             .filter(|(_, ask)| *ask)
             .map(|(kind, _)| {
                 let kind = *kind;
+                let refused = if kind == Kind::Events { self.events_access } else { self.reminders_access } == Access::Refused;
                 let (icon, name, id) = if kind == Kind::Events { ("icons/calendar.svg", t("Calendars"), "allow-calendars") } else { ("icons/circle-check.svg", t("Reminders"), "allow-reminders") };
                 h_flex()
                     .h(px(44.))
                     .gap(px(8.))
                     .items_center()
                     .child(Icon::default().path(icon).with_size(px(15.)).text_color(theme.muted_foreground))
-                    .child(div().flex_1().child(name))
-                    .child(small_pill(id, "icons/shield.svg", t("Allow"), Press::Primary, false, &theme).on_click(cx.listener(move |this, _, window, cx| {
+                    .child(div().flex_1().child(words(name)))
+                    .child(small_pill(id, if refused { "icons/external-link.svg" } else { "icons/shield.svg" }, if refused { t("Open System Settings") } else { t("Allow") }, Press::Primary, false, &theme).on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         this.allow(kind, true, cx);
                     })))
@@ -878,7 +938,7 @@ impl Toki {
 
     // -- the reminders ---------------------------------------------------------------
 
-    fn render_reminders(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_reminders(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         // The open ones, and those leaving, each where it was.
         let mut all: Vec<Reminder> = self.reminders.iter().filter(|r| !r.done).cloned().collect();
@@ -888,10 +948,22 @@ impl Toki {
         let short = |d: toki_core::day::Day| day_text(if d.year == this_year { Shape::Short } else { Shape::ShortYear }, d);
         let mut rows: Vec<AnyElement> = Vec::new();
         let empty = found.is_empty();
+        let when = |r: &Reminder| {
+            let mut when = match r.span() {
+                None => vec![t("No date").to_string()],
+                Some((first, last)) if first == last => vec![short(first)],
+                Some((first, last)) => vec![format!("{} –", short(first)), short(last)],
+            };
+            when.extend(r.due.and_then(|d| d.minute()).map(time_text));
+            when
+        };
+        self.set_when_width(all.iter().flat_map(when).collect::<Vec<_>>().iter(), window);
+        let mut seen = self.seen_of(&self.list_scroll, 4.);
         for (group, list) in found {
             // A group's name goes with its last row and comes with its first.
             let mut name_at: Option<f32> = Some(0.);
             let mut drawn: Vec<AnyElement> = Vec::new();
+            seen.passes(&format!("group-{group:?}"), true, &self.heights);
             for r in list {
                 let key = row_key(&r);
                 let (at, ticked) = match self.left.get(&key) {
@@ -902,23 +974,20 @@ impl Toki {
                     (Some(a), Some(b)) => Some(a.max(b)),
                     _ => None,
                 };
-                let mut when = match r.span() {
-                    None => vec![t("No date").to_string()],
-                    Some((first, last)) if first == last => vec![short(first)],
-                    Some((first, last)) => vec![format!("{} –", short(first)), short(last)],
-                };
-                when.extend(r.due.and_then(|d| d.minute()).map(time_text));
-                drawn.push(self.render_reminder(&r, when, ticked, at, cx));
+                drawn.push(match seen.passes(&format!("row-{key}"), at.is_some(), &self.heights) {
+                    Some(away) => away,
+                    None => self.render_reminder(&r, when(&r), ticked, at, cx),
+                });
             }
-            let name = div().pt(px(10.)).pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(if group == Group::Overdue { theme.danger } else { theme.muted_foreground }).child(group_name(group));
+            let name = div().pt(px(10.)).pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(if group == Group::Overdue { theme.danger } else { theme.muted_foreground }).child(words(group_name(group)));
             rows.push(self.folding(&format!("group-{group:?}"), name_at, name, cx));
             rows.extend(drawn);
         }
-        let asks = self.render_asks(&[(Kind::Reminders, self.reminders_access != Access::Given && self.has_store())], cx);
-        let none = (empty && asks.is_none()).then(|| div().absolute().inset_0().pb(px(24.)).flex().items_center().justify_center().text_color(theme.muted_foreground).child(t("No reminders")));
+        let asks = self.render_asks(&[(Kind::Reminders, self.reminders_access == Access::Unasked || self.reminders_access == Access::Refused && self.asks())], cx);
+        let none = (empty && asks.is_none()).then(|| nothing(t("No reminders"), &theme).pt(px(10.)));
         self.scrollers.name(&self.list_scroll);
-        let list = v_flex().id("reminder-list").size_full().overflow_y_scroll().track_scroll(&self.list_scroll).child(v_flex().px(px(PAD)).pt(px(4.)).pb(px(12.)).children(asks).children(rows));
-        v_flex().size_full().child(self.scroller(list.into_any_element(), &self.list_scroll, &theme).children(none)).into_any_element()
+        let list = v_flex().id("reminder-list").size_full().overflow_y_scroll().track_scroll(&self.list_scroll).child(self.measured(REMINDER_LIST, v_flex().px(px(PAD)).pt(px(4.)).pb(px(12.)).children(asks).children(none).children(rows), cx));
+        v_flex().size_full().child(self.scroller(list.into_any_element(), &self.list_scroll, &theme)).into_any_element()
     }
 
     // -- a row -----------------------------------------------------------------------
@@ -950,45 +1019,47 @@ impl Toki {
         }
     }
 
+    /// How wide a list's column of times is: as its longest line needs, so
+    /// none runs into the plate beside it, whatever the language, the clock
+    /// and the font, and no less than most lists need, so a day and the
+    /// next have it at one width.
+    fn set_when_width<'a>(&mut self, lines: impl Iterator<Item = &'a String>, window: &Window) {
+        // Many lines are the same: each is measured once.
+        let lines: std::collections::HashSet<&String> = lines.collect();
+        let most = lines.into_iter().map(|l| f32::from(Words::width(l, &self.font, px(WHEN_PX), window))).fold(0., f32::max);
+        let w = (most + 8.).ceil().clamp(WHEN_W, WHEN_MOST);
+        if w != self.when_w {
+            self.when_w = w;
+            self.forget_rows();
+        }
+    }
+
+    /// How tall the rows were is no longer so: their font or their room is
+    /// another.
+    pub(crate) fn forget_rows(&self) {
+        self.heights.borrow_mut().retain(|k, _| !k.starts_with("row-"));
+    }
+
+    /// What of a list its room shows, its first row this far down.
+    fn seen_of(&self, list: &ScrollHandle, top: f32) -> Seen {
+        let room = f32::from(list.bounds().size.height);
+        let from = -f32::from(list.offset().y);
+        Seen { at: top, from: from - AROUND, to: if room > 0. { from + room.max(MOST_H) + AROUND } else { f32::MAX } }
+    }
+
     /// A row: when, and at its right a plate in its calendar's color with
-    /// what it is, which a press opens to its details.
+    /// what it is, which a press opens the details of.
     #[allow(clippy::too_many_arguments)]
-    fn render_row(&mut self, key: String, when: Vec<String>, ink: Hsla, mark: Option<AnyElement>, title: SharedString, struck: bool, notes: Option<String>, details: Vec<Div>, at: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&mut self, key: String, when: Vec<String>, ink: Hsla, mark: Option<AnyElement>, title: String, struck: bool, notes: Option<&str>, at: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let open = self.unfolded.as_ref() == Some(&key);
-        let moving = self.motion.amount(&format!("open-{key}"), open, cx);
+        let open = self.detail.as_ref().is_some_and(|d| d.key == key);
         let wash = ink.opacity(if theme.mode.is_dark() { 0.2 } else { 0.13 });
         let lit = ink.opacity(if theme.mode.is_dark() { 0.27 } else { 0.19 });
         let pale = if struck { 0.5 } else { 1. };
-        // The two lines of notes the row shows shut go as the whole of them
-        // comes.
-        let short = notes.map(|n| {
-            let words = div().pt(px(1.)).text_size(px(11.5)).line_height(px(15.)).text_color(theme.muted_foreground).opacity(pale).line_clamp(2).text_ellipsis().child(n.split_whitespace().collect::<Vec<_>>().join(" "));
-            let shut = match moving {
-                Some(t) => Some(1. - t),
-                None => open.then_some(0.),
-            };
-            self.folding(&format!("short-{key}"), shut, div().child(words), cx)
+        let short = notes.map(|n| toki_core::agenda::notes(n).0).map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|n| !n.is_empty()).map(|n| {
+            div().pt(px(1.)).text_size(px(11.5)).line_height(px(15.)).text_color(theme.muted_foreground).opacity(pale).line_clamp(2).text_ellipsis().child(words(n))
         });
-        let whole = (open || moving.is_some()).then(|| {
-            let lines = v_flex().pt(px(5.)).gap(px(4.)).text_size(px(11.5)).line_height(px(16.)).text_color(theme.foreground.opacity(0.82)).children(details);
-            self.folding(&format!("whole-{key}"), moving, lines, cx)
-        });
-        // Opening past the list's foot, the row takes the list along, as far
-        // as its own top allows.
-        if open && moving.is_some() {
-            let list = if self.tab == "calendar" { &self.day_scroll } else { &self.list_scroll };
-            let (row, room) = (self.row_at.get(), list.bounds());
-            let by = (row.bottom() + px(18.) - room.bottom()).min(row.top() - room.top() - px(26.));
-            if row.size.height > px(0.) && by > px(0.) {
-                list.set_offset(point(list.offset().x, list.offset().y - by));
-            }
-        }
-        let place = open.then(|| {
-            let at = self.row_at.clone();
-            canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full()
-        });
-        let pressed = key.clone();
+        let (places, place_of, pressed) = (self.places.clone(), key.clone(), key.clone());
         let plate = h_flex()
             .id(ElementId::Name(format!("row-{key}").into()))
             .relative()
@@ -1000,83 +1071,38 @@ impl Toki {
             .pr(px(10.))
             .py(px(6.))
             .rounded(px(8.))
-            .bg(wash)
+            .bg(if open { lit } else { wash })
             .cursor_pointer()
             .hover(move |s| s.bg(lit))
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
-                this.row_at.set(Bounds::default());
-                this.unfolded = if this.unfolded.as_ref() == Some(&pressed) { None } else { Some(pressed.clone()) };
-                cx.notify();
+                if this.pressed.take().as_ref() != Some(&pressed) {
+                    this.open_detail(pressed.clone(), cx);
+                }
             }))
+            // Where it stands, for its details' arrow.
+            .child(canvas(move |b, _, _| { places.borrow_mut().insert(place_of, b); }, |_, _, _, _| ()).absolute().inset_0())
             // The color whole, a bar inside the plate's corners.
             .child(div().absolute().left(px(5.)).top(px(6.)).bottom(px(6.)).w(px(3.)).rounded_full().bg(ink))
-            .children(place)
             .children(mark)
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_size(px(13.)).line_height(px(17.)).opacity(pale).when(struck, |d| d.line_through()).child(title))
-                    .children(short)
-                    .children(whole),
+                    .child(div().text_size(px(13.)).line_height(px(17.)).opacity(pale).when(struck, |d| d.line_through()).line_clamp(2).text_ellipsis().child(words(named(title))))
+                    .children(short),
             );
-        let when = v_flex().w(px(WHEN_W)).flex_shrink_0().pt(px(6.)).text_size(px(11.)).line_height(px(15.)).text_color(theme.muted_foreground).whitespace_nowrap().children(when);
+        let when = v_flex().w(px(self.when_w)).flex_shrink_0().pt(px(6.)).pr(px(6.)).text_size(px(WHEN_PX)).line_height(px(15.)).text_color(theme.muted_foreground).children(when.into_iter().map(|l| div().truncate().child(words(l))));
         // The air between two rows is inside each, so it goes with it.
         self.folding(&format!("row-{key}"), at, div().py(px(2.5)).child(h_flex().items_start().child(when).child(plate)), cx)
     }
 
-    fn render_event(&mut self, e: &Event, cx: &mut Context<Self>) -> AnyElement {
+    fn render_event(&mut self, e: &Event, when: Vec<String>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let key = event_key(e);
         let source = self.source(&e.source).cloned();
         let ink = source.as_ref().map_or(theme.muted_foreground, |s| seen(color(s), &theme));
-        let when = match e.hours_on(self.chosen) {
-            (None, None) => vec![t("All day").to_string()],
-            (Some(from), Some(to)) if from == to && e.start == e.end => vec![time_text(from)],
-            (from, to) => vec![from.map_or("…".into(), time_text), to.map_or("…".into(), time_text)],
-        };
-        let last = e.last_day();
-        let medium = |d| day_text(Shape::Medium, d);
-        let whole = match (e.all_day, e.from.day == last) {
-            (true, true) => medium(last),
-            (true, false) => format!("{} – {}", medium(e.from.day), medium(last)),
-            (false, one) => {
-                let long = crate::sys::lasting_text(e.end - e.start).map(|l| format!(" ({l})")).unwrap_or_default();
-                let (from, to) = (time_text(e.from.minute), time_text(e.to.minute));
-                // The day on a line of its own and the hours under it, or
-                // each end on its own.
-                match one {
-                    _ if e.end <= e.start => format!("{}\n{from}", medium(last)),
-                    true => format!("{}\n{from} – {to}{long}", medium(last)),
-                    false => format!("{} {from} –\n{} {to}{long}", medium(e.from.day), medium(e.to.day)),
-                }
-            }
-        };
-        let mut details = vec![detail("icons/clock.svg", div().child(whole).into_any_element(), &theme)];
-        details.extend(e.location.as_ref().map(|l| detail("icons/map-pin.svg", written(format!("where-{key}"), &l.replace('\n', " "), &theme), &theme)));
-        let notes = e.notes.as_deref().map(plain).filter(|n| !n.is_empty());
-        details.extend(self.written_details(&key, notes.as_deref(), e.url.as_deref(), &theme));
-        details.extend(source.map(|s| detail("icons/calendar.svg", div().child(s.title).into_any_element(), &theme)));
-        self.render_row(key, when, ink, None, e.title.clone().into(), false, notes, details, None, cx)
-    }
-
-    /// The notes whole and the link, the same for both kinds.
-    fn written_details(&self, key: &str, notes: Option<&str>, url: Option<&str>, theme: &Theme) -> Vec<Div> {
-        let mut found: Vec<Div> = notes.map(|n| detail("icons/file-text.svg", written(format!("notes-{key}"), n, theme), theme)).into_iter().collect();
-        // Many programs write the same link in the notes and as the link.
-        if let Some(url) = url.map(web_link).filter(|u| !notes.is_some_and(|n| n.contains(u.as_str()))) {
-            let (ink, shown) = (theme.link, url.clone());
-            found.push(detail(
-                "icons/link.svg",
-                div().id(ElementId::Name(format!("link-{key}").into())).truncate().cursor_pointer().text_color(ink).text_decoration_1().text_decoration_color(ink.opacity(0.4)).hover(move |s| s.text_decoration_color(ink)).on_click(move |_, window, cx| {
-                    swallow_click(window, cx);
-                    crate::sys::open(&url);
-                }).child(shown).into_any_element(),
-                theme,
-            ));
-        }
-        found
+        self.render_row(key, when, ink, None, e.title.clone(), e.canceled, e.notes.as_deref(), None, cx)
     }
 
     fn render_reminder(&mut self, r: &Reminder, when: Vec<String>, ticked: bool, at: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
@@ -1114,20 +1140,7 @@ impl Toki {
                     .when(filling > 0. && filling < 1., |d| d.child(next_frame())),
             )
             .into_any_element();
-        let mut details: Vec<Div> = Vec::new();
-        if let Some(d) = r.due {
-            let time = d.minute().map(|m| format!(" {}", time_text(m))).unwrap_or_default();
-            details.push(detail("icons/clock.svg", div().child(format!("{}{time}", day_text(Shape::Medium, d.on()))).into_any_element(), &theme));
-        }
-        if let Some((every, n)) = r.repeats {
-            details.push(detail("icons/refresh.svg", div().child(group_name(Group::Each(every, n))).into_any_element(), &theme));
-        }
-        let notes = r.notes.as_deref().map(plain).filter(|n| !n.is_empty());
-        details.extend(self.written_details(&key, notes.as_deref(), r.url.as_deref(), &theme));
-        details.extend(source.map(|s| detail("icons/list-bullets.svg", div().child(s.title).into_any_element(), &theme)));
-        let marks = priority(r.priority);
-        let title = if marks.is_empty() { r.title.clone() } else { format!("{marks} {}", r.title) };
-        self.render_row(key, when, ink, Some(mark), title.into(), done, notes, details, at, cx)
+        self.render_row(key, when, ink, Some(mark), marked_title(r), done, r.notes.as_deref(), at, cx)
     }
 
     /// What could not be done, over the card's foot for its time.
@@ -1170,6 +1183,30 @@ impl Toki {
     }
 }
 
+/// How far past a list's room its rows are still drawn: a flick shows none
+/// coming.
+const AROUND: f32 = 400.;
+
+/// The part of a list that shows, as its rows are gone through from the
+/// top. A row away from it that was drawn before is a box of its height, so
+/// a list of hundreds costs what its room holds.
+struct Seen {
+    at: f32,
+    from: f32,
+    to: f32,
+}
+
+impl Seen {
+    /// The box for a row out of sight; none for one to be drawn, in sight,
+    /// moving, or never drawn yet.
+    fn passes(&mut self, name: &str, moving: bool, heights: &std::cell::RefCell<std::collections::HashMap<String, f32>>) -> Option<AnyElement> {
+        let h = heights.borrow().get(name).copied()?;
+        let top = self.at;
+        self.at += h;
+        (!moving && (self.at < self.from || top > self.to)).then(|| div().h(px(h)).flex_shrink_0().into_any_element())
+    }
+}
+
 /// A day's thing held while its row is drawn, which the model is borrowed
 /// for whole.
 enum Owned {
@@ -1177,9 +1214,65 @@ enum Owned {
     Reminder(Reminder),
 }
 
-/// Every occurrence of a repeating event has the event's identifier.
-fn event_key(e: &Event) -> String {
-    format!("{}@{}", e.id, e.start)
+/// A reminder's name after the marks the system's own Reminders has for
+/// its priority.
+pub(crate) fn marked_title(r: &Reminder) -> String {
+    let title = named(r.title.clone());
+    match r.priority {
+        1..=4 => format!("!!! {title}"),
+        5 => format!("!! {title}"),
+        6..=9 => format!("! {title}"),
+        _ => title,
+    }
+}
+
+/// What something with no name of its own is called.
+pub(crate) fn named(title: String) -> String {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() { t("Untitled").into() } else { title }
+}
+
+/// A list with nothing in it, as tall as a row.
+fn nothing(said: &'static str, theme: &Theme) -> Div {
+    div().h(px(36.)).flex().items_center().justify_center().text_color(theme.muted_foreground).child(words(said))
+}
+
+/// A hairline on the card: of the ink, so it is as strong over whatever
+/// shows through.
+pub(crate) fn line(theme: &Theme) -> Hsla {
+    theme.foreground.opacity(if theme.mode.is_dark() { 0.14 } else { 0.11 })
+}
+
+/// What is at the edges of a list that goes on past them. On a whole ground
+/// it fades into it; where something shows through there is no one color to
+/// fade into, and a hairline at the top says the list goes under what is
+/// over it.
+pub(crate) fn cut_edges(handle: &ScrollHandle, glass: f32, top: Pixels, theme: &Theme) -> Vec<AnyElement> {
+    if glass > 0. {
+        let gone = handle.offset().y < px(-1.);
+        return gone.then(|| div().absolute().top_0().left_0().right_0().h(px(1.)).bg(line(theme)).into_any_element()).into_iter().filter(|_| top == px(0.)).collect();
+    }
+    [edge_fade(handle, theme.background, true, top), edge_fade(handle, theme.background, false, px(RADIUS - 1.))].into_iter().flatten().collect()
+}
+
+/// How much of its ground a window keeps with this much showing through:
+/// whole with none, and never less than its words need.
+pub(crate) fn ground_of(glass: f32) -> f32 {
+    1. - 0.85 * glass
+}
+
+/// The window's shape as it is now, laid under what gpui draws, or drawn
+/// by gpui where the system lays nothing.
+pub(crate) fn lay(shape: Bubble, size: (f32, f32), glass: f32, backing: Option<&Backing>, theme: &Theme) -> AnyElement {
+    let dark = theme.mode.is_dark();
+    // The edge is a hairline: the shadow darkens the outside of it already.
+    let edge = theme.foreground.opacity(if dark { 0.16 } else { 0.10 });
+    if let Some(b) = backing {
+        b.lay(Laid { bubble: shape, size, dark, glass: glass > 0., ground: theme.background.opacity(ground_of(glass)), edge });
+        return div().into_any_element();
+    }
+    // With nothing under it to let through, the ground is whole.
+    shape.draw(theme.background, edge).into_any_element()
 }
 
 /// A calendar's color where it can be told from the card: a dark blue on

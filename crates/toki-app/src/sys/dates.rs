@@ -48,8 +48,12 @@ fn locale() -> Retained<NSLocale> {
 }
 
 /// Whether the person's clock goes to 24: "j" stands for the hour as they
-/// have it, and comes back with an "a" for a clock of 12.
+/// have it, and comes back with an "a" for a clock of 12. A script says
+/// which (`TOKI_CLOCK=12`).
 fn to_24() -> bool {
+    if let Ok(clock) = std::env::var("TOKI_CLOCK") {
+        return clock != "12";
+    }
     NSDateFormatter::dateFormatFromTemplate_options_locale(&NSString::from_str("j"), 0, Some(&NSLocale::currentLocale())).is_some_and(|f| !f.to_string().contains('a'))
 }
 

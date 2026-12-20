@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 use block2::RcBlock;
 use futures::channel::oneshot;
 use objc2::rc::{autoreleasepool, Retained};
-use objc2::runtime::Bool;
-use objc2::AllocAnyThread as _;
-use objc2_app_kit::NSColorSpace;
-use objc2_event_kit::{EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceFrequency, EKReminder};
+use objc2::runtime::{AnyObject, Bool};
+use objc2::{msg_send, AllocAnyThread as _};
+use objc2_app_kit::{NSColor, NSColorSpace};
+use objc2_event_kit::{EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEvent, EKEventStatus, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceFrequency, EKReminder};
 use objc2_foundation::{NSArray, NSDate, NSDateComponentUndefined, NSError, NSNotification, NSNotificationCenter, NSString};
 use toki_core::agenda::{Access, Due, Event, Every, Reminder, Source};
 
@@ -134,7 +134,7 @@ impl Held {
                 Event {
                     id: e.eventIdentifier().map(|i| i.to_string()).unwrap_or_else(|| e.calendarItemIdentifier().to_string()),
                     source: source_id(&e),
-                    title: e.title().to_string(),
+                    title: title(&e),
                     location: text(e.location()),
                     notes: text(e.notes()),
                     url: e.URL().and_then(|u| text(u.absoluteString())),
@@ -143,6 +143,9 @@ impl Held {
                     end,
                     from: super::moment(start),
                     to: super::moment(end),
+                    repeats: repeats(&e),
+                    canceled: e.status() == EKEventStatus::Canceled,
+                    on_map: on_map(&e),
                 }
             })
             .collect();
@@ -182,18 +185,56 @@ fn text(s: Option<Retained<NSString>>) -> Option<String> {
     s.map(|s| s.to_string()).filter(|s| !s.trim().is_empty())
 }
 
+/// How often something repeats, by the first of its rules.
+fn repeats(item: &EKCalendarItem) -> Option<(Every, u32)> {
+    unsafe {
+        item.recurrenceRules().and_then(|rules| rules.firstObject()).and_then(|rule| {
+            let every = match rule.frequency() {
+                EKRecurrenceFrequency::Daily => Every::Day,
+                EKRecurrenceFrequency::Weekly => Every::Week,
+                EKRecurrenceFrequency::Monthly => Every::Month,
+                EKRecurrenceFrequency::Yearly => Every::Year,
+                _ => return None,
+            };
+            Some((every, u32::try_from(rule.interval()).unwrap_or(1).max(1)))
+        })
+    }
+}
+
+/// What an item is called: nothing for one the system has no name for,
+/// which its own headers say cannot be and some accounts send.
+fn title(item: &EKCalendarItem) -> String {
+    let title: Option<Retained<NSString>> = unsafe { msg_send![item, title] };
+    text(title).unwrap_or_default()
+}
+
+/// Whether an event's place is one picked on a map.
+fn on_map(event: &EKEvent) -> bool {
+    unsafe {
+        let place: Option<Retained<AnyObject>> = msg_send![event, structuredLocation];
+        place.is_some_and(|p| {
+            let at: Option<Retained<AnyObject>> = msg_send![&p, geoLocation];
+            at.is_some()
+        })
+    }
+}
+
 fn source_id(item: &EKCalendarItem) -> String {
     unsafe { item.calendar().map(|c| c.calendarIdentifier().to_string()) }.unwrap_or_default()
 }
 
 fn source(c: &EKCalendar) -> Source {
     unsafe {
-        let rgb = c.color().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace());
+        let color: Option<Retained<NSColor>> = msg_send![c, color];
+        let rgb = color.and_then(|c| c.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()));
+        let account: Option<Retained<AnyObject>> = msg_send![c, source];
+        let account: Option<Retained<NSString>> = account.and_then(|a| msg_send![&a, title]);
         Source {
             id: c.calendarIdentifier().to_string(),
             title: c.title().to_string(),
             color: rgb.map_or([0.5; 3], |c| [c.redComponent() as f32, c.greenComponent() as f32, c.blueComponent() as f32]),
             writable: c.allowsContentModifications(),
+            account: text(account).unwrap_or_default(),
         }
     }
 }
@@ -209,25 +250,15 @@ fn reminder(r: &EKReminder) -> Reminder {
                 time: part(c.hour()).zip(part(c.minute())).map(|(h, m)| (h as u8, m as u8)),
             })
         });
-        let repeats = r.recurrenceRules().and_then(|rules| rules.firstObject()).and_then(|rule| {
-            let every = match rule.frequency() {
-                EKRecurrenceFrequency::Daily => Every::Day,
-                EKRecurrenceFrequency::Weekly => Every::Week,
-                EKRecurrenceFrequency::Monthly => Every::Month,
-                EKRecurrenceFrequency::Yearly => Every::Year,
-                _ => return None,
-            };
-            Some((every, u32::try_from(rule.interval()).unwrap_or(1).max(1)))
-        });
         Reminder {
             id: r.calendarItemIdentifier().to_string(),
             source: source_id(r),
-            title: r.title().to_string(),
+            title: title(r),
             notes: text(r.notes()),
             url: r.URL().and_then(|u| text(u.absoluteString())),
             priority: r.priority().min(9) as u8,
             due,
-            repeats,
+            repeats: repeats(r),
             done: r.isCompleted(),
         }
     }

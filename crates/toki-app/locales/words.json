@@ -62,6 +62,15 @@
     "de": "Erscheinungsbild",
     "es": "Apariencia"
   },
+  "Auto": {
+    "zh-Hans": "自动",
+    "zh-Hant": "自動",
+    "ja": "自動",
+    "ko": "자동",
+    "fr": "Auto",
+    "de": "Automatisch",
+    "es": "Automático"
+  },
   "Auto-Hide Window (⌘⇧P)": {
     "zh-Hans": "自动隐藏窗口 (⌘⇧P)",
     "zh-Hant": "自動隱藏視窗 (⌘⇧P)",
@@ -70,6 +79,15 @@
     "fr": "Masquer la fenêtre automatiquement (⌘⇧P)",
     "de": "Fenster automatisch ausblenden (⌘⇧P)",
     "es": "Ocultar la ventana automáticamente (⌘⇧P)"
+  },
+  "CJK font": {
+    "zh-Hans": "中日韩字体",
+    "zh-Hant": "中日韓字體",
+    "ja": "CJK フォント",
+    "ko": "CJK 글꼴",
+    "fr": "Police CJC",
+    "de": "CJK-Schrift",
+    "es": "Fuente CJK"
   },
   "Calendar": {
     "zh-Hans": "日历",
@@ -88,6 +106,15 @@
     "fr": "Calendriers",
     "de": "Kalender",
     "es": "Calendarios"
+  },
+  "Canceled": {
+    "zh-Hans": "已取消",
+    "zh-Hant": "已取消",
+    "ja": "キャンセル済み",
+    "ko": "취소됨",
+    "fr": "Annulé",
+    "de": "Abgesagt",
+    "es": "Cancelado"
   },
   "Check automatically": {
     "zh-Hans": "自动检查",
@@ -125,6 +152,15 @@
     "de": "Wird gesucht…",
     "es": "Buscando…"
   },
+  "Clear": {
+    "zh-Hans": "清除",
+    "zh-Hant": "清除",
+    "ja": "消去",
+    "ko": "지우기",
+    "fr": "Effacer",
+    "de": "Löschen",
+    "es": "Borrar"
+  },
   "Close Window": {
     "zh-Hans": "关闭窗口",
     "zh-Hant": "關閉視窗",
@@ -142,6 +178,15 @@
     "fr": "Impossible de joindre GitHub.",
     "de": "GitHub ist nicht erreichbar.",
     "es": "No se pudo conectar con GitHub."
+  },
+  "Custom": {
+    "zh-Hans": "自定义",
+    "zh-Hant": "自訂",
+    "ja": "カスタム",
+    "ko": "사용자 지정",
+    "fr": "Au choix",
+    "de": "Eigene",
+    "es": "Personalizado"
   },
   "Daily": {
     "zh-Hans": "每天",
@@ -161,6 +206,33 @@
     "de": "Dunkel",
     "es": "Oscuro"
   },
+  "Download All": {
+    "zh-Hans": "全部下载",
+    "zh-Hant": "全部下載",
+    "ja": "すべてダウンロード",
+    "ko": "모두 다운로드",
+    "fr": "Tout télécharger",
+    "de": "Alle laden",
+    "es": "Descargar todo"
+  },
+  "Download failed": {
+    "zh-Hans": "下载失败",
+    "zh-Hant": "下載失敗",
+    "ja": "ダウンロードできませんでした",
+    "ko": "다운로드 실패",
+    "fr": "Échec du téléchargement",
+    "de": "Laden fehlgeschlagen",
+    "es": "No se pudo descargar"
+  },
+  "Download {size}": {
+    "zh-Hans": "下载 {size}",
+    "zh-Hant": "下載 {size}",
+    "ja": "ダウンロード {size}",
+    "ko": "다운로드 {size}",
+    "fr": "Télécharger ({size})",
+    "de": "Laden ({size})",
+    "es": "Descargar ({size})"
+  },
   "Downloading… {percent}%": {
     "zh-Hans": "正在下载… {percent}%",
     "zh-Hant": "正在下載… {percent}%",
@@ -169,6 +241,15 @@
     "fr": "Téléchargement… {percent} %",
     "de": "Lädt … {percent} %",
     "es": "Descargando… {percent} %"
+  },
+  "English font": {
+    "zh-Hans": "英文字体",
+    "zh-Hant": "英文字體",
+    "ja": "欧文フォント",
+    "ko": "영문 글꼴",
+    "fr": "Police latine",
+    "de": "Lateinische Schrift",
+    "es": "Fuente latina"
   },
   "Every {n} days": {
     "zh-Hans": "每{n}天",
@@ -214,6 +295,24 @@
     "fr": "Fichier",
     "de": "Ablage",
     "es": "Archivo"
+  },
+  "Font": {
+    "zh-Hans": "字体",
+    "zh-Hant": "字體",
+    "ja": "フォント",
+    "ko": "글꼴",
+    "fr": "Police",
+    "de": "Schrift",
+    "es": "Fuente"
+  },
+  "Frosted glass": {
+    "zh-Hans": "磨砂玻璃",
+    "zh-Hant": "磨砂玻璃",
+    "ja": "すりガラス",
+    "ko": "반투명 유리",
+    "fr": "Verre dépoli",
+    "de": "Milchglas",
+    "es": "Vidrio esmerilado"
   },
   "General": {
     "zh-Hans": "通用",
@@ -341,14 +440,41 @@
     "de": "Keine Ereignisse",
     "es": "Sin eventos"
   },
+  "No font matches": {
+    "zh-Hans": "没有匹配的字体",
+    "zh-Hant": "沒有相符的字體",
+    "ja": "一致するフォントはありません",
+    "ko": "일치하는 글꼴 없음",
+    "fr": "Aucune police ne correspond",
+    "de": "Keine Schrift passt",
+    "es": "Ninguna fuente coincide"
+  },
   "No reminders": {
-    "zh-Hans": "无提醒事项",
-    "zh-Hant": "沒有提醒事項",
+    "zh-Hans": "无提醒",
+    "zh-Hant": "無提醒",
     "ja": "リマインダーなし",
     "ko": "미리 알림 없음",
     "fr": "Aucun rappel",
     "de": "Keine Erinnerungen",
     "es": "Sin recordatorios"
+  },
+  "Numbers and symbols": {
+    "zh-Hans": "数字与符号",
+    "zh-Hant": "數字與符號",
+    "ja": "数字と記号",
+    "ko": "숫자와 기호",
+    "fr": "Chiffres et symboles",
+    "de": "Ziffern und Zeichen",
+    "es": "Números y símbolos"
+  },
+  "On this Mac": {
+    "zh-Hans": "本机",
+    "zh-Hant": "本機",
+    "ja": "この Mac",
+    "ko": "이 Mac",
+    "fr": "Sur ce Mac",
+    "de": "Auf diesem Mac",
+    "es": "En este Mac"
   },
   "One-time": {
     "zh-Hans": "一次性",
@@ -431,6 +557,15 @@
     "de": "Toki beenden",
     "es": "Salir de Toki"
   },
+  "Reading fonts…": {
+    "zh-Hans": "正在读取字体…",
+    "zh-Hant": "正在讀取字體…",
+    "ja": "フォントを読み込み中…",
+    "ko": "글꼴을 읽는 중…",
+    "fr": "Lecture des polices…",
+    "de": "Schriften werden gelesen …",
+    "es": "Leyendo fuentes…"
+  },
   "Release Notes": {
     "zh-Hans": "更新说明",
     "zh-Hant": "更新說明",
@@ -450,13 +585,22 @@
     "es": "Notas de la versión"
   },
   "Reminders": {
-    "zh-Hans": "提醒事项",
-    "zh-Hant": "提醒事項",
+    "zh-Hans": "提醒",
+    "zh-Hant": "提醒",
     "ja": "リマインダー",
     "ko": "미리 알림",
     "fr": "Rappels",
     "de": "Erinnerungen",
     "es": "Recordatorios"
+  },
+  "Reset": {
+    "zh-Hans": "重置",
+    "zh-Hant": "重設",
+    "ja": "リセット",
+    "ko": "재설정",
+    "fr": "Réinitialiser",
+    "de": "Zurücksetzen",
+    "es": "Restablecer"
   },
   "Rose": {
     "zh-Hans": "玫瑰",
@@ -467,6 +611,33 @@
     "de": "Rosé",
     "es": "Rosa"
   },
+  "Sans serif": {
+    "zh-Hans": "无衬线",
+    "zh-Hant": "無襯線",
+    "ja": "サンセリフ",
+    "ko": "산세리프",
+    "fr": "Sans serif",
+    "de": "Sans serif",
+    "es": "Sans serif"
+  },
+  "Search fonts": {
+    "zh-Hans": "搜索字体",
+    "zh-Hant": "搜尋字體",
+    "ja": "フォントを検索",
+    "ko": "글꼴 검색",
+    "fr": "Rechercher des polices",
+    "de": "Schriften suchen",
+    "es": "Buscar fuentes"
+  },
+  "Serif": {
+    "zh-Hans": "衬线",
+    "zh-Hant": "襯線",
+    "ja": "セリフ",
+    "ko": "세리프",
+    "fr": "Serif",
+    "de": "Serif",
+    "es": "Serif"
+  },
   "Settings": {
     "zh-Hans": "设置",
     "zh-Hant": "設定",
@@ -475,15 +646,6 @@
     "fr": "Réglages",
     "de": "Einstellungen",
     "es": "Ajustes"
-  },
-  "Settings (⌘,)": {
-    "zh-Hans": "设置 (⌘,)",
-    "zh-Hant": "設定 (⌘,)",
-    "ja": "設定 (⌘,)",
-    "ko": "설정 (⌘,)",
-    "fr": "Réglages (⌘,)",
-    "de": "Einstellungen (⌘,)",
-    "es": "Ajustes (⌘,)"
   },
   "Settings…": {
     "zh-Hans": "设置…",
@@ -583,6 +745,15 @@
     "fr": "Toki affiche vos rappels et les marque comme terminés quand vous les cochez.",
     "de": "Toki zeigt deine Erinnerungen und hakt sie ab, wenn du es tust.",
     "es": "Toki muestra tus recordatorios y los completa cuando los marcas."
+  },
+  "Untitled": {
+    "zh-Hans": "无标题",
+    "zh-Hant": "無標題",
+    "ja": "名称なし",
+    "ko": "제목 없음",
+    "fr": "Sans titre",
+    "de": "Ohne Titel",
+    "es": "Sin título"
   },
   "Up to date.": {
     "zh-Hans": "已是最新版本。",

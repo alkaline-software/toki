@@ -5,6 +5,8 @@ pub mod agenda;
 pub mod almanac;
 pub mod config;
 pub mod day;
+pub mod faces;
+mod packs;
 pub mod paths;
 pub mod process;
 pub mod update;

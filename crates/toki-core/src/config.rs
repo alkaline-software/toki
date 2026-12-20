@@ -20,6 +20,31 @@ pub struct AppConfig {
     /// Ask for the newest release once a day and say so in Settings.
     /// Nothing is installed without the person's press.
     pub check_updates: bool,
+    /// How much shows through the calendar, blurred: 0 for none, to 100.
+    pub glass: u8,
+}
+
+/// How much shows through the calendar until the person says.
+pub const GLASS: u8 = 50;
+
+/// What the calendar's words are set in, by the keys of the app's
+/// `fonts::SERIFS`, `fonts::SANS` and `fonts::CJK`, or `custom` for a font
+/// installed on the machine, named by its family; and which of the two
+/// sets digits and symbols, `latin` or `cjk`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct FontConfig {
+    pub latin: String,
+    pub latin_custom: String,
+    pub cjk: String,
+    pub cjk_custom: String,
+    pub marks: String,
+}
+
+impl Default for FontConfig {
+    fn default() -> Self {
+        Self { latin: "system".into(), latin_custom: String::new(), cjk: "auto".into(), cjk_custom: String::new(), marks: "latin".into() }
+    }
 }
 
 /// What the calendar shows and how.
@@ -39,7 +64,7 @@ pub struct CalendarConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
-        Self { appearance: "system".into(), accent: "rose".into(), language: "system".into(), check_updates: true }
+        Self { appearance: "system".into(), accent: "rose".into(), language: "system".into(), check_updates: true, glass: GLASS }
     }
 }
 
@@ -48,6 +73,7 @@ impl Default for AppConfig {
 pub struct Config {
     pub app: AppConfig,
     pub calendar: CalendarConfig,
+    pub font: FontConfig,
 }
 
 impl Config {

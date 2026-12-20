@@ -69,6 +69,12 @@ PLIST
 identity="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
 codesign --force --options runtime --entitlements crates/toki-app/macos/Toki.entitlements --sign "${identity:--}" "$app" >/dev/null 2>&1 || codesign --force --sign - "$app" >/dev/null 2>&1
 
+# The Dock keeps the picture it first had of a bundle until the bundle's own
+# folder changes, which a new file inside it does not do: an icon drawn
+# again stayed the old one there.
+touch "$app"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" 2>/dev/null
+
 # `open` hands the app the opener's environment, so the opener's is made
 # the one the Dock would give: no shell's PATH, no terminal's marks, the
 # system's own ssh agent. TOKI_* go through, for a probe copy with a

@@ -21,6 +21,8 @@ pub struct Source {
     pub color: [f32; 3],
     /// False for one that is only followed (a holiday calendar).
     pub writable: bool,
+    /// The account it is in (iCloud, Google).
+    pub account: String,
 }
 
 /// One occurrence of an event; a repeating event is one of these a time.
@@ -41,6 +43,12 @@ pub struct Event {
     /// The same two as the person's clock has them.
     pub from: Moment,
     pub to: Moment,
+    /// How often it repeats, and every how many.
+    pub repeats: Option<(Every, u32)>,
+    /// Called off, and still in the calendar.
+    pub canceled: bool,
+    /// Its place has coordinates of its own.
+    pub on_map: bool,
 }
 
 impl Event {
@@ -199,34 +207,281 @@ pub fn groups(reminders: &[Reminder], today: Day) -> Vec<(Group, Vec<&Reminder>)
     out
 }
 
-/// A piece of what a person wrote: where it is in the text, and the link
-/// it is, when it is one.
-pub fn links(text: &str) -> Vec<std::ops::Range<usize>> {
+/// A link in what a person wrote: where it is in the text, and what it
+/// opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub at: std::ops::Range<usize>,
+    pub url: String,
+}
+
+/// What ends a link: room, a quote, or a mark of Chinese or Japanese.
+fn ends_link(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '<' | '>' | '"' | '“' | '”' | '‘' | '’' | '，' | '。' | '、' | '；' | '：' | '！' | '？' | '（' | '）' | '【' | '】' | '「' | '」' | '《' | '》')
+}
+
+/// The endings a name written with no `https://` is taken for a link by.
+/// Those that are also a file's (`.md`, `.py`, `.rs`, `.zip`) are left out.
+const ENDINGS: &[&str] = &[
+    "com", "org", "net", "edu", "gov", "int", "io", "ai", "app", "dev", "co", "me", "us", "uk", "eu", "de", "fr", "es", "it", "nl", "be", "ch", "at", "se", "no", "dk", "fi", "pt", "ie", "cn", "hk", "tw", "jp", "kr", "sg", "in", "au", "nz", "ca", "br", "mx", "ru", "link", "page", "site", "online", "live", "meet", "chat", "cloud", "info", "biz", "xyz", "tv", "fm", "gg", "ly", "gl", "im", "tech", "store", "shop", "blog", "lol",
+];
+
+/// The schemes that open something on the machine itself. What a person was
+/// sent is not trusted to name those.
+const NOT_OPENED: &[&str] = &["file", "javascript", "data", "applescript", "x-apple.systempreferences"];
+
+/// Every link in a text: an address with its scheme (`https://`,
+/// `zoommtg://`, `mailto:`, `tel:`), a site's name without one
+/// (`www.a.org`, `meet.google.com/abc`), and an email address.
+pub fn links(text: &str) -> Vec<Link> {
     let mut found = Vec::new();
     let mut from = 0;
-    while let Some(at) = text[from..].find("http").map(|i| i + from) {
-        let rest = &text[at..];
-        if !(rest.starts_with("http://") || rest.starts_with("https://")) {
-            from = at + 4;
-            continue;
-        }
-        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '，' | '。' | '、' | '；' | '）' | '】' | '」')).unwrap_or(rest.len());
-        // A sentence's mark after a link is the sentence's, and so is the
-        // bracket round it, unless the link opened one itself.
-        let mut link = &rest[..end];
-        while let Some(c) = link.chars().next_back() {
-            let closes = c == ')' && link.matches(')').count() > link.matches('(').count();
-            if !(closes || matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | ']' | '}')) {
-                break;
-            }
-            link = &link[..link.len() - c.len_utf8()];
-        }
-        if link.split_once("//").is_some_and(|(_, host)| !host.is_empty()) {
-            found.push(at..at + link.len());
-        }
-        from = at + link.len().max(4);
+    for word in text.split(ends_link) {
+        let at = from;
+        from = at + word.len() + text[at + word.len()..].chars().next().map_or(0, char::len_utf8);
+        found.extend(link_in(word).map(|(r, url)| Link { at: at + r.start..at + r.end, url }));
     }
     found
+}
+
+/// The link a run of characters with no room in it holds.
+fn link_in(word: &str) -> Option<(std::ops::Range<usize>, String)> {
+    let is_scheme = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-');
+    // With a scheme, from where the scheme's letters begin.
+    let schemed = word.find("://").and_then(|i| {
+        let start = word[..i].char_indices().rev().take_while(|(_, c)| is_scheme(*c)).last().map(|(n, _)| n)?;
+        let known = !NOT_OPENED.contains(&word[start..i].to_ascii_lowercase().as_str());
+        (known && word[start..].starts_with(|c: char| c.is_ascii_alphabetic())).then_some((start, i + 3))
+    });
+    let schemed = schemed.or_else(|| ["mailto:", "tel:"].iter().find_map(|s| word.find(s).map(|i| (i, i + s.len()))));
+    if let Some((start, body)) = schemed {
+        let end = start + trimmed(&word[start..]).len();
+        return (end > body).then(|| (start..end, word[start..end].to_string()));
+    }
+    // Without one, past a bracket or a word of another writing before it
+    // ("会议zoom.us/j/1").
+    let start = word.char_indices().rev().take_while(|(_, c)| c.is_ascii() && !matches!(c, '(' | '[' | '{' | '\'')).last().map(|(n, _)| n)?;
+    let part = trimmed(&word[start..]);
+    let host_end = part.find(['/', '?', '#']).unwrap_or(part.len());
+    let (head, rest) = part.split_at(host_end);
+    let (who, host) = match head.split_once('@') {
+        Some((who, host)) => (Some(who), host),
+        None => (None, head),
+    };
+    let name = host.split_once(':').map_or(host, |(n, port)| if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) { n } else { host });
+    let parts: Vec<&str> = name.split('.').collect();
+    let whole = parts.len() >= 2 && parts.iter().all(|p| !p.is_empty() && !p.starts_with('-') && !p.ends_with('-') && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    let known = parts.last().is_some_and(|e| ENDINGS.contains(&e.to_ascii_lowercase().as_str()));
+    if !whole || !known {
+        return None;
+    }
+    let url = match who {
+        Some(who) if rest.is_empty() && !who.is_empty() && who.bytes().all(|b| b.is_ascii_alphanumeric() || b"._%+-".contains(&b)) => format!("mailto:{part}"),
+        Some(_) => return None,
+        None => format!("https://{part}"),
+    };
+    Some((start..start + part.len(), url))
+}
+
+/// A link without the marks after it, which are the sentence's, and the
+/// bracket round it, unless the link opened one itself.
+fn trimmed(link: &str) -> &str {
+    let mut link = link;
+    while let Some(c) = link.chars().next_back() {
+        let closes = c == ')' && link.matches(')').count() > link.matches('(').count();
+        if !(closes || matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | ']' | '}' | '*' | '|')) {
+            break;
+        }
+        link = &link[..link.len() - c.len_utf8()];
+    }
+    link
+}
+
+/// The address that calls a number, as it is written: its digits, a plus,
+/// and what is keyed after it is answered (an extension after a pause, a
+/// meeting's number and its #). Letters are the keys they stand on.
+pub fn call_link(number: &str) -> String {
+    let mut out = String::from("tel:");
+    for c in number.chars() {
+        match c {
+            '0'..='9' | '+' | '*' | ',' => out.push(c),
+            '#' => out.push_str("%23"),
+            ';' => out.push(','),
+            'a'..='z' | 'A'..='Z' => out.push(char::from(b"22233344455566677778889999"[(c.to_ascii_lowercase() as u8 - b'a') as usize])),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether the words just before a run of digits say it is no phone
+/// number: a meeting's, a password, an order.
+pub fn not_a_phone(before: &str) -> bool {
+    const SAID: &[&str] = &["id", "passcode", "password", "pin", "code", "order", "no", "number", "ref", "reference", "ticket", "invoice", "account", "会议", "會議", "会议号", "会议id", "密码", "密碼", "口令", "验证码", "驗證碼", "学号", "工号", "单号", "订单", "订单号", "编号", "编码", "账号", "卡号", "会議id", "パスコード", "비밀번호", "코드"];
+    let line = before.rsplit('\n').next().unwrap_or_default().to_lowercase();
+    let line = line.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '：' | '#' | '.' | '=' | '(' | '（' | '-' | '是' | '为'));
+    // "phone number", "电话号码" are a phone's all the same.
+    if ["phone number", "contact number", "mobile number", "call no", "phone no", "tel no", "number to call"].iter().any(|p| line.ends_with(p)) {
+        return false;
+    }
+    SAID.iter().any(|w| line.strip_suffix(w).is_some_and(|rest| !w.is_ascii() || !rest.ends_with(|c: char| c.is_ascii_alphanumeric())))
+}
+
+/// The address of a place on the web's map.
+pub fn map_link(place: &str) -> String {
+    let words = place.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut query = String::new();
+    for b in words.bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => query.push(char::from(b)),
+            b' ' => query.push('+'),
+            _ => query.push_str(&format!("%{b:02X}")),
+        }
+    }
+    format!("https://www.google.com/maps/search/?api=1&query={query}")
+}
+
+/// An event's place with its links: those found in it, or the whole of it
+/// on the map when there are none. `on_map` is a place the calendar itself
+/// has coordinates for. A call and a room in a building are nowhere on a
+/// map.
+pub fn place_links(place: &str, found: Vec<Link>, on_map: bool) -> Vec<Link> {
+    let mapped = found.iter().any(|l| l.url.starts_with("https://www.google.com/maps/"));
+    if !found.is_empty() && !mapped {
+        return found;
+    }
+    let low = place.trim().to_lowercase();
+    let call = ["zoom", "teams", "google meet", "webex", "skype", "facetime", "online", "virtual", "remote", "telephone", "phone call", "tbd", "tba", "线上", "線上", "在线", "腾讯会议", "飞书", "钉钉", "电话", "電話", "待定", "オンライン", "온라인", "en ligne", "en línea"].iter().any(|w| low.contains(w));
+    let room = ["room ", "rm ", "meeting room", "conference room", "raum ", "salle ", "sala "].iter().any(|w| low.starts_with(w)) || ["room", "会议室", "會議室", "会議室", "教室", "회의실"].iter().any(|w| low.ends_with(w));
+    if low.is_empty() || !on_map && !mapped && (call || room || !low.chars().any(char::is_alphabetic)) {
+        return found;
+    }
+    let start = place.len() - place.trim_start().len();
+    let name = place.trim();
+    vec![Link { at: start..start + name.len(), url: map_link(name) }]
+}
+
+/// Links of two kinds in one list, in their order; where two stand over
+/// each other the first list's stays.
+pub fn with_links(first: Vec<Link>, more: Vec<Link>) -> Vec<Link> {
+    let mut all = first;
+    for l in more {
+        if !all.iter().any(|f| f.at.start < l.at.end && l.at.start < f.at.end) {
+            all.push(l);
+        }
+    }
+    all.sort_by_key(|l| l.at.start);
+    all
+}
+
+/// Where the words of a link begin and end while notes are read: two
+/// characters no writing uses.
+const OPENS: char = '\u{E000}';
+const SHUTS: char = '\u{E001}';
+
+/// Notes as they read, with the links their words are. Some calendars keep
+/// them as a page's source, and what is drawn is that page's words: a break
+/// where it breaks, the marks it writes as names, and a link where its
+/// words are. They have no room at their ends and one empty line at most
+/// between two others.
+pub fn notes(raw: &str) -> (String, Vec<Link>) {
+    let raw = raw.replace("\r\n", "\n").replace([OPENS, SHUTS], "");
+    let (words, urls) = page_words(&raw);
+    let mut lines: Vec<&str> = Vec::new();
+    for l in words.trim().lines().map(str::trim_end) {
+        if !(l.trim().is_empty() && lines.last().is_some_and(|p| p.trim().is_empty())) {
+            lines.push(l);
+        }
+    }
+    let (mut text, mut found, mut from) = (String::new(), Vec::new(), 0);
+    let mut urls = urls.into_iter();
+    for c in lines.join("\n").chars() {
+        match c {
+            OPENS => from = text.len(),
+            SHUTS => found.extend(urls.next().filter(|_| text.len() > from).map(|url| Link { at: from..text.len(), url })),
+            c => text.push(c),
+        }
+    }
+    (text, found)
+}
+
+/// The words of a page's source, each link's between `OPENS` and `SHUTS`,
+/// and the links' addresses in their order. Anything else comes back as it
+/// is.
+fn page_words(raw: &str) -> (String, Vec<String>) {
+    let low = raw.to_ascii_lowercase();
+    if !["<br", "<p>", "<p ", "<a ", "</", "<div"].iter().any(|t| low.contains(t)) {
+        return (raw.to_string(), Vec::new());
+    }
+    let (mut out, mut urls) = (String::new(), Vec::new());
+    // The address and where its words began, while inside a link; and what
+    // is inside is never shown.
+    let mut inside: Option<(String, usize)> = None;
+    let mut unseen = false;
+    let mut rest = raw;
+    while let Some(i) = rest.find('<') {
+        if !unseen {
+            out.push_str(&unnamed(&rest[..i]));
+        }
+        let Some(end) = rest[i..].find('>').map(|e| i + e).filter(|_| rest[i + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!'))) else {
+            out.push('<');
+            rest = &rest[i + 1..];
+            continue;
+        };
+        let tag = &rest[i + 1..end];
+        let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or_default().to_ascii_lowercase();
+        match (name.as_str(), tag.starts_with('/')) {
+            ("style" | "script" | "head" | "title", shut) => unseen = !shut,
+            ("br", _) | ("p" | "div" | "li" | "ul" | "ol" | "tr" | "h1" | "h2" | "h3" | "table", true) => out.push('\n'),
+            ("td", true) => out.push(' '),
+            ("li", false) => out.push_str("• "),
+            ("a", false) => inside = address(tag).map(|a| (a, out.len())),
+            ("a", true) => {
+                if let Some((url, at)) = inside.take() {
+                    let words = out[at..].trim().to_string();
+                    let opens = url.split_once(':').is_some_and(|(s, _)| !NOT_OPENED.contains(&s.to_ascii_lowercase().as_str()) && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')));
+                    if words.is_empty() {
+                        out.push_str(&url);
+                    } else if opens && !url.starts_with("tel:") && !words.contains([OPENS, SHUTS]) {
+                        // A number's words are found as any number's are, with
+                        // what is keyed after it.
+                        let room = out.len() - out[at..].trim_start().len();
+                        out.insert(room, OPENS);
+                        out.truncate(out.trim_end().len());
+                        out.push(SHUTS);
+                        urls.push(url);
+                    }
+                }
+            }
+            // Addresses in pointed brackets, as mail writes them.
+            _ if tag.contains("://") || tag.contains('@') => out.push_str(tag),
+            _ => {}
+        }
+        rest = &rest[end + 1..];
+    }
+    if !unseen {
+        out.push_str(&unnamed(rest));
+    }
+    (out, urls)
+}
+
+/// The address a link's tag names.
+fn address(tag: &str) -> Option<String> {
+    let at = tag.to_ascii_lowercase().find("href")? + 4;
+    let value = tag[at..].trim_start().strip_prefix('=')?.trim_start();
+    let found = match value.chars().next()? {
+        q @ ('"' | '\'') => value[1..].split(q).next()?,
+        _ => value.split_whitespace().next()?,
+    };
+    (!found.trim().is_empty()).then(|| unnamed(found.trim()))
+}
+
+/// The marks a page's source writes as names.
+fn unnamed(words: &str) -> String {
+    if !words.contains('&') {
+        return words.to_string();
+    }
+    words.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
 }
 
 /// A link as a browser opens it: one written with no scheme is the web's.

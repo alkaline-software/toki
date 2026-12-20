@@ -23,4 +23,6 @@ About keeping Toki fast and light: the three aims of a pass, how one is done, an
 
 ## Log
 
-Newest first. No pass yet: the first covers everything.
+Newest first. No whole pass yet: the first covers everything but what is here.
+
+- **December 20, 2026, the lists.** A frame with 500 reminders took 29 ms and with 60 events on a day 8.7. Rows out of sight are now boxes of the height they were last drawn at (`card::Seen`): 3.2 and 3.0 ms, and 2.1 with an ordinary day. Measured with `crowd` and `sweep`.

@@ -15,6 +15,9 @@ dirs.workspace = true
 ureq = { version = "2", default-features = false, features = ["tls"] }
 # The Chinese calendar's months and days (`almanac.rs`).
 icu_calendar = "2"
+# A fetched face's pack: its sum, and the zip it is (`faces.rs`).
+sha2 = "0.10"
+zip = { version = "8", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 # The installer and updater on Windows; pinned to the version release.yml's vpk uses.

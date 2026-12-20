@@ -11,7 +11,9 @@ What Toki shows comes from two places: the system's calendars and reminders (`sy
 - **A bare executable never asks for the calendar** (`sys::bundled`). It has no words for the system's question, and the system ends an app that asks without them.
 - **A leap month keeps its number and says so** (`Lunar::leap`). It shows as 闰六月 and has no festivals of its own, or 七夕节 comes twice in 2006.
 - **除夕 is the day before the new year,** found by looking at the next day. The last month has 29 days in some years and 30 in others.
-- **The month is always six weeks** (`day::grid`), so the window is as tall for every month.
+- **A month is its own weeks, whole** (`day::grid`): four to six, the ends of the months beside it filling the first and the last.
+
+- **A title may be missing,** though the system's headers say it cannot be, so it is asked for as one that may (`store::title`). One with none is shown as Untitled.
 
 ## Reading
 

@@ -14,14 +14,18 @@ fn a_day_and_its_number_are_each_others() {
 }
 
 #[test]
-fn a_month_is_six_weeks_from_the_day_weeks_start_on() {
+fn a_month_is_its_own_weeks_from_the_day_weeks_start_on() {
     for first in [0, 1, 6] {
         for months in 0..48 {
             let month = month_from(Day::new(2025, 1, 31), months);
             let days = grid(month, first);
             assert_eq!(days[0].weekday(), first);
             assert!(days[..7].contains(&month));
-            assert_eq!(days[41].number() - days[0].number(), 41);
+            // Whole weeks, and none without a day of the month in it.
+            assert_eq!(days.len() % 7, 0);
+            assert_eq!(days[days.len() - 1].number() - days[0].number() + 1, days.len() as i32);
+            let last = month_from(month, 1).plus(-1);
+            assert!(days[days.len() - 7..].contains(&last));
         }
     }
     assert_eq!(month_from(Day::new(2026, 1, 15), -1), Day::new(2025, 12, 1));

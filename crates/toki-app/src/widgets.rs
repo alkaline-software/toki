@@ -111,18 +111,6 @@ pub fn next_frame() -> AnyElement {
     canvas(|_, window, _| window.request_animation_frame(), |_, _, _, _| ()).absolute().size_0().into_any_element()
 }
 
-/// The dot on the gear while a newer version waits, at its top right, so
-/// it is seen with the settings shut: `moving` from `Motion::presence`.
-pub fn waiting_dot(on: bool, moving: Option<(bool, u32)>, color: Hsla) -> Option<AnyElement> {
-    (on || moving.is_some()).then(|| {
-        let dot = div().absolute().top(px(3.)).right(px(3.)).size(px(7.)).rounded_full().bg(color);
-        match moving {
-            Some((coming, n)) => dot.with_animation(ElementId::NamedInteger("gear-dot".into(), n as u64), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { t } else { 1. - t })).into_any_element(),
-            None => dot.into_any_element(),
-        }
-    })
-}
-
 /// The icon a key's sign is drawn with: none for a character that is not
 /// one. Off a Mac ⌘ and ⌥ are the words Ctrl and Alt on their caps.
 fn key_sign(c: char) -> Option<&'static str> {
@@ -292,10 +280,11 @@ pub fn edge_fade(handle: &ScrollHandle, ground: Hsla, top: bool, corner: Pixels)
         let (from, to) = if top { (ground, ground.opacity(0.)) } else { (ground.opacity(0.), ground) };
         div()
             .absolute()
-            .left_0()
-            .right_0()
+            // Inside the card's hairline, which is under it.
+            .left(px(1.))
+            .right(px(1.))
             .h(px(28.))
-            .map(|d| if top { d.top_0().rounded_t(corner) } else { d.bottom_0().rounded_b(corner) })
+            .map(|d| if top { d.top_0().rounded_t(corner) } else { d.bottom(px(1.)).rounded_b(corner) })
             .bg(linear_gradient(180., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
             .into_any_element()
     })
@@ -324,6 +313,9 @@ pub struct Motion {
     choices: RefCell<HashMap<&'static str, (&'static str, &'static str, Option<Instant>)>>,
     /// Where each segment sat at the last draw, relative to its track.
     segments: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    /// Where each slider was last drawn, and the one being dragged.
+    tracks: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
+    dragged: Rc<std::cell::Cell<Option<&'static str>>>,
 }
 
 impl Motion {
@@ -400,6 +392,72 @@ impl Motion {
             .on_click(cx.listener(move |this, _, window, cx| turn(this, !on, window, cx)))
             .child(fill)
             .child(knob)
+            .into_any_element()
+    }
+
+    /// A slider from 0 to 1: the track fills to the knob, which goes to the
+    /// pointer at a press and along with it from then on, wherever it is
+    /// carried. `turn` is given each place it comes to, and at the release
+    /// the last with `true`.
+    #[allow(clippy::type_complexity)]
+    pub fn slider<V: 'static>(&self, id: &'static str, at: f32, width: f32, turn: Rc<dyn Fn(&mut V, f32, bool, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
+        const H: f32 = 20.;
+        const KNOB: f32 = 16.;
+        const LINE: f32 = 4.;
+        let theme = cx.theme().clone();
+        let x = (width - KNOB) * at.clamp(0., 1.);
+        let (tracks, dragged, entity) = (self.tracks.clone(), self.dragged.clone(), cx.entity().downgrade());
+        let along = move |tracks: &RefCell<HashMap<&'static str, Bounds<Pixels>>>, p: Point<Pixels>| {
+            let left = tracks.borrow().get(id).map_or(0., |b| f32::from(b.left()));
+            ((f32::from(p.x) - left - KNOB / 2.) / (width - KNOB)).clamp(0., 1.)
+        };
+        let (held, places, pressed) = (dragged.clone(), tracks.clone(), turn.clone());
+        div()
+            .id(SharedString::from(format!("slider-{id}")))
+            .relative()
+            .flex_shrink_0()
+            .w(px(width))
+            .h(px(H))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    swallow_click(window, cx);
+                    held.set(Some(id));
+                    pressed(this, along(&places, e.position), false, cx);
+                }),
+            )
+            .child(div().absolute().left_0().right_0().top(px((H - LINE) / 2.)).h(px(LINE)).rounded_full().bg(theme.switch))
+            .child(div().absolute().left_0().w(px(x + KNOB / 2.)).top(px((H - LINE) / 2.)).h(px(LINE)).rounded_full().bg(theme.primary))
+            .child(div().absolute().left(px(x)).top(px((H - KNOB) / 2.)).size(px(KNOB)).rounded_full().bg(white()).border_1().border_color(black().opacity(0.08)).shadow_sm())
+            // The whole window hears a drag, so one carried off the track
+            // goes on, and its release is heard wherever it is.
+            .child(
+                canvas(
+                    move |b, _, _| {
+                        tracks.borrow_mut().insert(id, b);
+                        tracks
+                    },
+                    move |_, tracks, window, _| {
+                        let (d, t, e, go) = (dragged.clone(), tracks.clone(), entity.clone(), turn.clone());
+                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture && d.get() == Some(id) {
+                                let to = along(&t, ev.position);
+                                let _ = e.update(cx, |this, cx| go(this, to, false, cx));
+                            }
+                        });
+                        window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture && dragged.get() == Some(id) {
+                                dragged.set(None);
+                                let to = along(&tracks, ev.position);
+                                let _ = entity.update(cx, |this, cx| turn(this, to, true, cx));
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
             .into_any_element()
     }
 

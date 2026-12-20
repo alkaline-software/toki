@@ -24,7 +24,8 @@ use toki_core::config::Config;
 use toki_core::day::{grid, month_from, Day};
 use toki_core::update;
 
-use crate::card::Fade;
+use crate::bubble::{Fade, Grow};
+use crate::detail::Opened;
 use crate::i18n::{t, tf};
 use crate::menu::Menus;
 use crate::scroll::Scrollers;
@@ -84,6 +85,8 @@ pub struct Toki {
     pub(crate) reminders: Vec<Reminder>,
     /// The days whose events are here.
     read: Option<(Day, Day)>,
+    /// For a script: refused as a person refuses.
+    denied: bool,
     /// A read is under way, and what was asked for since: the events
     /// alone, or everything.
     reading: bool,
@@ -101,8 +104,12 @@ pub struct Toki {
     pub(crate) month_at: Option<(Instant, f32)>,
     pub(crate) day_at: Option<Instant>,
     pub(crate) plate_from: Option<usize>,
-    /// The row whose details are open.
-    pub(crate) unfolded: Option<String>,
+    /// The row whose details are open in a window beside the card, where
+    /// each row was last drawn, and the row whose details a press under way
+    /// has just put away.
+    pub(crate) detail: Option<Opened>,
+    pub(crate) places: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    pub(crate) pressed: Option<String>,
     /// What a press ticked or unticked, until the system has it.
     pub(crate) flips: HashMap<String, bool>,
     /// The reminders the system is being told of: what a press did to them
@@ -124,8 +131,28 @@ pub struct Toki {
     pub(crate) going: bool,
     pub(crate) fade: Fade,
     pub(crate) shut: Option<Instant>,
+    /// The card's top left on the screens, its arrow from there, and the
+    /// most it may grow to there.
+    pub(crate) card_at: (f32, f32),
     pub(crate) arrow_x: f32,
-    pub(crate) card_h: f32,
+    pub(crate) room: f32,
+    /// How tall the card is and the month's weeks are, whether the list is
+    /// longer than its room, and the height the window was last given.
+    pub(crate) tall: Grow,
+    pub(crate) weeks_h: Grow,
+    pub(crate) over: bool,
+    /// How wide the column of times is in the list drawn now.
+    pub(crate) when_w: f32,
+    pub(crate) window_h: Cell<f32>,
+    /// What is under the card: none yet, and then what the system gave.
+    pub(crate) backing: Option<Rc<Option<crate::sys::Backing>>>,
+    /// Open to show a setting as it is moved (`show_look`), and since when
+    /// it was last moved.
+    pub(crate) looking: bool,
+    pub(crate) looking_waits: bool,
+    pub(crate) looked: Instant,
+    /// What the calendar is set in (`fonts::card_font`).
+    pub(crate) font: Font,
     pub(crate) pinned: bool,
     pub(crate) alpha_set: Cell<Option<f32>>,
     /// The system's question was asked from the calendar, which comes back
@@ -136,16 +163,16 @@ pub struct Toki {
     pub(crate) month_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) day_scroll: ScrollHandle,
     pub(crate) list_scroll: ScrollHandle,
-    /// How tall each thing that folds is, as last drawn, and where the
-    /// open row stands.
+    /// How tall each thing that folds is, and each list, as last drawn.
     pub(crate) heights: Rc<RefCell<HashMap<String, f32>>>,
-    pub(crate) row_at: Rc<Cell<Bounds<Pixels>>>,
 
     // -- the settings' window
     pub(crate) settings: Option<AnyWindowHandle>,
     pub(crate) ground: Cell<Option<Hsla>>,
     pub(crate) settings_section: &'static str,
     pub(crate) settings_scroll: ScrollHandle,
+    pub(crate) settings_focus: Option<FocusHandle>,
+    pub(crate) faces: crate::faces::Faces,
     pub(crate) lang_at: Option<Instant>,
     pub(crate) at_login: bool,
     pub(crate) login_said: Option<String>,
@@ -226,6 +253,7 @@ impl Toki {
             events: Vec::new(),
             reminders: Vec::new(),
             read: None,
+            denied: false,
             reading: false,
             again: None,
             today,
@@ -236,7 +264,9 @@ impl Toki {
             month_at: None,
             day_at: None,
             plate_from: None,
-            unfolded: None,
+            detail: None,
+            places: Rc::default(),
+            pressed: None,
             flips: HashMap::new(),
             telling: Vec::new(),
             left: HashMap::new(),
@@ -251,8 +281,19 @@ impl Toki {
             going: false,
             fade: Fade::default(),
             shut: None,
+            card_at: (0., 0.),
             arrow_x: 0.,
-            card_h: crate::card::CARD_H,
+            room: 0.,
+            tall: Grow::default(),
+            weeks_h: Grow::default(),
+            over: false,
+            when_w: 0.,
+            window_h: Cell::new(0.),
+            backing: None,
+            looking: false,
+            looking_waits: false,
+            looked: Instant::now(),
+            font: font(""),
             pinned: ui.pinned,
             alpha_set: Cell::new(None),
             come_back: false,
@@ -262,17 +303,20 @@ impl Toki {
             day_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
             heights: Rc::default(),
-            row_at: Rc::default(),
             settings: None,
             ground: Cell::new(None),
             settings_section: crate::settings::section_named(ui.settings_section.as_deref().unwrap_or("general")),
             settings_scroll: ScrollHandle::new(),
+            settings_focus: None,
+            faces: Default::default(),
             lang_at: None,
             at_login: crate::sys::launches_at_login(),
             login_said: None,
             login_said_at: Default::default(),
             update: UpdateRow::default(),
         };
+        toki.set_font(cx);
+        toki.fetch_chosen(cx);
         toki.arrange();
         // Read once at launch, so the first opening has its days.
         toki.read(true, cx);
@@ -379,9 +423,21 @@ impl Toki {
             .collect();
     }
 
-    /// Whether there is a calendar of the system's to ask.
-    pub(crate) fn has_store(&self) -> bool {
-        self.store.is_some()
+    /// How much shows through the calendar, from 0 to 1.
+    pub(crate) fn glass(&self) -> f32 {
+        f32::from(self.cfg.app.glass.min(100)) / 100.
+    }
+
+    /// The calendar's font from the settings.
+    pub(crate) fn set_font(&mut self, cx: &App) {
+        self.forget_rows();
+        self.font = crate::fonts::set_card(&self.cfg.font, &gpui_component::Theme::global(cx).font_family);
+    }
+
+    /// Whether there is a calendar of the system's to ask: not in a bare
+    /// executable, whose refusal is no person's.
+    pub(crate) fn asks(&self) -> bool {
+        self.store.is_some() || self.denied
     }
 
     pub(crate) fn source(&self, id: &str) -> Option<&Source> {
@@ -460,9 +516,11 @@ impl Toki {
         self.month = month;
         self.plate_from = None;
         self.arrange();
-        let days = (self.squares[0].day, self.squares[41].day);
-        if self.read.is_none_or(|(from, to)| days.0 < from || days.1 >= to) {
-            self.read(false, cx);
+        self.close_detail(cx);
+        if let [first, .., last] = &self.squares[..] {
+            if self.read.is_none_or(|(from, to)| first.day < from || last.day >= to) {
+                self.read(false, cx);
+            }
         }
         cx.notify();
     }
@@ -473,7 +531,7 @@ impl Toki {
             self.plate_from = self.squares.iter().position(|s| s.day == self.chosen);
             self.chosen = day;
             self.day_at = Some(Instant::now());
-            self.unfolded = None;
+            self.close_detail(cx);
             self.day_scroll.set_offset(point(px(0.), px(0.)));
         }
         cx.notify();
@@ -583,12 +641,18 @@ impl Toki {
     /// The menu bar item's menu, in the language in use.
     pub(crate) fn name_menu(&self) {
         use crate::sys::ItemLine;
+        // A newer version that waits is said here: the calendar has no
+        // button of its own for the settings.
+        let update = match &self.update.found {
+            Some(v) => tf("Update to {version}", &[("version", v)]),
+            None => t("Check for Updates…").to_string(),
+        };
         const COMMAND: u64 = 1 << 20;
         let item = |key: &str, title: &str, icon: &str, char: &str| ItemLine::Item { key: key.into(), title: t(title).into(), icon: crate::assets::bytes(icon), keys: (char.into(), if char.is_empty() { 0 } else { COMMAND }) };
         crate::sys::set_menu_bar_lines(vec![
             item("settings", crate::i18n::phrase("Settings…"), "icons/settings.svg", ","),
             ItemLine::Gap,
-            item("update", crate::i18n::phrase("Check for Updates…"), "icons/refresh.svg", ""),
+            ItemLine::Item { key: "update".into(), title: update, icon: crate::assets::bytes(if self.update.found.is_some() { "icons/download.svg" } else { "icons/refresh.svg" }), keys: (String::new(), 0) },
             item("about", crate::i18n::phrase("About Toki"), "icons/info.svg", ""),
             ItemLine::Gap,
             item("quit", crate::i18n::phrase("Quit Toki"), "icons/logout.svg", "q"),
@@ -626,7 +690,12 @@ impl Toki {
     /// The settings' window has closed: out of the Dock.
     pub fn settings_closed(&mut self, cx: &mut Context<Self>) {
         self.settings = None;
+        self.settings_focus = None;
+        self.faces.shut();
         self.ground.set(None);
+        if std::mem::take(&mut self.looking) {
+            self.close(cx);
+        }
         self.menus.close(cx);
         crate::sys::in_dock(false);
     }
@@ -644,6 +713,7 @@ impl Toki {
                     let _ = this.update(cx, |this, cx| {
                         this.update.found = Some(latest);
                         this.update.said.set(Said::New);
+                        this.name_menu();
                         cx.notify();
                     });
                 })
@@ -685,6 +755,7 @@ impl Toki {
                     Err(e) => this.update.outcome = Some(Outcome::CheckFailed(tf("The check did not go through: {why}", &[("why", &e)]))),
                 }
                 this.update.said.set(Said::New);
+                this.name_menu();
                 cx.notify();
             });
         })
@@ -746,6 +817,85 @@ impl Toki {
 
     // -- probes ------------------------------------------------------------------
 
+    fn press(&mut self, at: &str, detail: bool, cx: &mut Context<Self>) {
+        use crate::bubble::{ARROW_H, SHADE};
+        let n: Vec<f32> = at.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        let beside = self.detail.as_ref().and_then(|d| d.window).filter(|_| detail).map(Into::into);
+        let (Some(handle), [x, y, rest @ ..]) = (beside.or(self.settings).or(self.window.map(Into::into)), &n[..]) else { return };
+        let (dx, dy) = if detail { (SHADE, SHADE) } else if self.settings.is_some() { (0., 0.) } else { (SHADE, ARROW_H) };
+        let place = |x: f32, y: f32| point(px(x + dx), px(y + dy));
+        let (from, to) = (place(*x, *y), if let [x, y] = rest { place(*x, *y) } else { place(*x, *y) });
+        let (button, modifiers, click_count) = (MouseButton::Left, Modifiers::default(), 1);
+        cx.spawn(async move |_, cx| {
+            let events = [
+                PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }),
+                PlatformInput::MouseDown(MouseDownEvent { button, position: from, modifiers, click_count, first_mouse: false }),
+                PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(button), modifiers }),
+                PlatformInput::MouseUp(MouseUpEvent { button, position: to, modifiers, click_count }),
+            ];
+            // A frame between each, as a hand leaves.
+            for e in events {
+                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(e, cx));
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+            }
+        })
+        .detach();
+    }
+
+    fn wheel_over(&mut self, at: &str, cx: &mut Context<Self>) {
+        use crate::bubble::{ARROW_H, SHADE};
+        let n: Vec<f32> = at.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        let (Some(w), &[x, y, by]) = (self.window.map(AnyWindowHandle::from), &n[..]) else { return };
+        let position = point(px(x + SHADE), px(y + ARROW_H));
+        cx.spawn(async move |_, cx| {
+            for (n, touch_phase) in [(0., TouchPhase::Started), (0.5, TouchPhase::Moved), (0.5, TouchPhase::Moved), (0., TouchPhase::Ended)] {
+                let delta = ScrollDelta::Pixels(point(px(0.), px(by * n)));
+                let _ = w.update(cx, |_, window, cx| window.dispatch_event(PlatformInput::ScrollWheel(ScrollWheelEvent { position, delta, modifiers: Modifiers::default(), touch_phase }), cx));
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+            }
+        })
+        .detach();
+    }
+
+    fn sweep(&mut self, moves: usize, cx: &mut Context<Self>) {
+        let Some(w) = self.window.map(AnyWindowHandle::from) else { return };
+        cx.spawn(async move |_, cx| {
+            let mut spent = Duration::ZERO;
+            let mut most = Duration::ZERO;
+            for n in 0..moves {
+                let position = point(px(260.), px(420. + ((n * 7) % 240) as f32));
+                let at = Instant::now();
+                let _ = w.update(cx, |_, window, cx| {
+                    window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }), cx);
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+                spent += at.elapsed();
+                most = most.max(at.elapsed());
+                cx.background_executor().timer(Duration::from_millis(8)).await;
+            }
+            eprintln!("toki: a frame {:.1} ms, the longest {:.1}", spent.as_secs_f32() * 1000. / moves as f32, most.as_secs_f32() * 1000.);
+        })
+        .detach();
+    }
+
+    fn stress(&mut self, times: usize, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let steps = ["detail=0", "detail=1", "press=240,480", "month=1", "month=-1", "tab=reminders", "detail=2", "shutdetail", "tab=calendar", "day=1", "day=-1", "press=72,253", "glass=20", "wheel=180,200,-60", "glass=50", "tick=Call", "undo", "detail=3", "key=cmd-t", "key=escape", "reopen"];
+            let mut n = 7usize;
+            for _ in 0..times {
+                // A walk through the steps that is the same every time.
+                n = (n * 31 + 17) % 10_007;
+                let _ = this.update(cx, |m, cx| m.go(steps[n % steps.len()], cx));
+                cx.background_executor().timer(Duration::from_millis(12 + (n % 5) as u64 * 9)).await;
+            }
+            let _ = this.update(cx, |m, cx| m.go("shutdetail", cx));
+            cx.background_executor().timer(Duration::from_millis(800)).await;
+            cx.update(|cx| eprintln!("toki: {times} steps, {} windows open", cx.windows().len()));
+        })
+        .detach();
+    }
+
     /// For a script: states drawn without the person's hands, by name
     /// (`docs/probing.md`).
     pub fn go(&mut self, steps: &str, cx: &mut Context<Self>) {
@@ -754,6 +904,11 @@ impl Toki {
             match name {
                 "sample" => {
                     crate::sample::fill(self);
+                    self.arrange();
+                }
+                // What is hardest to draw, after `sample`.
+                "hard" => {
+                    crate::sample::hard(self);
                     self.arrange();
                 }
                 // Another day for today: `today=2026-02-17`.
@@ -768,8 +923,61 @@ impl Toki {
                 "month" => self.step_month(value.parse().unwrap_or(1), cx),
                 "day" => self.step_day(value.parse().unwrap_or(1), cx),
                 "reminders" => self.tab = "reminders",
-                // The details of the row at this place, from 0.
-                "unfold" => self.unfolded = self.nth_row(value.parse().unwrap_or(0)),
+                // The details of the row at this place, from 0; after `later`,
+                // once the row has been drawn.
+                "detail" => {
+                    if let Some(key) = self.nth_row(value.parse().unwrap_or(0)) {
+                        self.open_detail(key, cx);
+                    }
+                }
+                // A press and its release in the calendar at this place, in
+                // points from the card's top left, through the window's own
+                // events: `press=300,470`. With a third and a fourth number
+                // it is dragged there first.
+                "press" => self.press(value, false, cx),
+                // The same in a row's details, from that card's top left.
+                "pressdetail" => self.press(value, true, cx),
+                // The details take the keyboard, as a press in them does.
+                "keydetail" => {
+                    if let Some(w) = self.detail.as_ref().and_then(|d| d.window) {
+                        cx.defer(move |cx| { let _ = w.update(cx, |_, window, _| window.activate_window()); });
+                    }
+                }
+                // What each link in the open details opens, a line a link.
+                "links" => {
+                    if let Some(d) = &self.detail {
+                        d.say_links(cx);
+                    }
+                }
+                // A key pressed in the calendar: `key=cmd-t`.
+                "key" => {
+                    if let (Some(w), Ok(key)) = (self.window.map(AnyWindowHandle::from), Keystroke::parse(value)) {
+                        cx.defer(move |cx| {
+                            let _ = w.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx));
+                        });
+                    }
+                }
+                // The wheel over the calendar at a place, by so much, as a
+                // finger's gesture: `wheel=180,200,-60`.
+                "wheel" => self.wheel_over(value, cx),
+                // So many made-up events today and reminders.
+                "crowd" => crate::sample::crowd(self, value.parse().unwrap_or(500)),
+                // So many things done one on the other, faster than a hand
+                // does, then what is left open said.
+                "stress" => self.stress(value.parse().unwrap_or(200), cx),
+                // The pointer down the list and up, so many moves, and what
+                // each cost the processor.
+                "sweep" => self.sweep(value.parse().unwrap_or(120), cx),
+                // Where things stand, a line of it.
+                "say" => eprintln!("toki: tab {} month {:?} day {:?} detail {} pinned {} open {} weeks {}", self.tab, self.month, self.chosen, self.detail.is_some(), self.pinned, self.is_open(), self.squares.len() / 7),
+                "reopen" => self.open(cx),
+                "shutdetail" => self.close_detail(cx),
+                "tab" => self.show_tab(if value == "reminders" { "reminders" } else { "calendar" }, cx),
+                // How much shows through, as the slider sets it.
+                "glass" => {
+                    self.cfg.app.glass = value.parse().unwrap_or(toki_core::config::GLASS);
+                    self.show_look(cx);
+                }
                 // The reminder of this name ticked, by the press's own way.
                 "tick" => {
                     if let Some((id, done)) = self.reminders.iter().find(|r| r.title.contains(value)).map(|r| (r.id.clone(), r.done)) {
@@ -779,6 +987,23 @@ impl Toki {
                 "undo" => self.undo_tick(cx),
                 "refused" => self.notice = Some((tf("The reminder could not be changed: {why}", &[("why", &"the list is read only")]).into(), Cell::default())),
                 "unasked" => (self.events_access, self.reminders_access) = (Access::Unasked, Access::Unasked),
+                // More on the day than the card may be tall.
+                "many" => {
+                    for n in 0..9 {
+                        let mut e = self.events[3].clone();
+                        e.id = format!("more-{n}");
+                        (e.from.minute, e.to.minute) = (960 + n * 30, 975 + n * 30);
+                        self.events.push(e);
+                    }
+                    self.arrange();
+                }
+                "scroll" => self.day_scroll.set_offset(point(px(0.), px(-value.parse().unwrap_or(0.)))),
+                // The list of the machine's fonts under its tile.
+                "fontlist" => self.faces_list(cx),
+                "denied" => {
+                    self.denied = true;
+                    (self.events_access, self.reminders_access) = (Access::Refused, Access::Refused);
+                }
                 "nothing" => {
                     (self.events, self.reminders) = Default::default();
                     self.arrange();
@@ -819,6 +1044,11 @@ pub(crate) fn row_key(r: &Reminder) -> String {
         Some(d) => format!("{}@{}", r.id, d.on().number()),
         None => r.id.clone(),
     }
+}
+
+/// Every occurrence of a repeating event has the event's identifier.
+pub(crate) fn event_key(e: &Event) -> String {
+    format!("{}@{}", e.id, e.start)
 }
 
 /// A calendar's color as the person has it in the system.

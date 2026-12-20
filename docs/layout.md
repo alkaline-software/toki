@@ -4,23 +4,28 @@ Where each part is, a line a file.
 
 ```
 Cargo.toml                 the workspace and the one version
-crates/toki-core/       everything without a window: paths, config, process, update, the CLI
+crates/toki-core/       everything without a window: paths, config, process, update, the faces fetched (faces.rs, packs.rs), the CLI
 crates/toki-app/        the window
   src/main.rs                key bindings, menus, the menu bar item, a script's copy
   src/toki.rs                the app's one state: the days, what they hold, ticking, updates
   src/card.rs                the calendar under the item: its window, the month, the lists
+  src/detail.rs              a row's details, in a window beside it
+  src/bubble.rs              the outline of both: a card with an arrow; how they fade and grow
   src/settings.rs            the settings window: rail, group, line, line_noted, passing
   src/widgets.rs             the shared drawing: choice_pill, key_text, tip, page_in, edge_fade, Motion
   src/menu.rs                the app's own menu, in and out in motion
   src/scroll.rs              a gesture stays in the scroller it began in
   src/look.rs                appearance, accents, code's inks
-  src/fonts.rs               the faces carried
+  src/fonts.rs               the faces carried and fetched, and what the calendar is set in
+  src/faces.rs               Settings, Font
   src/assets.rs              the icons and pictures built in
   src/i18n.rs                the window's words in eight languages
   src/sample.rs              made-up days for a script's picture
   src/sys.rs                 per-system calls
   src/sys/store.rs           the system's calendars and reminders (docs/calendar.md)
   src/sys/no_store.rs        the same names where the system has none
+  src/sys/backing.rs         the blur, the ground and the shadow under a window
+  src/sys/no_backing.rs      the same names where the system has none
   src/sys/dates.rs           dates and times written as the system writes them
   src/sys/status_item.rs     the item in the menu bar and its menu
   src/csd.rs                 the window's own buttons where the system draws none

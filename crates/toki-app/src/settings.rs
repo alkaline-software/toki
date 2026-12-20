@@ -21,7 +21,7 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use toki_core::agenda::{Access, Source};
-use toki_core::config::Config;
+use toki_core::config::{Config, GLASS};
 use toki_core::update;
 
 use crate::i18n::{phrase, t, tf, weave};
@@ -67,6 +67,7 @@ pub const SETTINGS_CONTEXT: &str = "Settings";
 /// The sections in the rail's order: key, name, icon. About is last.
 pub const SECTIONS: &[(&str, &str, &str)] = &[
     ("general", phrase("General"), "icons/settings.svg"),
+    ("font", phrase("Font"), "icons/a-large-small.svg"),
     ("calendars", phrase("Calendars"), "icons/calendar.svg"),
     ("about", phrase("About"), "icons/info.svg"),
 ];
@@ -160,6 +161,10 @@ pub fn open(toki: WeakEntity<Toki>, cx: &mut App) {
     match opened {
         Ok(handle) => {
             m.update(cx, |m, _| m.settings = Some(handle.into()));
+            let _ = handle.update(cx, |_, window, cx| {
+                let focus = window.focused(cx);
+                m.update(cx, |m, _| m.settings_focus = focus);
+            });
             let _ = handle.update(cx, |_, window, _| {
                 if std::env::var_os("TOKI_GO").is_some() {
                     crate::sys::keep_on_top(window);
@@ -174,7 +179,7 @@ pub fn open(toki: WeakEntity<Toki>, cx: &mut App) {
 
 /// A group of the settings: its name over it, what belongs to the whole
 /// group at the name's right, and its rows on one card.
-fn group(title: Option<SharedString>, aside: Option<AnyElement>, rows: Vec<AnyElement>, theme: &gpui_component::Theme) -> AnyElement {
+pub(crate) fn group(title: Option<SharedString>, aside: Option<AnyElement>, rows: Vec<AnyElement>, theme: &gpui_component::Theme) -> AnyElement {
     let head = (title.is_some() || aside.is_some()).then(|| {
         h_flex()
             .min_h(px(20.))
@@ -206,7 +211,7 @@ fn card_ground(theme: &gpui_component::Theme) -> Hsla {
 /// A row of a card: its name, under it a line only where the name does
 /// not say it all, and its control at the right. Every row is made here,
 /// never laid out by hand.
-fn line(title: SharedString, detail: Option<SharedString>, control: AnyElement, theme: &gpui_component::Theme) -> AnyElement {
+pub(crate) fn line(title: SharedString, detail: Option<SharedString>, control: AnyElement, theme: &gpui_component::Theme) -> AnyElement {
     h_flex()
         .min_h(px(46.))
         .px(px(14.))
@@ -302,11 +307,17 @@ impl Toki {
         let section = self.settings_section;
         let rows = match section {
             "about" => self.about_rows(cx),
+            "font" => self.font_rows(cx),
             "calendars" => self.calendar_rows(cx),
             _ => self.general_rows(cx),
         };
         let title = SECTIONS.iter().find(|(k, _, _)| *k == section).map(|(_, name, _)| t(name)).unwrap_or(t("General"));
-        let language = (section == "general").then(|| self.language_pill(cx));
+        let list = self.render_font_list(window, cx);
+        let aside = match section {
+            "general" => Some(self.language_pill(cx)),
+            "font" => self.fetch_all_pill(cx),
+            _ => None,
+        };
         let pick = Rc::new(|this: &mut Self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>| this.settings_pick(what, id, window, cx));
         let close = Rc::new(|this: &mut Self, cx: &mut Context<Self>| {
             this.menus.close(cx);
@@ -325,7 +336,9 @@ impl Toki {
             // Escape puts away a list open here, and with none open closes
             // the window, as ⌘W does.
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.menus.open.is_some() {
+                if this.faces.open() {
+                    this.font_list_close(window, cx);
+                } else if this.menus.open.is_some() {
                     this.menus.close(cx);
                     cx.notify();
                 } else {
@@ -353,7 +366,7 @@ impl Toki {
                             .child(
                                 drag_region(h_flex().h(TOP_H).flex_shrink_0().w_full().pl(PAGE_X).pr(PAGE_X + crate::csd::room(window, cx).1).items_center())
                                     .child(page_in(format!("title-{section}"), div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title)))
-                                    .when_some(language, |d, l| d.child(div().flex_1()).child(l)),
+                                    .when_some(aside, |d, l| d.child(div().flex_1()).child(l)),
                             )
                             // One pane: the settings have no gesture to route.
                             .child({
@@ -367,6 +380,7 @@ impl Toki {
                     ),
             )
             .children(menu)
+            .children(list)
             .children(crate::csd::chrome(window, TOP_H / 2. - px(12.), |window, _| window.remove_window(), cx))
             .into_any_element()
     }
@@ -407,6 +421,7 @@ impl Toki {
                             this.settings_section = key;
                             this.settings_scroll.set_offset(point(px(0.), px(0.)));
                             this.menus.close(cx);
+                            this.faces.shut();
                             let mut ui = crate::ui_state::UiState::load();
                             ui.settings_section = Some(key.to_string());
                             ui.save();
@@ -467,7 +482,45 @@ impl Toki {
                 }))
         }));
         let accent_name = t(crate::look::accent(&self.cfg.app.accent).name);
-        vec![line(t("Appearance").into(), None, looks.into_any_element(), &theme), line(t("Accent").into(), Some(accent_name.into()), swatches.into_any_element(), &theme)]
+        // How much shows through the calendar, which comes while this is
+        // moved. The way back to where it began is there while it is
+        // elsewhere, in room the row always has.
+        let at = self.cfg.app.glass.min(100);
+        let set = |this: &mut Self, to: u8, keep: bool, cx: &mut Context<Self>| {
+            this.cfg.app.glass = to;
+            if keep {
+                let _ = Config::edit(|c| c.app.glass = to);
+            }
+            this.show_look(cx);
+            cx.notify();
+        };
+        let slider = self.motion.slider("glass", f32::from(at) / 100., 200., Rc::new(move |this: &mut Self, to, done, cx| set(this, (to * 100.).round() as u8, done, cx)), cx);
+        let moved = at != GLASS;
+        let moving = self.motion.amount("glass-reset", moved, cx);
+        let (ink, over) = (theme.foreground, theme.foreground.opacity(0.07));
+        let reset = div().size(px(24.)).flex_shrink_0().when(moved || moving.is_some(), |d| {
+            d.child(
+                div()
+                    .id("glass-reset")
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .text_color(theme.muted_foreground)
+                    .hover(move |s| s.bg(over).text_color(ink))
+                    .managed_tooltip(|window, cx| tip(t("Reset"), window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        set(this, GLASS, true, cx);
+                    }))
+                    .child(Icon::default().path("icons/undo-2.svg").with_size(px(14.)))
+                    .when_some(moving, |d, k| d.opacity(k).child(crate::widgets::next_frame())),
+            )
+        });
+        let glass = h_flex().gap(px(10.)).items_center().child(reset).child(div().w(px(38.)).text_right().text_size(px(12.5)).text_color(theme.muted_foreground).child(format!("{at}%"))).child(slider);
+        vec![line(t("Appearance").into(), None, looks.into_any_element(), &theme), line(t("Accent").into(), Some(accent_name.into()), swatches.into_any_element(), &theme), line(t("Frosted glass").into(), None, glass.into_any_element(), &theme)]
     }
 
     fn general_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -523,20 +576,27 @@ impl Toki {
                 }));
                 line(t(name).into(), Some(t(why).into()), allow.into_any_element(), &theme)
             } else {
-                // Two to a row, so most people's fit the page.
-                let ticks: Vec<AnyElement> = all.iter().map(|s| self.source_tick(kind, s, cx)).collect();
-                let mut rows: Vec<Div> = Vec::new();
-                for (i, tick) in ticks.into_iter().enumerate() {
-                    if i % 2 == 0 {
-                        rows.push(h_flex().gap(px(8.)));
-                    }
-                    if let Some(row) = rows.pop() {
-                        rows.push(row.child(tick));
+                // Each account's together under its name, which two accounts
+                // with a calendar of one name are told apart by; with one
+                // account there is nothing to tell. Two to a row, so most
+                // people's fit the page.
+                let mut accounts: Vec<(&str, Vec<&Source>)> = Vec::new();
+                for s in &all {
+                    match accounts.iter_mut().find(|(a, _)| *a == s.account) {
+                        Some((_, list)) => list.push(s),
+                        None => accounts.push((&s.account, vec![s])),
                     }
                 }
-                if all.len() % 2 == 1 {
-                    if let Some(row) = rows.pop() {
-                        rows.push(row.child(div().flex_1()));
+                accounts.sort_by_key(|(a, _)| a.to_lowercase());
+                let several = accounts.len() > 1;
+                let mut rows: Vec<Div> = Vec::new();
+                for (account, list) in accounts {
+                    if several {
+                        rows.push(div().px(px(8.)).pt(px(if rows.is_empty() { 6. } else { 10. })).pb(px(2.)).text_size(px(11.5)).text_color(theme.muted_foreground).truncate().child(account.to_string()));
+                    }
+                    for pair in list.chunks(2) {
+                        let ticks: Vec<AnyElement> = pair.iter().map(|s| self.source_tick(kind, s, cx)).collect();
+                        rows.push(h_flex().gap(px(8.)).children(ticks).when(pair.len() == 1, |d| d.child(div().flex_1())));
                     }
                 }
                 v_flex().p(px(6.)).min_h(px(46.)).children(rows).into_any_element()
@@ -778,16 +838,25 @@ impl Toki {
     }
 }
 
-/// The window's top and the rail's empty room drag the window.
+/// The window's top and the rail's empty room drag the window: a drag
+/// that began there. One begun on a control in them, which keeps its press
+/// to itself, moves nothing.
 fn drag_region(el: Div) -> Div {
+    thread_local! {
+        static HELD: Cell<bool> = const { Cell::new(false) };
+    }
     el.on_mouse_down(MouseButton::Left, |ev, window, _| {
+        HELD.set(true);
         if ev.click_count == 2 {
             window.titlebar_double_click();
         }
     })
     .on_mouse_move(|ev, window, _| {
-        if ev.pressed_button == Some(MouseButton::Left) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            HELD.set(false);
+        } else if HELD.take() {
             window.start_window_move();
         }
     })
+    .on_mouse_up(MouseButton::Left, |_, _, _| HELD.set(false))
 }
