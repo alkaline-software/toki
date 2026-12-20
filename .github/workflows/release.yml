@@ -6,6 +6,10 @@ name: release
 # draft GitHub Release under stable names, so a site can link
 # `releases/latest/download/<name>` and never go stale. The release's notes
 # are the tag's section of CHANGELOG.md.
+#
+# Only the Mac is published, since the calendars are read through the Mac's
+# own EventKit, so the matrix has only its rows. The steps for Windows and
+# Linux stay: a row for each is all they need to run again.
 on:
   push:
     tags: ["v*"]
@@ -33,30 +37,6 @@ jobs:
             target: x86_64-apple-darwin
             formats: dmg
             asset: Toki-mac-x64.dmg
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            formats: velopack
-            rid: win-x64
-            asset: Toki-windows-x64-setup.exe
-          # Windows on ARM runs the x64 build only under emulation, and a
-          # Linux on ARM (any VM on an Apple silicon Mac) not at all.
-          - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            formats: velopack
-            rid: win-arm64
-            asset: Toki-windows-arm64-setup.exe
-          # The older Ubuntu for the installers: a binary linked against an
-          # older glibc runs on more distributions.
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            formats: appimage,deb
-            asset: Toki-linux-x64.AppImage
-            snap: amd64
-          - os: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-            formats: appimage,deb
-            asset: Toki-linux-arm64.AppImage
-            snap: arm64
     runs-on: ${{ matrix.os }}
     env:
       # Whether a secret is set, as a word a step's `if` can read: a step
@@ -154,7 +134,7 @@ jobs:
           vpk pack --packId AlkalineSoftware.Toki --packVersion $version --packDir pack --mainExe Toki.exe `
             --packTitle Toki --packAuthors "Alkaline Software" `
             --icon crates/toki-app/assets/icon/icon.ico `
-            --splashImage scripts/splash/splash.png --splashProgressColor "#5061B3" `
+            --splashImage scripts/splash/splash.png --splashProgressColor "#9C4A66" `
             --channel ${{ matrix.rid }} --runtime ${{ matrix.rid }} --noPortable `
             --outputDir velopack @sign
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

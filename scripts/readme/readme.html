@@ -15,19 +15,19 @@
 // The README's moving picture (docs/design.md, The README's picture), in the
 // hand of the studio's sites: hairlines on warm paper, each part a pale wash
 // of its color with an edge of it, a serif title and an italic serif line
-// beside a mono one. Toki's story is the template's window: the sidebar
-// folded and back (⌘B), the settings (⌘,), and an accent chosen there,
-// which the window wears. A product replaces the story with its own and
-// keeps the rest. Laid out in a 1920 by 1008 box and drawn at the canvas's
+// beside a mono one. Toki's story: a press on the menu bar item opens the
+// month, a day is chosen and shows what it holds, an event's details open
+// beside it, and on the other tab a reminder is ticked off; a press away
+// puts it all away. Laid out in a 1920 by 1008 box and drawn at the canvas's
 // size. `frame(i)` draws frame i at FPS and returns it as a PNG; `ready`
 // waits for the faces and the icon. scripts/make-readme-gif.sh renders
 // every frame and makes the GIF.
 
-const FPS = 30, LENGTH = 12;   // seconds, looped
+const FPS = 30, LENGTH = 14;   // seconds, looped
 const W = 1920, H = 1008;
 const PAPER = '#F3F1EA', SHEET = '#F8F6F0', INK = '#1F1E1D', MUTED = '#77746B', LINE = '#8E8A80';
-const PERIWINKLE = '#5061B3', MOSS = '#5A723A';     // look::ACCENTS, the light shades
-const SERIF = '"Source Serif 4", "Source Serif Pro", Georgia, serif';
+const ROSE = '#9C4A66', TEAL = '#277580', AMBER = '#A86003', MOSS = '#5A723A';   // look::ACCENTS, the light shades
+const SERIF = '"Source Serif 4", "Source Serif Pro", Georgia, "Songti SC", serif';
 const MONO = '"JetBrains Mono", Menlo, monospace';
 const KEYS = 'system-ui, -apple-system, sans-serif';
 
@@ -67,27 +67,38 @@ function mixHex(a, b, k) {
   return '#' + x.map((v, i) => Math.round(mix(v, y[i], k)).toString(16).padStart(2, '0')).join('');
 }
 
-// The window, and the settings window over it.
-const WIN = { x: 86, y: 322, w: 1180, h: 610, r: 22 };
-const SIDE = 260;
-const SET = { x: 470, y: 420, w: 620, h: 420 };
+// The stage: the top of a desktop with its menu bar, the item in it, and
+// the calendar hung under the item. The calendar is drawn in the app's own
+// points (card.rs), K times as large.
+const STAGE = { x: 86, y: 322, w: 1180, h: 626, r: 22 }, BAR = 40, K = 1.14;
+const ITEM = { x: STAGE.x + 360, y: STAGE.y + BAR / 2 };
+const CARD = { w: 364, x: ITEM.x - 182 * K, y: STAGE.y + BAR + 14 };
+const WEEKS = 5, HEAD = 47, MONTH = 44 + 18 + WEEKS * 44 + 8;
+const LIST = HEAD + MONTH + 39;         // where the day's rows begin
+const ROW = { x: 84, w: 266 };
 
 // The script, in seconds: each part's state is worked out from it for any
 // moment, so a frame can be drawn on its own.
-const T = { fold: 1.4, unfold: 3.0, settings: 4.6, choose: 6.4, close: 8.2, reset: 10.4 };
-const SLIDE = 0.22, DIP = 0.35, BACK = 0.45;   // the sidebar's fold, as the window folds it
+const T = { open: 1.3, day: 3.2, detail: 5.1, tab: 7.9, tick: 9.6, close: 11.9 };
+const QUICK = 0.22;
 
-const sidebar = t => t < T.fold ? 1 : t < T.unfold ? 1 - QUINT(span(t, T.fold, SLIDE)) : QUINT(span(t, T.unfold, SLIDE));
-const settings = t => t < T.settings ? 0 : t < T.close ? QUINT(span(t, T.settings, 0.22)) : 1 - QUINT(span(t, T.close, 0.11 * 2));
-const chosen = t => t < T.choose ? 0 : t < T.reset ? QUINT(span(t, T.choose, 0.22)) : 1;
-// For the loop the window's insides fade out as they ended and in as they began.
-const inside = t => t < T.reset ? 1 : t < T.reset + DIP ? 1 - span(t, T.reset, DIP) : span(t, T.reset + DIP, BACK);
-const accent = t => mixHex(PERIWINKLE, MOSS, t < T.reset + DIP ? chosen(t) : 0);
+const shown = t => t < T.open ? 0 : t < T.close ? QUINT(span(t, T.open, QUICK)) : 1 - QUINT(span(t, T.close, QUICK));
+const day = t => t < T.day || t >= T.close + QUICK ? 0 : QUINT(span(t, T.day, QUICK));
+const detail = t => t < T.detail ? 0 : t < T.tab ? QUINT(span(t, T.detail, QUICK)) : 1 - QUINT(span(t, T.tab, QUICK));
+const tab = t => t < T.tab || t >= T.close + QUICK ? 0 : QUINT(span(t, T.tab, QUICK));
+const ticked = t => t < T.tick || t >= T.close + QUICK ? 0 : QUINT(span(t, T.tick, 0.18));
+const folded = t => t < T.tick + 0.9 || t >= T.close + QUICK ? 0 : QUINT(span(t, T.tick + 0.9, 0.26));
+const tall = t => mix(LIST + 48, LIST + 96, day(t));
 
-const P = (x, y) => ({ x, y });
-// The pointer's tip on moss, the fifth swatch.
-const REST = P(1296, 948), SWATCH = P(SET.x + 212 + 4 * 46 + 2, SET.y + 198);
-const STOPS = [[0, REST], [5.4, REST], [6.2, SWATCH], [7.2, SWATCH], [8.0, REST], [LENGTH, REST]];
+// A place in the card, in its points, on the stage.
+const at = (x, y) => ({ x: CARD.x + x * K, y: CARD.y + y * K });
+const square = n => ({ x: 14 + (n % 7) * 48 + 24, y: HEAD + 62 + Math.floor(n / 7) * 44 + 22 });
+const TODAY = 17, PICK = 22;             // a Thursday, and the winter solstice
+const REST = { x: 1130, y: 880 };
+const STOPS = [[0, REST], [0.5, REST], [1.2, { x: ITEM.x + 3, y: ITEM.y + 4 }], [2.2, { x: ITEM.x + 3, y: ITEM.y + 4 }],
+  [3.1, at(square(PICK).x + 4, square(PICK).y + 4)], [4.1, at(square(PICK).x + 4, square(PICK).y + 4)],
+  [5.0, at(230, LIST + 64)], [6.8, at(230, LIST + 64)], [7.8, at(282, 26)], [8.5, at(282, 26)],
+  [9.5, at(ROW.x + 21, HEAD + 52)], [10.6, at(ROW.x + 21, HEAD + 52)], [11.8, REST], [LENGTH, REST]];
 function pointer(t) {
   for (let i = 1; i < STOPS.length; i++) {
     const [t0, p0] = STOPS[i - 1], [t1, p1] = STOPS[i];
@@ -95,12 +106,13 @@ function pointer(t) {
   }
   return STOPS[STOPS.length - 1][1];
 }
-const pressing = t => t >= T.choose - 0.1 && t < T.choose + 0.06;
+const pressing = t => Object.values(T).some(p => t >= p - 0.1 && t < p + 0.06);
 
 const ROWS = [
-  { keys: ['⌘', 'B'], says: 'the sidebar folds, and comes back', on: [[T.fold - 0.2, T.fold + 0.9], [T.unfold - 0.2, T.unfold + 0.9]] },
-  { keys: ['⌘', ','], says: 'the settings', on: [[T.settings - 0.2, T.choose]] },
-  { word: 'an accent', says: 'the window wears it', on: [[T.choose - 0.3, T.close + 0.6]] },
+  { word: 'the month', says: 'under the menu bar, with lunar dates', on: [T.open - 0.2, T.day - 0.3] },
+  { word: 'a day', says: 'what it holds', on: [T.day - 0.2, T.detail - 0.3] },
+  { word: 'an event', says: 'its details, and links that open', on: [T.detail - 0.2, T.tab - 0.3] },
+  { word: 'reminders', says: 'ticked off in place', on: [T.tab - 0.2, T.close] },
 ];
 
 function rr(x, y, w, h, r) {
@@ -126,76 +138,158 @@ function words(text, x, y, font, color, align = 'left') {
 function header() {
   if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, 78, 66, 84, 84);
   words('Toki', 182, 128, `400 54px ${SERIF}`, INK);
-  words('for macOS, Windows and Linux', W - 86, 120, `400 30px ${MONO}`, PERIWINKLE, 'right');
-  words('Where every app begins', 82, 262, `600 84px ${SERIF}`, INK);
+  words('for macOS', W - 86, 120, `400 30px ${MONO}`, ROSE, 'right');
+  words('A calendar in your menu bar', 82, 262, `600 84px ${SERIF}`, INK);
 }
 
-// The main window: its frame, the sidebar on it, the page as a card.
-function mainWindow(t) {
-  const a = accent(t), s = sidebar(t);
-  rr(WIN.x, WIN.y, WIN.w, WIN.h, WIN.r); ctx.fillStyle = hex(LINE, 0.16); ctx.fill();
-  ctx.strokeStyle = LINE; ctx.lineWidth = 2; ctx.stroke();
-  ctx.save(); rr(WIN.x + 1, WIN.y + 1, WIN.w - 2, WIN.h - 2, WIN.r); ctx.clip();
-  ctx.globalAlpha = inside(t);
-  for (const k of [0, 1, 2]) dot(WIN.x + 26 + k * 18, WIN.y + 24, 5, hex(LINE, 0.95));
-  // The sidebar's rows, the first chosen on its plate.
-  ctx.save(); ctx.globalAlpha *= s;
-  ['Home', 'Library', 'Settings'].forEach((name, i) => {
-    const y = WIN.y + 86 + i * 40;
-    if (i === 0) { rr(WIN.x + 14, y - 26, SIDE - 40, 36, 9); ctx.fillStyle = hex(a, 0.14); ctx.fill(); }
-    rr(WIN.x + 28, y - 16, 16, 16, 4); ctx.strokeStyle = i === 0 ? a : hex(LINE, 0.8); ctx.lineWidth = 1.6; ctx.stroke();
-    words(name, WIN.x + 56, y - 2, `400 22px ${SERIF}`, i === 0 ? INK : MUTED);
-  });
+// The menu bar's item, closed and open, on its grid of 36 (icon.html).
+function item(open, size) {
+  const { x, y } = ITEM;
+  const c = document.createElement('canvas'); c.width = c.height = 144;
+  const g = c.getContext('2d'); g.scale(4, 4); g.fillStyle = INK;
+  const round = (x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
+  const hill = () => { g.beginPath(); g.moveTo(4, 34); g.lineTo(4, 24); g.bezierCurveTo(10, 18, 15, 19, 20, 23.5); g.bezierCurveTo(24, 27, 28, 27, 32, 25); g.lineTo(32, 34); g.closePath(); g.fill(); };
+  const sun = () => { g.beginPath(); g.arc(23.5, 18, 2.5, 0, Math.PI * 2); g.fill(); };
+  const inside = (top, f) => { g.save(); g.beginPath(); g.rect(0, top, 36, 24); g.clip(); round(7, 8, 22, 22, 3); g.clip(); f(); g.restore(); };
+  round(4, 5, 28, 28, 6); g.fill();
+  for (const p of [10, 23]) { round(p, 2, 3, 6, 1.5); g.fill(); }
+  g.globalCompositeOperation = 'destination-out';
+  if (open) { g.fillRect(0, 12, 36, 2); inside(14, hill); sun(); } else {
+    inside(12, () => g.fillRect(0, 0, 36, 36));
+    g.globalCompositeOperation = 'source-over';
+    g.save(); round(4, 5, 28, 28, 6); g.clip(); hill(); g.restore(); sun();
+  }
+  ctx.drawImage(c, x - size / 2, y - size / 2, size, size);
+}
+
+function stage(t) {
+  rr(STAGE.x, STAGE.y, STAGE.w, STAGE.h, STAGE.r); ctx.fillStyle = hex(LINE, 0.1); ctx.fill();
+  ctx.save(); ctx.clip();
+  ctx.fillStyle = hex(LINE, 0.16); ctx.fillRect(STAGE.x, STAGE.y, STAGE.w, BAR);
+  hair(STAGE.x, STAGE.y + BAR, STAGE.x + STAGE.w, STAGE.y + BAR, hex(LINE, 0.5), 1.4);
+  for (const [i, w] of [26, 44, 34].entries()) hair(STAGE.x + 30 + [0, 50, 118][i], ITEM.y, STAGE.x + 30 + [0, 50, 118][i] + w, ITEM.y, hex(LINE, 0.7), 2.4);
+  for (const i of [0, 1, 2]) { ctx.strokeStyle = hex(LINE, 0.8); ctx.lineWidth = 1.8; ctx.beginPath(); ctx.arc(ITEM.x + 60 + i * 44, ITEM.y, 8, 0, Math.PI * 2); ctx.stroke(); }
+  words('Thu Dec 17  9:41', STAGE.x + STAGE.w - 26, ITEM.y + 7, `400 20px ${SERIF}`, MUTED, 'right');
+  item(shown(t) > 0.5, 27);
   ctx.restore();
-  // The page as a card, growing into the sidebar's room as it folds.
-  const card = { x: WIN.x + 10 + (SIDE - 10) * s, y: WIN.y + 48, w: WIN.w - 20 - (SIDE - 10) * s, h: WIN.h - 58 };
-  rr(card.x, card.y, card.w, card.h, 14); ctx.fillStyle = SHEET; ctx.fill(); ctx.strokeStyle = hex(LINE, 0.55); ctx.lineWidth = 1.6; ctx.stroke();
-  const x = card.x + 40;
-  words('Home', x, card.y + 62, `600 34px ${SERIF}`, INK);
-  hair(x, card.y + 104, x + card.w * 0.5, card.y + 104, hex(LINE, 0.5)); hair(x, card.y + 128, x + card.w * 0.36, card.y + 128, hex(LINE, 0.5));
-  // A row on a card: its name, and a switch on in the accent.
-  for (const i of [0, 1]) {
-    const y = card.y + 180 + i * 70;
-    rr(x, y, card.w - 80, 56, 10); ctx.strokeStyle = hex(LINE, 0.45); ctx.lineWidth = 1.5; ctx.stroke();
-    hair(x + 20, y + 28, x + 20 + [180, 140][i], y + 28, hex(LINE, 0.7), 2);
-    rr(x + card.w - 80 - 70, y + 16, 50, 26, 13); ctx.fillStyle = i === 0 ? a : hex(LINE, 0.25); ctx.fill();
-    dot(x + card.w - 80 - (i === 0 ? 33 : 57), y + 29, 10, '#fff');
+  rr(STAGE.x, STAGE.y, STAGE.w, STAGE.h, STAGE.r); ctx.strokeStyle = LINE; ctx.lineWidth = 2; ctx.stroke();
+}
+
+// A card with an arrow: over its top at `up`, or at its left side at `left`.
+function bubble(w, h, { up, left }) {
+  const r = 18;
+  ctx.beginPath(); ctx.moveTo(r, 0);
+  if (up !== undefined) { ctx.lineTo(up - 11, 0); ctx.quadraticCurveTo(up - 5, 0, up - 2, -7); ctx.quadraticCurveTo(up, -10, up + 2, -7); ctx.quadraticCurveTo(up + 5, 0, up + 11, 0); }
+  ctx.arcTo(w, 0, w, h, r); ctx.arcTo(w, h, 0, h, r); ctx.arcTo(0, h, 0, 0, r);
+  if (left !== undefined) { ctx.lineTo(0, left + 11); ctx.quadraticCurveTo(0, left + 5, -7, left + 2); ctx.quadraticCurveTo(-10, left, -7, left - 2); ctx.quadraticCurveTo(0, left - 5, 0, left - 11); }
+  ctx.arcTo(0, 0, w, 0, r); ctx.closePath();
+  ctx.save(); ctx.shadowColor = 'rgba(60, 50, 40, 0.16)'; ctx.shadowBlur = 26; ctx.shadowOffsetY = 10; ctx.fillStyle = SHEET; ctx.fill(); ctx.restore();
+  ctx.strokeStyle = LINE; ctx.lineWidth = 1.5; ctx.stroke();
+}
+
+// What is under each day: its lunar day, or the festival or solar term on it.
+const UNDER = '廿二 廿三 廿四 廿五 廿六 廿七 廿八 大雪 三十 冬月 初二 初三 初四 初五 初六 初七 初八 初九 初十 十一 十二 十三 冬至 十五 平安夜 圣诞节 十八 十九 二十 廿一 廿二 廿三 元旦 廿五 廿六'.split(' ');
+const DOTS = { 1: [TEAL], 4: [AMBER], 8: [TEAL], 10: [MOSS, TEAL], 15: [AMBER], 17: [TEAL], 22: [TEAL, AMBER], 25: [MOSS], 29: [TEAL] };
+
+function tabs(t) {
+  const k = tab(t);
+  for (const [i, name] of ['Calendar', 'Reminders'].entries()) {
+    const on = i === 0 ? 1 - k : k, x = i === 0 ? 8 : 202, w = 154;
+    ctx.beginPath(); ctx.roundRect(x, 8, w, 30, i === 0 ? [10, 2, 2, 2] : [2, 10, 2, 2]); ctx.fillStyle = hex(ROSE, 0.13 * on); ctx.fill();
+    words(name, x + w / 2, 28, `600 15px ${SERIF}`, mixHex(INK, ROSE, on), 'center');
   }
-  // The buttons: a pill with an icon before its word, the first in the accent.
-  for (const i of [0, 1]) {
-    const bx = x + i * 190, by = card.y + 350;
-    rr(bx, by, 170, 44, 22); ctx.fillStyle = i === 0 ? a : SHEET; ctx.fill(); ctx.strokeStyle = i === 0 ? a : hex(LINE, 0.6); ctx.lineWidth = 1.6; ctx.stroke();
-    dot(bx + 30, by + 22, 6, i === 0 ? '#fff' : hex(LINE, 0.8));
-    hair(bx + 48, by + 22, bx + 130, by + 22, i === 0 ? '#fff' : hex(LINE, 0.7), 2);
+  hair(0, HEAD, 364, HEAD, hex(LINE, 0.45), 1);
+}
+
+function row(y, color, when, title, under, mark = 0) {
+  const h = 38;
+  when.forEach((w, i) => words(w, 14, y + 15 + i * 14, `400 12px ${SERIF}`, MUTED));
+  rr(ROW.x, y, ROW.w, h, 8); ctx.fillStyle = hex(color, 0.12); ctx.fill();
+  rr(ROW.x + 5, y + 6, 3, h - 12, 1.5); ctx.fillStyle = color; ctx.fill();
+  let x = ROW.x + 17;
+  if (mark !== 0) {
+    ctx.beginPath(); ctx.arc(ROW.x + 21, y + 14, 7, 0, Math.PI * 2); ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.stroke();
+    if (mark > 1) { ctx.save(); ctx.globalAlpha *= mark - 1; ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.7; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(ROW.x + 17.6, y + 14.2); ctx.lineTo(ROW.x + 20.2, y + 16.8); ctx.lineTo(ROW.x + 24.6, y + 11.6); ctx.stroke(); ctx.restore(); }
+    x += 19;
   }
+  words(title, x, y + 17, `400 14px ${SERIF}`, INK);
+  words(under, x, y + 31, `400 11.5px ${SERIF}`, MUTED);
+}
+
+function month(t) {
+  words('December 2026', 182, HEAD + 28, `600 17px ${SERIF}`, INK, 'center');
+  for (const d of [-1, 1]) { const x = 182 + d * 148, y = HEAD + 23; ctx.strokeStyle = MUTED; ctx.lineWidth = 1.5; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(x - d * 2, y - 4); ctx.lineTo(x + d * 2, y); ctx.lineTo(x - d * 2, y + 4); ctx.stroke(); }
+  ['M', 'T', 'W', 'T', 'F', 'S', 'S'].forEach((l, i) => words(l, 38 + i * 48, HEAD + 57, `400 12px ${SERIF}`, MUTED, 'center'));
+  // The chosen day's pale disc goes to the day pressed; today's is whole.
+  const a = square(TODAY), b = square(PICK), k = day(t);
+  dot(a.x, a.y, 21, hex(ROSE, 0.2 * (1 - k))); dot(b.x, b.y, 21, hex(ROSE, 0.2 * k)); dot(a.x, a.y, 18.5, ROSE);
+  for (let n = 0; n < 35; n++) {
+    const { x, y } = square(n), d = n === 0 ? 30 : n > 31 ? n - 31 : n, out = n === 0 || n > 31, today = n === TODAY;
+    ctx.save(); if (out) ctx.globalAlpha *= 0.4;
+    words(String(d), x, y - 2, `400 15px ${SERIF}`, today ? '#fff' : INK, 'center');
+    words(UNDER[n], x, y + 10, `400 9px "PingFang SC", ${SERIF}`, today ? '#fff' : MUTED, 'center');
+    const ds = DOTS[n] || [];
+    ds.forEach((c, i) => dot(x + (i - (ds.length - 1) / 2) * 5.5, y + 16.5, 1.7, today ? '#fff' : c));
+    ctx.restore();
+  }
+  const y = HEAD + MONTH;
+  hair(14, y, 350, y, hex(LINE, 0.45), 1);
+  for (const [part, alpha] of [[0, 1 - k], [1, k]]) {
+    if (alpha < 0.01) continue;
+    ctx.save(); ctx.globalAlpha *= alpha;
+    words(part ? 'Tuesday, December 22' : 'Thursday, December 17', 14, y + 26, `600 14px ${SERIF}`, INK);
+    words(part ? '冬月十四 · 冬至' : '冬月初九', 350, y + 26, `400 12px "PingFang SC", ${SERIF}`, MUTED, 'right');
+    if (part) { row(LIST, TEAL, ['10:00', '10:45'], 'Design review', 'Meeting link'); row(LIST + 44, AMBER, ['18:30', '20:30'], 'Dinner by the harbor', '12 Harbor Road'); }
+    else row(LIST, TEAL, ['All day'], 'Plan the new year', 'Three lines, no more');
+    ctx.restore();
+  }
+}
+
+function reminders(t) {
+  const y = HEAD + 14, gone = folded(t), up = -44 * gone;
+  words('One-time', 14, y + 12, `600 13px ${SERIF}`, MUTED);
+  ctx.save(); ctx.globalAlpha *= 1 - gone; row(y + 24, ROSE, ['Dec 17', '17:00'], 'Call the library', 'The book on tides', 1 + ticked(t)); ctx.restore();
+  ctx.save(); ctx.translate(0, up);
+  row(y + 68, ROSE, ['Dec 19'], 'Frame the print', 'Walnut, if they have it', 1);
+  words('Weekly', 14, y + 132, `600 13px ${SERIF}`, MUTED);
+  row(y + 144, MOSS, ['Dec 18'], 'Water the ferns', 'Every Friday', 1);
+  row(y + 188, MOSS, ['Dec 20'], 'Write to Grandma', 'Every Sunday', 1);
   ctx.restore();
 }
 
-// The settings window: its rail, the Appearance section's accents, the one
-// chosen ringed.
-function settingsWindow(t) {
-  const k = settings(t);
-  if (k < 0.001) return;
-  const a = accent(t);
-  ctx.save(); ctx.globalAlpha = k * inside(t);
-  const y = SET.y + (1 - k) * 18;
-  rr(SET.x, y, SET.w, SET.h, 18); ctx.fillStyle = SHEET; ctx.fill(); ctx.strokeStyle = LINE; ctx.lineWidth = 2; ctx.stroke();
-  for (const i of [0, 1, 2]) dot(SET.x + 24 + i * 16, y + 22, 4.5, hex(LINE, 0.95));
-  hair(SET.x + 170, y + 2, SET.x + 170, y + SET.h - 2, hex(LINE, 0.35), 1.4);
-  ['Appearance', 'Text', 'About'].forEach((name, i) => {
-    const ry = y + 76 + i * 38;
-    if (i === 0) { rr(SET.x + 10, ry - 24, 150, 34, 8); ctx.fillStyle = hex(a, 0.14); ctx.fill(); }
-    words(name, SET.x + 24, ry - 2, `400 19px ${SERIF}`, i === 0 ? INK : MUTED);
-  });
-  words('Appearance', SET.x + 196, y + 34, `600 22px ${SERIF}`, INK);
-  words('Accent', SET.x + 196, y + 140, `400 20px ${SERIF}`, MUTED);
-  const swatches = ['#5061B3', '#845293', '#9C4A66', '#A86003', '#5A723A', '#327860'];
-  swatches.forEach((c, i) => {
-    const cx = SET.x + 212 + i * 46, cy = y + 196;
-    dot(cx, cy, 15, c);
-    const on = i === 0 ? 1 - chosen(t) : i === 4 ? chosen(t) : 0;
-    if (on > 0) { ctx.strokeStyle = hex(c, on); ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(cx, cy, 21, 0, Math.PI * 2); ctx.stroke(); }
-  });
+function card(t) {
+  const k = shown(t);
+  if (k < 0.004) return;
+  ctx.save(); ctx.globalAlpha = k; ctx.translate(CARD.x, CARD.y - (1 - k) * 8); ctx.scale(K, K);
+  const h = tall(t);
+  bubble(CARD.w, h, { up: 182 });
+  ctx.save(); ctx.beginPath(); ctx.roundRect(1, 1, CARD.w - 2, h - 2, 17); ctx.clip();
+  tabs(t);
+  // One page is gone before the other comes, so their words never cross.
+  const turn = t < T.tab || t >= T.close + QUICK ? 0 : span(t, T.tab, 0.3);
+  ctx.globalAlpha *= Math.abs(1 - turn * 2);
+  if (turn < 0.5) month(t); else reminders(t);
+  ctx.restore(); ctx.restore();
+}
+
+// The event's details, beside its row.
+function details(t) {
+  const k = detail(t) * shown(t);
+  if (k < 0.004) return;
+  const w = 312, h = 214, point = 184, top = LIST + 44 + 19 - point;
+  ctx.save(); ctx.globalAlpha = k; ctx.translate(CARD.x + (CARD.w + 14) * K + (1 - k) * -8, CARD.y + top * K); ctx.scale(K, K);
+  bubble(w, h, { left: point });
+  rr(18, 21, 4, 18, 2); ctx.fillStyle = AMBER; ctx.fill();
+  words('Dinner by the harbor', 32, 36, `600 18px ${SERIF}`, INK);
+  words('Tuesday, December 22, 18:30 – 20:30', 18, 64, `400 13.5px ${SERIF}`, MUTED);
+  hair(18, 80, w - 18, 80, hex(LINE, 0.4), 1);
+  const link = (text, x, y) => { ctx.font = `400 14.5px ${SERIF}`; const wide = ctx.measureText(text).width; words(text, x, y, ctx.font, ROSE); hair(x, y + 4, x + wide, y + 4, hex(ROSE, 0.45), 1); };
+  link('12 Harbor Road', 18, 106);
+  words('The table is by the window.', 18, 136, `400 14.5px ${SERIF}`, INK);
+  words('Running late? Call', 18, 160, `400 14.5px ${SERIF}`, INK);
+  ctx.font = `400 14.5px ${SERIF}`;
+  link('+1 555 0142', 18 + ctx.measureText('Running late? Call ').width, 160);
+  link('harbor.example/menu', 18, 188);
   ctx.restore();
 }
 
@@ -208,30 +302,17 @@ function arrow(p, down) {
   ctx.restore();
 }
 
-function key(x, y, sym, color, lit) {
-  const s = 44;
-  rr(x, y, s, s, 9);
-  ctx.fillStyle = SHEET; ctx.fill();
-  ctx.strokeStyle = lit ? color : hex(LINE, 0.9); ctx.lineWidth = lit ? 2 : 1.6; ctx.stroke();
-  ctx.fillStyle = lit ? color : INK; ctx.font = `500 22px ${KEYS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(sym, x + s / 2, y + s / 2 + 1);
-  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-}
-
-// The list at the right: each move, lit while it plays, a shade darker once
+// The list at the right: each part, lit while it plays, a shade darker once
 // it has.
 function list(t) {
   const X = 1350;
-  const a = accent(t);
   ROWS.forEach((row, i) => {
-    const lit = row.on.some(([p, q]) => t >= p && t < q);
-    const begun = t >= row.on[0][0] && t < T.reset;
-    const alpha = lit ? 1 : begun ? 0.78 : 0.36;
+    const lit = t >= row.on[0] && t < row.on[1];
+    const begun = t >= row.on[0] && t < T.close + 0.4;
     const y = 430 + i * 130;
-    ctx.save(); ctx.globalAlpha = alpha;
-    if (row.keys) row.keys.forEach((s, j) => key(X + j * 54, y - 34, s, a, lit));
-    else words(row.word, X, y, `400 30px ${MONO}`, lit ? a : INK);
-    words(row.says, X, y + 48, `italic 400 30px ${SERIF}`, lit ? INK : MUTED);
+    ctx.save(); ctx.globalAlpha = lit ? 1 : begun ? 0.78 : 0.36;
+    words(row.word, X, y, `400 30px ${MONO}`, lit ? ROSE : INK);
+    words(row.says, X, y + 46, `italic 400 28px ${SERIF}`, lit ? INK : MUTED);
     ctx.restore();
   });
 }
@@ -240,8 +321,9 @@ function draw(t) {
   ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
   ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
   header();
-  mainWindow(t);
-  settingsWindow(t);
+  stage(t);
+  card(t);
+  details(t);
   list(t);
   arrow(pointer(t), pressing(t));
 }

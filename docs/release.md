@@ -4,17 +4,13 @@ What to run, in order, to cut a release, and what to do when a step fails.
 
 ## What a release is
 
-A `v*` tag pushed to the repository runs `release.yml`. Six package jobs build the app on macOS (both architectures, from the Apple Silicon runner), Windows and Linux (x64 and ARM each), then one `release` job creates the GitHub Release as a draft, with the tag's section of `CHANGELOG.md` as its notes, and attaches the installers under stable names:
+A `v*` tag pushed to the repository runs `release.yml`. Toki is published for the Mac alone, since its calendars are read through the Mac's EventKit: two package jobs build it for macOS (both architectures, from the Apple Silicon runner), then one `release` job creates the GitHub Release as a draft, with the tag's section of `CHANGELOG.md` as its notes, and attaches the installers under stable names:
 
 | asset | built by | signed |
 |---|---|---|
 | `Toki-mac-arm64.dmg`, `Toki-mac-x64.dmg` | CI, then replaced from the signer's Mac | Developer ID, notarized, stapled |
-| `Toki-windows-x64-setup.exe`, `Toki-windows-arm64-setup.exe` | CI (Velopack) | Azure Artifact Signing, once its secrets are set |
-| `AlkalineSoftware.Toki-<version>-win-<arch>-full.nupkg`, `releases.win-<arch>.json` | CI (Velopack) | the package and feed a Windows copy updates itself from |
-| `Toki-linux-x64.AppImage`, `Toki-linux-arm64.AppImage` | CI | n/a |
-| `Toki-linux-x64.deb`, `Toki-linux-arm64.deb` | CI | n/a |
 
-The names never change, so `releases/latest/download/<name>` links stay valid. The Microsoft Store's `.msix` packages and the snaps are kept with the run (`store-*`, `snap-*`), not on the release.
+The names never change, so `releases/latest/download/<name>` links stay valid.
 
 ## One-time setup on a Mac
 
@@ -83,7 +79,7 @@ Each run ends with `built dist/Toki-mac-<arch>.dmg (X.Y.Z, <arch>, signed, notar
 
 ### 6. Install and run it on Windows and Linux
 
-In VMs, from the draft itself:
+Skipped while only the Mac is published. Once they are, in VMs, from the draft itself:
 
 ```
 gh release download vX.Y.Z --dir dist/try --pattern 'Toki-windows-*-setup.exe' --pattern 'Toki-linux-arm64.*'
@@ -127,7 +123,27 @@ Every time, without being asked, once step 7 printed its line and the installed 
 
 Every installed MiniCalendar (v1.6.2 and before) reads `appcast.xml` from this repository's `main`, under the repository's old names, which GitHub sends on to the new one. So the file stays at the root of `main`, the releases v1.5.0 to v1.6.2 stay with their files, and no repository named MiniCalendar is made again under `alkaline-software` or `pingfan-hu`, which would end the redirect.
 
-Toki has another bundle id and its own updater, so an entry in that feed should not hand MiniCalendar a Toki build to install. Once v1.7.0 is out, an entry there can tell people about Toki and link to its download; try it on an installed MiniCalendar first.
+Toki has another bundle id and its own updater, so MiniCalendar is never handed a Toki build to install. It is told instead: an entry marked `sparkle:informationalUpdate`, with a link and no `enclosure`, shows its words and one button, which opens Toki's download page. Tried on December 20, 2026 on a copy of MiniCalendar v1.6.2 reading a feed on this Mac (the copy under a bundle id of its own, signed with the Developer ID, with a key in `SUPublicEDKey`, which Sparkle wants of a feed that is not https).
+
+The entry goes to `main` only after v1.7.0 is published, since the feed is live the moment it is pushed and the link is to the latest release. It stands first in `appcast.xml`, over "Latest release":
+
+```xml
+        <!-- MiniCalendar goes on as Toki: told here, with nothing to install. -->
+        <item>
+            <title>MiniCalendar is now Toki</title>
+            <link>https://github.com/alkaline-software/toki/releases/latest</link>
+            <sparkle:version>1.7.0</sparkle:version>
+            <sparkle:shortVersionString>1.7.0</sparkle:shortVersionString>
+            <sparkle:informationalUpdate></sparkle:informationalUpdate>
+            <description><![CDATA[
+                <h2>MiniCalendar is now Toki</h2>
+                <p>Toki is the same calendar, rebuilt: reminders you can tick off, details with links that open, frosted glass, fonts of your choice and eight languages.</p>
+                <p>It is an app of its own, so download it once from the page that opens. macOS will ask for your calendars and reminders again. Then move MiniCalendar to the Trash.</p>
+                <p>MiniCalendar 现已更名为 Toki，请从打开的页面下载一次。首次打开时，macOS 会再次询问日历和提醒事项的权限。之后即可将 MiniCalendar 移到废纸篓。</p>
+            ]]></description>
+            <pubDate>Sun, 20 Dec 2026 12:00:00 +0000</pubDate>
+        </item>
+```
 
 ## Redoing a release under the same tag
 

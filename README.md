@@ -1,8 +1,12 @@
-<p align="center"><img src="crates/toki-app/assets/icon/icon-256.png" alt="Toki's icon: a calendar's page with its days in the sky over a range of hills." width="128"></p>
+<p align="center"><img src=".github/readme.gif" alt="A press on Toki's icon in the menu bar opens the month under it. A day is chosen and shows what it holds, an event opens its details beside it, and on the Reminders tab a reminder is ticked off." width="100%"></p>
 
-# Toki
+# Toki 時
 
-A calendar in the Mac's menu bar, with your events, your reminders, and the Chinese calendar's dates. Toki (時) is Japanese for time.
+*A calendar in your menu bar.*
+
+[Download](https://github.com/alkaline-software/toki/releases/latest) · [Changelog](CHANGELOG.md)
+
+Toki shows your events, your reminders, and the Chinese calendar's dates. Its name is Japanese for time.
 
 Click the icon and the month opens under it. Each day has its lunar date, solar term or festival, and a dot for every calendar with something on it. Under the month is what the chosen day holds. The other tab has every open reminder, grouped by how often it repeats.
 
@@ -12,11 +16,11 @@ Click the icon and the month opens under it. Each day has its lunar date, solar 
 - **Pin:** keep the window open while you work in another app.
 - **Settings:** which calendars and lists are shown, the day a week starts on, lunar dates, appearance, fonts, how much shows through the glass, language. Right-click the icon, or press ⌘,.
 
-Toki reads the calendars and reminders your Mac already has, so there is no account to add. What is in them stays on your Mac.
+Toki reads the calendars and reminders your Mac already has, so there is no account to add. It asks for both the first time, and Settings, General shows what you allowed. What is in them stays on your Mac.
 
 ## Build it
 
-Toki needs macOS 14 or later, Rust and Xcode's command line tools.
+Toki is for the Mac, macOS 14 or later. Building it needs Rust and Xcode's command line tools.
 
 ```
 cargo build -p toki-app && scripts/dev-app.sh

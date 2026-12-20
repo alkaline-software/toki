@@ -14,8 +14,6 @@ The app does what MiniCalendar does, with its settings, icon, eight languages an
 
 1. **The person's own look at it:** the wheel over the month, the keys, and the new look of December 20 (the tabs, the glass, the details beside the card, the fonts).
 2. **Undoing a tick on a reminder that repeats.** Never tried (`docs/calendar.md`, Reading). The person agreed to one test, on a reminder that does not repeat, and it was done; another needs asking.
-3. **The README's picture.** `scripts/readme/readme.html` still draws the template's window, and `.github/readme.gif` is the template's. The README shows the icon until then.
-4. **The release's pictures:** look at the disk image's (`scripts/dmg/`) in Toki's accent. The installer's splash has the new icon.
-5. **The release, v1.7.0:** then point the people on MiniCalendar to Toki through `appcast.xml` (`docs/release.md`). They will be asked for calendar access again, since the bundle id is new. After it, change MiniCalendar to Toki on the organization's profile (`../.github/profile/README.md`, with its icon).
+3. **The release, v1.7.0.** Everything is ready for it: `docs/release.md` from step 3, for the Mac alone. Once it is published, the entry for `appcast.xml` (`docs/release.md`, The people still on MiniCalendar) goes to `main`, and the organization's profile, changed from MiniCalendar to Toki in `../.github`, is pushed.
 
 Ideas for later, not asked for: making events in Toki (MiniCalendar only reads them), and a day in Toki opening that day's note in Onyx.
