@@ -1,0 +1,24 @@
+[package]
+name = "toki-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Everything without a window: no UI dependency, so it is tested on every
+# system without a display and a script can drive it from a terminal.
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
+# The update check and download: plain HTTPS, no GitHub API.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+# The Chinese calendar's months and days (`almanac.rs`).
+icu_calendar = "2"
+
+[target.'cfg(windows)'.dependencies]
+# The installer and updater on Windows; pinned to the version release.yml's vpk uses.
+velopack = "=1.2.161"
+
+[dev-dependencies]
+tempfile = "3"

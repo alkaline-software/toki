@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Toki App Icon</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1280px; padding: 40px;
+    background: #f3f2f0; color: #1c1c1e;
+    font-family: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
+  }
+  h1 { font-size: 22px; font-weight: 700; margin-bottom: 24px; }
+  .card {
+    background: #fff; border: 1px solid #e4e2de; border-radius: 16px;
+    padding: 36px 44px; margin-bottom: 22px;
+    display: flex; align-items: center; gap: 56px;
+  }
+  .card h2 { font-size: 18px; font-weight: 700; margin-bottom: 14px; }
+  .card p { font-size: 14px; color: #5c5c62; margin-bottom: 22px; line-height: 1.5; max-width: 760px; }
+  .sizes { display: flex; align-items: flex-end; gap: 30px; }
+  .sizes figure { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .sizes figcaption { font-size: 12px; color: #5c5c62; }
+  .sizes .gap { width: 16px; }
+  canvas { display: block; }
+  .zoom { image-rendering: pixelated; }
+  .usage { align-items: center; }
+  .usage .label { width: 300px; flex: none; }
+  .usage .label h2 { margin-bottom: 10px; }
+  .usage .label p { margin: 0; }
+  .bars { display: flex; flex-direction: column; gap: 16px; }
+  .bar { display: flex; gap: 20px; padding: 22px 24px; border-radius: 18px; }
+  .bar.dark { background: #1f2024; color: #f2f2f4; }
+  .bar.light { background: #eceae6; border: 1px solid #dcd9d3; }
+  .org { display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 600; }
+  .org canvas { border-radius: 8px; }
+  .org canvas.template { border-radius: 0; margin-left: 24px; }
+  .bar.dark canvas.template { filter: invert(1); }
+</style>
+</head>
+<body>
+<h1>Toki App Icon</h1>
+<div id="cards"></div>
+<div class="card usage">
+  <div class="label">
+    <h2>Beside its name</h2>
+    <p>Drawn at 48 px as a full square. The host rounds the corners. At the end, the menu bar's template image at 18 pt, tinted as the system tints it.</p>
+  </div>
+  <div class="bars">
+    <div class="bar dark" id="bar-dark"></div>
+    <div class="bar light" id="bar-light"></div>
+  </div>
+</div>
+
+<script>
+// The icon is drawn in a 100-unit box. `bleed` fills the whole canvas as a
+// square, opaque to its corners: the .icns, since macOS masks every app icon
+// to its own rounded square and shows anything transparent as a gray border.
+// Otherwise the body is an inset squircle with a margin and a shadow: the
+// PNGs the window and the site show.
+//
+// The navy and the amber are the studio's and the same in every icon. The
+// violet spark is the mark of a model at work: AT_WORK says whether one
+// works in the product, and a product with none sets it false and draws no
+// spark. ACCENT is the product's accent at its dark shade, in the one
+// place the subject has for a color of its own. The ground is the studio's
+// cream with a fifth of the accent in it (`ground`): ACCENT_LIGHT and
+// ACCENT_DARK are the accent's base shades in the two appearances
+// (docs/design.md, The accents), and a product sets all three to its own.
+const NAVY = '#2b2556', AMBER = '#ffb83e', VIOLET = '#6a3fd9', ACCENT = '#da93a9';
+const AT_WORK = false;
+const ACCENT_LIGHT = '#9C4A66', ACCENT_DARK = '#DA93A9';
+const CREAM = ['#fdf8ee', '#f1e4d0'];   // the studio's ground, top left to bottom right
+
+// The ground with the accent in it: each end of the cream mixed with the
+// mean of the accent's two base shades, 16% at the top left and 24% at the
+// bottom right, so the wash deepens toward the shadowed corner.
+function ground(light = ACCENT_LIGHT, dark = ACCENT_DARK) {
+  const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const hex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+  const [l, d] = [rgb(light), rgb(dark)];
+  const accent = l.map((v, i) => (v + d[i]) / 2);
+  const mix = (base, t) => hex(rgb(base).map((v, i) => v + (accent[i] - v) * t));
+  return [mix(CREAM[0], 0.16), mix(CREAM[1], 0.24)];
+}
+const NAME = 'Toki';
+
+const stroke = (ctx, pts, style, width, cap = 'round') => {
+  ctx.strokeStyle = style; ctx.lineWidth = width; ctx.lineCap = cap; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  for (const [x, y] of pts) ctx.lineTo(x, y);
+  ctx.stroke();
+};
+
+// A coordinate and a width, in units, moved so the stroke covers whole
+// pixels at this size. Upright and level strokes drawn through it stay
+// crisp at 32 px, where a stroke between two pixels reads as a blur.
+function snap(u, v, w) {
+  const wp = Math.max(1, Math.round(w * u));
+  return [(Math.round(v * u - wp / 2) + wp / 2) / u, wp / u];
+}
+
+// ---------------------------------------------------------------------------
+// The subject: a calendar's page, its head in the accent under two rings,
+// and on it the moon, which the months were counted by, in the amber. `u`
+// is pixels per unit, so the drawing can simplify as it gets small: below
+// 32 px the moon is larger and the rings thicker.
+// ---------------------------------------------------------------------------
+
+const PAGE = { x0: 23, y0: 25, x1: 77, y1: 80, head: 41, r: 9 };
+const LINE = 2.8;
+
+function pagePath(ctx, u) {
+  const p = PAGE;
+  const [x0] = snap(u, p.x0, LINE), [x1] = snap(u, p.x1, LINE);
+  const [y0] = snap(u, p.y0, LINE), [y1] = snap(u, p.y1, LINE);
+  rr(ctx, x0, y0, x1 - x0, y1 - y0, p.r);
+  return { x0, x1, y0, y1 };
+}
+
+function drawPage(ctx, u, small) {
+  const line = snap(u, 0, LINE)[1], b = pagePath(ctx, u), [head] = snap(u, PAGE.head, LINE);
+  ctx.fillStyle = '#ffffff'; ctx.fill();
+  ctx.save(); pagePath(ctx, u); ctx.clip();
+  ctx.fillStyle = ACCENT; ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, head - b.y0);
+  ctx.restore();
+  stroke(ctx, [[b.x0, head], [b.x1, head]], NAVY, line, 'butt');
+  pagePath(ctx, u); ctx.strokeStyle = NAVY; ctx.lineWidth = line; ctx.stroke();
+  for (const x of [37, 63]) {
+    const [xs, ws] = snap(u, x, small ? 6.5 : 5);
+    stroke(ctx, [[xs, 18.5], [xs, 30]], NAVY, ws);
+  }
+}
+
+// A crescent: the disc less another, up and to its right.
+function moonPath(ctx, cx, cy, r) {
+  const d = r * 0.62, k = r * 0.86, a = -Math.PI / 5;
+  const ox = cx + d * Math.cos(a), oy = cy + d * Math.sin(a);
+  const along = (r * r - k * k + d * d) / (2 * d);
+  const t = Math.acos(along / r), w = Math.acos((d - along) / k);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, a + t, a - t);
+  ctx.arc(ox, oy, k, a + Math.PI + w, a + Math.PI - w, true);
+  ctx.closePath();
+}
+
+// VARIANT 0 draws the subject in use; another number draws that candidate
+// in its place, in the app icon and in the template image, so candidates are
+// compared on the same page at every size. The product's docs/design.md
+// names the one chosen and why the others lost.
+const VARIANT = 0;
+
+const CANDIDATES = [
+  {
+    name: 'A page and the moon',
+    desc: 'A calendar\'s page with two rings, its head in the accent, and the moon on it in the amber: the month, and the lunar dates under its days.',
+    subject(ctx, u, small) {
+      drawPage(ctx, u, small);
+      moonPath(ctx, small ? 52 : 51.5, small ? 60.5 : 60.5, small ? 14 : 13);
+      ctx.fillStyle = AMBER; ctx.fill();
+    },
+    silhouette(ctx) { pagePath(ctx, 100); ctx.fill(); ctx.stroke(); for (const x of [37, 63]) stroke(ctx, [[x, 18.5], [x, 30]], '#000', 6); },
+    cut(ctx) { stroke(ctx, [[20, PAGE.head], [80, PAGE.head]], '#000', 5, 'butt'); moonPath(ctx, 52, 60.5, 14); ctx.fill(); },
+  },
+  {
+    name: 'A page of days',
+    desc: 'The same page with two weeks of days on it, today in the amber.',
+    subject(ctx, u, small) {
+      drawPage(ctx, u, small);
+      const [xs, ys, r] = small ? [[38, 62], [53, 68], 5.5] : [[36, 50, 64], [53, 68], 4.2];
+      ys.forEach((y, j) => xs.forEach((x, i) => {
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = j === 1 && i === xs.length - 2 ? AMBER : NAVY; ctx.fill();
+      }));
+    },
+    silhouette(ctx) { pagePath(ctx, 100); ctx.fill(); ctx.stroke(); },
+    cut(ctx) { stroke(ctx, [[20, PAGE.head], [80, PAGE.head]], '#000', 5, 'butt'); },
+  },
+];
+
+const CHOSEN = CANDIDATES[VARIANT];
+
+// The subject in use, drawn on a layer `px` pixels wide that is already
+// scaled to the 100-unit box. The body of a 32 px icon with its margin is
+// 26 px across, so a body under 26 is an icon under 32 px: the small form.
+function drawSubject(ctx, px) {
+  CHOSEN.subject(ctx, px / 100, px < 26);
+}
+// ---------------------------------------------------------------------------
+
+const ICONS = [
+  {
+    id: 'toki', name: CHOSEN.name, desc: CHOSEN.desc,
+    bg: ground(),   // the cream with the accent in it, top left to bottom right
+    glyph: drawSubject,
+  },
+];
+
+// four-point AI spark centered on (cx, cy)
+function sparkle(ctx, cx, cy, r) {
+  const k = r * 0.2;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r);
+  ctx.quadraticCurveTo(cx + k, cy - k, cx + r, cy);
+  ctx.quadraticCurveTo(cx + k, cy + k, cx, cy + r);
+  ctx.quadraticCurveTo(cx - k, cy + k, cx - r, cy);
+  ctx.quadraticCurveTo(cx - k, cy - k, cx, cy - r);
+  ctx.closePath();
+}
+
+function rr(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawIcon(canvas, icon, px, bleed) {
+  canvas.width = px; canvas.height = px;
+  const ctx = canvas.getContext('2d');
+  const inset = bleed ? 0 : Math.round(px * 0.09);
+  const body = px - inset * 2;
+
+  // the glyph on its own transparent layer, so gaps can be erased from it
+  const layer = document.createElement('canvas');
+  layer.width = body; layer.height = body;
+  const g = layer.getContext('2d');
+  g.scale(body / 100, body / 100);
+  icon.glyph(g, body);
+
+  ctx.save();
+  if (!bleed) {
+    ctx.translate(inset, inset); ctx.scale(body / 100, body / 100);
+    ctx.shadowColor = 'rgba(20, 16, 50, 0.28)'; ctx.shadowBlur = px * 0.045; ctx.shadowOffsetY = px * 0.022;
+    rr(ctx, 0, 0, 100, 100, 23); ctx.fillStyle = icon.bg[1]; ctx.fill();
+    ctx.shadowColor = 'transparent';
+    rr(ctx, 0, 0, 100, 100, 23); ctx.clip();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  ctx.drawImage(gradientCanvas(body, icon.bg), inset, inset);
+  ctx.drawImage(layer, inset, inset);
+  ctx.restore();
+}
+
+// Diagonal gradient computed per pixel. A canvas gradient fill is dithered by
+// the browser, and that noise makes the PNG about ten times larger.
+function gradientCanvas(size, [from, to]) {
+  const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const a = rgb(from), b = rgb(to);
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const t = (x + y + 1) / (2 * size), i = (y * size + x) * 4;
+      for (let k = 0; k < 3; k++) img.data[i + k] = Math.round(a[k] + (b[k] - a[k]) * t);
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+// The menu bar's template image, for a product with a menu bar item: the
+// subject as one black silhouette with one feature cut out of it, on a
+// transparent square, scaled to fill it. The system tints it for the bar,
+// so only its alpha counts.
+function drawTemplate(canvas, px) {
+  canvas.width = px; canvas.height = px;
+  const ctx = canvas.getContext('2d');
+  const fit = templateFit();
+  ctx.scale(px / 100, px / 100);
+  ctx.translate(50, 50); ctx.scale(fit.k, fit.k); ctx.translate(-fit.x, -fit.y);
+  ctx.fillStyle = ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.lineJoin = 'round';
+  CHOSEN.silhouette(ctx);
+  ctx.globalCompositeOperation = 'destination-out';
+  CHOSEN.cut(ctx);
+}
+
+// The silhouette's bounds, found once on a large canvas, and the scale that
+// makes it fill 94 of the 100 units.
+let FIT = null;
+function templateFit() {
+  if (FIT) return FIT;
+  const big = document.createElement('canvas'); big.width = big.height = 400;
+  const b = big.getContext('2d'); b.scale(4, 4);
+  b.fillStyle = b.strokeStyle = '#000'; b.lineWidth = 3; b.lineJoin = 'round';
+  CHOSEN.silhouette(b);
+  const d = b.getImageData(0, 0, 400, 400).data;
+  let x0 = 400, y0 = 400, x1 = 0, y1 = 0;
+  for (let y = 0; y < 400; y++) for (let x = 0; x < 400; x++) if (d[(y * 400 + x) * 4 + 3] > 8) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  FIT = { k: 94 / (Math.max(x1 - x0, y1 - y0) / 4), x: (x0 + x1) / 8, y: (y0 + y1) / 8 };
+  return FIT;
+}
+
+// `css` is the displayed size; `native` forces a 1:1 pixel buffer (for the zoomed proofs)
+function makeCanvas(icon, css, opts = {}) {
+  const c = document.createElement('canvas');
+  const px = opts.native || Math.round(css * (window.devicePixelRatio || 1));
+  drawIcon(c, icon, px, opts.bleed);
+  c.style.width = css + 'px'; c.style.height = css + 'px';
+  if (opts.native) c.className = 'zoom';
+  return c;
+}
+
+function fig(canvas, caption) {
+  const f = document.createElement('figure');
+  f.appendChild(canvas);
+  const cap = document.createElement('figcaption'); cap.textContent = caption;
+  f.appendChild(cap);
+  return f;
+}
+
+const cards = document.getElementById('cards');
+for (const icon of ICONS) {
+  const card = document.createElement('div'); card.className = 'card';
+  card.appendChild(makeCanvas(icon, 280));
+  const info = document.createElement('div');
+  info.innerHTML = `<h2>${icon.name}</h2><p>${icon.desc}</p>`;
+  const sizes = document.createElement('div'); sizes.className = 'sizes';
+  for (const n of [128, 64, 32, 16]) sizes.appendChild(fig(makeCanvas(icon, n), String(n)));
+  const gap = document.createElement('div'); gap.className = 'gap'; sizes.appendChild(gap);
+  sizes.appendChild(fig(makeCanvas(icon, 128, { native: 32 }), '32 px ×4'));
+  sizes.appendChild(fig(makeCanvas(icon, 64, { native: 16 }), '16 px ×4'));
+  info.appendChild(sizes);
+  card.appendChild(info);
+  cards.appendChild(card);
+}
+
+for (const id of ['bar-dark', 'bar-light']) {
+  const bar = document.getElementById(id);
+  for (const icon of ICONS) {
+    const app = document.createElement('div'); app.className = 'org';
+    app.appendChild(makeCanvas(icon, 48, { bleed: true }));
+    const t = document.createElement('span'); t.textContent = NAME;
+    app.appendChild(t);
+    const m = document.createElement('canvas'); m.className = 'template';
+    drawTemplate(m, Math.round(18 * (window.devicePixelRatio || 1)));
+    m.style.width = '18px'; m.style.height = '18px';
+    app.appendChild(m);
+    bar.appendChild(app);
+  }
+}
+
+// The menu bar's image as a data URL, 36 px (18 pt at 2x) by default.
+window.exportTemplate = (px = 36) => {
+  const c = document.createElement('canvas');
+  drawTemplate(c, px);
+  return c.toDataURL('image/png');
+};
+
+// 2048 px PNG as a data URL: the full square by default, or the squircle
+// app icon with exportIcon(2048, false)
+window.exportIcon = (px = 2048, bleed = true) => {
+  const c = document.createElement('canvas');
+  drawIcon(c, ICONS[0], px, bleed);
+  return c.toDataURL('image/png');
+};
+</script>
+</body>
+</html>

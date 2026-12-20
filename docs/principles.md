@@ -1,0 +1,20 @@
+# Principles
+
+What the product stands on, the bar every change meets, and the rules that hold in every session, each with why. `AGENTS.md` names them in a line each; this is where they are whole.
+
+## Rules that hold everywhere
+
+- **Nothing jumps.** What appears, goes, opens, closes, grows or moves does so over a moment, with the pattern its neighbors use (`widgets.rs`, `menu.rs`, `card.rs`). No pause at the end of a motion.
+- **Only what is on top answers the pointer.** On a sheet, a menu or any card over the window nothing of the page under it lights, changes the cursor or shows a tooltip; beside the card the page answers the pointer as ever, and a press there puts the card away and presses nothing. A layer under a card is `widgets::press_off`, never a scrim that occludes; a listener that reads where the pointer is lights something only where a hitbox of its own is hovered (`widgets.rs`, `menu.rs`).
+- **A press moves nothing.** A press changes what is in its own place and nothing else: no row, card, pill or page grows, shrinks or moves by a pixel, in any direction. What it has to say goes in room that is there in every state (the button's own words, beside the row's name with `line_noted`, a line under the row in every state, a tooltip) and passes after six seconds, faded in and out (`passing`), unless what it says is still going on; a control whose words change is one width in every language (`UPDATE_W`, `LANG_W` in `settings.rs`). Checked before and after the press (`scripts/press-diff.R`, `docs/probing.md`).
+- **No sharp corners.** A rounded box is round at every corner whatever is drawn in it. gpui clips content to the rectangle, never the rounded corner, so what reaches a corner is rounded itself (`edge_fade` at the card's foot) or stands inside the curve (a row's bar). Checked enlarged (`scripts/corners.R`, `docs/probing.md`).
+- **A motion that repeats runs on a clock of the window's own**, never `Animation::repeat`, which draws the window at every frame the display has. Nothing in Toki repeats; the template has the clock (`ambient.rs`) for when something does.
+- **A motion keeps no id.** What comes and goes with anything that has an id inside it moves off the product's own clock (`Motion::amount`, `widgets::next_frame`) on itself or on a box with no id, never in a `with_animation` that is there only while it moves or whose id carries the state: in gpui an element's id is part of the id of everything in it, so adding, dropping or renaming it loses their state and a fade inside plays again, a blink (`widgets.rs`, `menu.rs`, `card.rs`).
+- **Nothing slow is asked while a frame is built, and the main thread never waits.** A hover draws the window whole, so what `render` calls runs at every hover: what the system has is found once, at launch (`fonts::install`). A wait on the main thread holds every frame and event, and a motion that was under way appears whole: a lock a model holds, a large file, a sound go to a thread of their own. A list that grows with use draws what is in view. Speed is measured before and after (`docs/probing.md`, Measuring), and every optimization pass is logged (`docs/optimize.md`).
+- **Every scroller that goes up and down names itself** to the router as it is drawn (`Scrollers::name`), or a flick in it scrolls whatever the pointer reaches next.
+- **A button is `choice_pill`**, a pill with an icon before its word. The toolkit's `Button` is only for an icon alone.
+- **Every word the window shows goes through `i18n::t`** and is in `locales/words.json` in every language; `cargo test -p toki-app` fails otherwise.
+- **A key is drawn on caps** through `key_text` or `tip`, named as the Mac has it and bound as `secondary-<key>`.
+- **Every child process starts through `toki_core::process::command`**, never `Command::new`.
+- **Per-system calls live in `sys.rs`**, each with a body for every system.
+- **One copy of gpui.** The pin is in `Cargo.lock`. Changes to the toolkit go in `vendor/gpui-component/`, marked `(Studio addition.)` and listed in its `UPSTREAM.md`. Build from the root, never inside `vendor/`.

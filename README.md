@@ -1,27 +1,29 @@
-# MiniCalendar
+<p align="center"><img src="crates/toki-app/assets/icon/icon-256.png" alt="Toki's icon: a calendar's page with a moon on it." width="128"></p>
 
-![SwiftUI](https://img.shields.io/badge/SwiftUI-EC662F?style=flat&logo=swift&logoColor=white)
-[![macOS](https://img.shields.io/badge/macOS-14.0+-green.svg)](https://github.com/alkaline-software/MiniCalendar)
-[![Latest Release](https://img.shields.io/github/v/release/alkaline-software/MiniCalendar)](https://github.com/alkaline-software/MiniCalendar/releases)
+# Toki
 
-A free and open-source mini menu bar calendar for macOS with Chinese lunar calendar support.
+A calendar in the Mac's menu bar, with your events, your reminders, and the Chinese calendar's dates. Toki (時) is Japanese for time.
 
-## Features
+Click the icon and the month opens under it. Each day has its lunar date, solar term or festival, and a dot for every calendar with something on it. Under the month is what the chosen day holds. The other tab has every open reminder, grouped by how often it repeats.
 
-MiniCalendar lives in your menu bar and integrates with the system Calendar app. Click the icon to see your events, lunar dates, solar terms, and traditional holidays in a clean interface.
+- **Events:** press one for its details. A link in the location or the notes opens in the browser.
+- **Reminders:** tick one off in either tab. ⌘Z takes it back.
+- **Getting around:** scroll over the month, or use the arrow keys. ⌘T returns to today.
+- **Pin:** keep the window open while you work in another app.
+- **Settings:** which calendars and lists are shown, the day a week starts on, lunar dates, appearance, language. Right-click the icon, or press ⌘,.
 
-Choose which calendars to display in Settings. Toggle the lunar calendar on or off based on your needs. Customize the menu bar display to show an icon, date, time, or custom format.
+Toki reads the calendars and reminders your Mac already has, so there is no account to add. What is in them stays on your Mac.
 
-Event locations with URLs (like Zoom links) open directly in your browser. Navigate months by scrolling on the calendar. Everything adapts to your system language and week start preference.
+## Build it
 
-## Installation
+Toki needs macOS 14 or later, Rust and Xcode's command line tools.
 
-Download the latest DMG from the [Releases page](https://github.com/alkaline-software/MiniCalendar/releases). Drag MiniCalendar to Applications and launch. The app is signed and notarized by Apple.
+```
+cargo build -p toki-app && scripts/dev-app.sh
+```
 
-Right-click the menu bar icon to access Settings.
+## Thanks
 
-## Credits
+Toki began as MiniCalendar, a Swift app forked from [MacCalendar](https://github.com/bylinxx/MacCalendar) by [bylinxx](https://github.com/bylinxx). Toki is written anew in Rust, and its history here still starts with their work. Thank you, bylinxx.
 
-Forked from [bylinxx/MacCalendar](https://github.com/bylinxx/MacCalendar) and renamed to MiniCalendar with UI improvements, calendar filtering, and smart URL handling.
-
-**License**: MIT | **Built with**: SwiftUI & EventKit
+MIT licensed.

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Toki
+Comment=A minimal desktop app to start a product from.
+Exec=toki
+Icon=${SNAP}/meta/gui/icon.png
+StartupWMClass=Toki
+Categories=Development;
+Terminal=false

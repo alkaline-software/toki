@@ -1,0 +1,10 @@
+//! Toki's core: everything without a window. The app crate draws it;
+//! the CLI (`toki-core`) runs each part from a terminal.
+
+pub mod agenda;
+pub mod almanac;
+pub mod config;
+pub mod day;
+pub mod paths;
+pub mod process;
+pub mod update;

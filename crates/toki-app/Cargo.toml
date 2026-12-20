@@ -1,0 +1,87 @@
+[package]
+name = "toki-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The binary's name is what macOS shows in the menu bar and the Dock for a bare binary.
+[[bin]]
+name = "Toki"
+path = "src/main.rs"
+
+[dependencies]
+toki-core = { path = "../toki-core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The zed revision is pinned in Cargo.lock (cargo update -p gpui --precise <rev>).
+# gpui-component depends on the unpinned zed source, so a `rev` here would
+# make a second copy of gpui that it does not build against. The pin is at
+# zed 0eda7703 or later: before it, a closed window kept its view, its
+# Metal layer and its drawing surface, about 8 MB a window.
+gpui = { git = "https://github.com/zed-industries/zed" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
+gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
+# The window's text selection layer, to end a drag a swallowed click would leave open.
+gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
+# The icons and the app's own pictures, built into the binary.
+rust-embed = { version = "8", features = ["debug-embed", "include-exclude"] }
+# Open a file or a link with the system's own app, without shelling out.
+opener = "0.7"
+futures = "0.3"
+# The system's preferred languages, for the window's (`i18n::pick`).
+sys-locale = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+# Velopack's installer runs the app with a hook to answer at start (`main`).
+velopack = "=1.2.161"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+# The person's own clock (`sys::moment`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+# The system's calendars and reminders (`sys/store.rs`).
+objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKRecurrenceRule", "EKReminder", "EKTypes", "bitflags", "block2", "objc2-app-kit"] }
+objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSColor", "NSFontManager", "NSButton", "NSControl", "NSColorSpace", "NSImageRep", "NSBitmapImageRep", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "NSEvent", "NSScreen", "NSRunningApplication", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSNotification", "NSGeometry", "NSDate", "NSCalendar", "NSError", "NSPredicate", "NSURL", "NSOperation", "NSFormatter", "NSDateFormatter", "NSDateComponentsFormatter", "NSLocale", "NSTimeZone", "block2"] }
+# Launch at login, kept by the system (`sys::set_launch_at_login`).
+objc2-service-management = { version = "0.3", features = ["SMAppService"] }
+# The menu bar item's pictures, drawn from the window's SVGs by the resvg
+# gpui already builds.
+resvg = "0.46"
+block2 = "0.6"
+raw-window-handle = "0.6"
+
+# Installers: `cargo packager --release` (cargo-packager) wraps the app for
+# Linux and is the bundle's base on macOS. release.yml passes `--formats`
+# per system and renames the results to the stable names. No signing
+# identity is set here: the macOS bundle is signed afterwards by
+# scripts/release-mac.sh, and Windows is packed and signed by Velopack.
+[package.metadata.packager]
+productName = "Toki"
+authors = ["Alkaline Software"]
+publisher = "Alkaline Software"
+identifier = "com.alkalinesoftware.toki"
+description = "A calendar in the menu bar."
+longDescription = "The month in the menu bar, with lunar dates and solar terms, and your events and reminders from the system calendar."
+homepage = "https://github.com/alkaline-software/toki"
+licenseFile = "../../LICENSE"
+category = "Productivity"
+icons = ["assets/icon/icon.icns", "assets/icon/icon.ico", "assets/icon/icon-*.png"]
+outDir = "../../dist"
+binaries = [{ path = "Toki", main = true }]
+
+[package.metadata.packager.macos]
+minimumSystemVersion = "14.0"
+# Merged into the bundle's Info.plist: the languages the window speaks,
+# so System Settings, Language & Region, Applications offers each.
+infoPlistPath = "macos/Info.plist"
+
+[package.metadata.packager.deb]
+depends = ["libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libvulkan1", "libfontconfig1", "libfreetype6", "libx11-xcb1", "libxcb1"]

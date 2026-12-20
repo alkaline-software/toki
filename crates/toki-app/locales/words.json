@@ -1,0 +1,695 @@
+{
+  "About": {
+    "zh-Hans": "关于",
+    "zh-Hant": "關於",
+    "ja": "情報",
+    "ko": "정보",
+    "fr": "À propos",
+    "de": "Über",
+    "es": "Acerca de"
+  },
+  "About Toki": {
+    "zh-Hans": "关于 Toki",
+    "zh-Hant": "關於 Toki",
+    "ja": "Tokiについて",
+    "ko": "Toki에 관하여",
+    "fr": "À propos de Toki",
+    "de": "Über Toki",
+    "es": "Acerca de Toki"
+  },
+  "Accent": {
+    "zh-Hans": "强调色",
+    "zh-Hant": "強調色",
+    "ja": "アクセントカラー",
+    "ko": "강조 색상",
+    "fr": "Couleur d’accentuation",
+    "de": "Akzentfarbe",
+    "es": "Color de acentuación"
+  },
+  "All day": {
+    "zh-Hans": "全天",
+    "zh-Hant": "整日",
+    "ja": "終日",
+    "ko": "하루 종일",
+    "fr": "Jour entier",
+    "de": "Ganztägig",
+    "es": "Todo el día"
+  },
+  "Allow": {
+    "zh-Hans": "允许",
+    "zh-Hant": "允許",
+    "ja": "許可",
+    "ko": "허용",
+    "fr": "Autoriser",
+    "de": "Erlauben",
+    "es": "Permitir"
+  },
+  "Amber": {
+    "zh-Hans": "琥珀",
+    "zh-Hant": "琥珀",
+    "ja": "アンバー",
+    "ko": "앰버",
+    "fr": "Ambre",
+    "de": "Bernstein",
+    "es": "Ámbar"
+  },
+  "Appearance": {
+    "zh-Hans": "外观",
+    "zh-Hant": "外觀",
+    "ja": "外観",
+    "ko": "화면 모드",
+    "fr": "Apparence",
+    "de": "Erscheinungsbild",
+    "es": "Apariencia"
+  },
+  "Auto-Hide Window (⌘⇧P)": {
+    "zh-Hans": "自动隐藏窗口 (⌘⇧P)",
+    "zh-Hant": "自動隱藏視窗 (⌘⇧P)",
+    "ja": "ウインドウを自動的に隠す (⌘⇧P)",
+    "ko": "윈도우 자동으로 가리기 (⌘⇧P)",
+    "fr": "Masquer la fenêtre automatiquement (⌘⇧P)",
+    "de": "Fenster automatisch ausblenden (⌘⇧P)",
+    "es": "Ocultar la ventana automáticamente (⌘⇧P)"
+  },
+  "Calendar": {
+    "zh-Hans": "日历",
+    "zh-Hant": "行事曆",
+    "ja": "カレンダー",
+    "ko": "캘린더",
+    "fr": "Calendrier",
+    "de": "Kalender",
+    "es": "Calendario"
+  },
+  "Calendars": {
+    "zh-Hans": "日历",
+    "zh-Hant": "行事曆",
+    "ja": "カレンダー",
+    "ko": "캘린더",
+    "fr": "Calendriers",
+    "de": "Kalender",
+    "es": "Calendarios"
+  },
+  "Check automatically": {
+    "zh-Hans": "自动检查",
+    "zh-Hant": "自動檢查",
+    "ja": "自動的に確認",
+    "ko": "자동으로 확인",
+    "fr": "Rechercher automatiquement",
+    "de": "Automatisch suchen",
+    "es": "Buscar automáticamente"
+  },
+  "Check for Updates…": {
+    "zh-Hans": "检查更新…",
+    "zh-Hant": "檢查更新…",
+    "ja": "アップデートを確認…",
+    "ko": "업데이트 확인…",
+    "fr": "Rechercher des mises à jour…",
+    "de": "Nach Updates suchen …",
+    "es": "Buscar actualizaciones…"
+  },
+  "Check for updates": {
+    "zh-Hans": "检查更新",
+    "zh-Hant": "檢查更新",
+    "ja": "アップデートを確認",
+    "ko": "업데이트 확인",
+    "fr": "Rechercher les mises à jour",
+    "de": "Nach Updates suchen",
+    "es": "Buscar actualizaciones"
+  },
+  "Checking…": {
+    "zh-Hans": "正在检查…",
+    "zh-Hant": "正在檢查…",
+    "ja": "確認中…",
+    "ko": "확인 중…",
+    "fr": "Recherche…",
+    "de": "Wird gesucht…",
+    "es": "Buscando…"
+  },
+  "Close Window": {
+    "zh-Hans": "关闭窗口",
+    "zh-Hant": "關閉視窗",
+    "ja": "ウインドウを閉じる",
+    "ko": "윈도우 닫기",
+    "fr": "Fermer la fenêtre",
+    "de": "Fenster schließen",
+    "es": "Cerrar ventana"
+  },
+  "Could not reach GitHub.": {
+    "zh-Hans": "无法连接 GitHub。",
+    "zh-Hant": "無法連線 GitHub。",
+    "ja": "GitHub に接続できませんでした。",
+    "ko": "GitHub에 연결할 수 없습니다.",
+    "fr": "Impossible de joindre GitHub.",
+    "de": "GitHub ist nicht erreichbar.",
+    "es": "No se pudo conectar con GitHub."
+  },
+  "Daily": {
+    "zh-Hans": "每天",
+    "zh-Hant": "每天",
+    "ja": "毎日",
+    "ko": "매일",
+    "fr": "Quotidien",
+    "de": "Täglich",
+    "es": "Diario"
+  },
+  "Dark": {
+    "zh-Hans": "深色",
+    "zh-Hant": "深色",
+    "ja": "ダーク",
+    "ko": "다크",
+    "fr": "Sombre",
+    "de": "Dunkel",
+    "es": "Oscuro"
+  },
+  "Downloading… {percent}%": {
+    "zh-Hans": "正在下载… {percent}%",
+    "zh-Hant": "正在下載… {percent}%",
+    "ja": "ダウンロード中… {percent}%",
+    "ko": "다운로드 중… {percent}%",
+    "fr": "Téléchargement… {percent} %",
+    "de": "Lädt … {percent} %",
+    "es": "Descargando… {percent} %"
+  },
+  "Every {n} days": {
+    "zh-Hans": "每{n}天",
+    "zh-Hant": "每{n}天",
+    "ja": "{n}日ごと",
+    "ko": "{n}일마다",
+    "fr": "Tous les {n} jours",
+    "de": "Alle {n} Tage",
+    "es": "Cada {n} días"
+  },
+  "Every {n} months": {
+    "zh-Hans": "每{n}个月",
+    "zh-Hant": "每{n}個月",
+    "ja": "{n}か月ごと",
+    "ko": "{n}개월마다",
+    "fr": "Tous les {n} mois",
+    "de": "Alle {n} Monate",
+    "es": "Cada {n} meses"
+  },
+  "Every {n} weeks": {
+    "zh-Hans": "每{n}周",
+    "zh-Hant": "每{n}週",
+    "ja": "{n}週間ごと",
+    "ko": "{n}주마다",
+    "fr": "Toutes les {n} semaines",
+    "de": "Alle {n} Wochen",
+    "es": "Cada {n} semanas"
+  },
+  "Every {n} years": {
+    "zh-Hans": "每{n}年",
+    "zh-Hant": "每{n}年",
+    "ja": "{n}年ごと",
+    "ko": "{n}년마다",
+    "fr": "Tous les {n} ans",
+    "de": "Alle {n} Jahre",
+    "es": "Cada {n} años"
+  },
+  "File": {
+    "zh-Hans": "文件",
+    "zh-Hant": "檔案",
+    "ja": "ファイル",
+    "ko": "파일",
+    "fr": "Fichier",
+    "de": "Ablage",
+    "es": "Archivo"
+  },
+  "General": {
+    "zh-Hans": "通用",
+    "zh-Hant": "一般",
+    "ja": "一般",
+    "ko": "일반",
+    "fr": "Général",
+    "de": "Allgemein",
+    "es": "General"
+  },
+  "Hide Others": {
+    "zh-Hans": "隐藏其他",
+    "zh-Hant": "隱藏其他",
+    "ja": "ほかを非表示",
+    "ko": "기타 가리기",
+    "fr": "Masquer les autres",
+    "de": "Andere ausblenden",
+    "es": "Ocultar otros"
+  },
+  "Hide Toki": {
+    "zh-Hans": "隐藏 Toki",
+    "zh-Hant": "隱藏 Toki",
+    "ja": "Toki を非表示",
+    "ko": "Toki 가리기",
+    "fr": "Masquer Toki",
+    "de": "Toki ausblenden",
+    "es": "Ocultar Toki"
+  },
+  "Installing… Toki restarts by itself.": {
+    "zh-Hans": "正在安装… Toki 会自动重新启动。",
+    "zh-Hant": "正在安裝… Toki 會自動重新啟動。",
+    "ja": "インストール中… Toki は自動で再起動します。",
+    "ko": "설치 중… Toki가 자동으로 다시 시작됩니다.",
+    "fr": "Installation… Toki redémarre tout seul.",
+    "de": "Installiere … Toki startet von selbst neu.",
+    "es": "Instalando… Toki se reiniciará solo."
+  },
+  "Jade": {
+    "zh-Hans": "翡翠",
+    "zh-Hant": "翡翠",
+    "ja": "ジェイド",
+    "ko": "제이드",
+    "fr": "Jade",
+    "de": "Jade",
+    "es": "Jade"
+  },
+  "Later": {
+    "zh-Hans": "以后",
+    "zh-Hant": "之後",
+    "ja": "今後",
+    "ko": "나중",
+    "fr": "Plus tard",
+    "de": "Später",
+    "es": "Más adelante"
+  },
+  "Light": {
+    "zh-Hans": "浅色",
+    "zh-Hant": "淺色",
+    "ja": "ライト",
+    "ko": "라이트",
+    "fr": "Clair",
+    "de": "Hell",
+    "es": "Claro"
+  },
+  "Lunar dates": {
+    "zh-Hans": "农历",
+    "zh-Hant": "農曆",
+    "ja": "旧暦",
+    "ko": "음력",
+    "fr": "Dates lunaires",
+    "de": "Monddaten",
+    "es": "Fechas lunares"
+  },
+  "Minimize": {
+    "zh-Hans": "最小化",
+    "zh-Hant": "縮到最小",
+    "ja": "しまう",
+    "ko": "최소화",
+    "fr": "Placer dans le Dock",
+    "de": "Im Dock ablegen",
+    "es": "Minimizar"
+  },
+  "Monday": {
+    "zh-Hans": "星期一",
+    "zh-Hant": "星期一",
+    "ja": "月曜日",
+    "ko": "월요일",
+    "fr": "Lundi",
+    "de": "Montag",
+    "es": "Lunes"
+  },
+  "Monthly": {
+    "zh-Hans": "每月",
+    "zh-Hant": "每月",
+    "ja": "毎月",
+    "ko": "매월",
+    "fr": "Mensuel",
+    "de": "Monatlich",
+    "es": "Mensual"
+  },
+  "Moss": {
+    "zh-Hans": "苔绿",
+    "zh-Hant": "苔綠",
+    "ja": "モス",
+    "ko": "모스",
+    "fr": "Mousse",
+    "de": "Moos",
+    "es": "Musgo"
+  },
+  "No date": {
+    "zh-Hans": "无日期",
+    "zh-Hant": "無日期",
+    "ja": "日付なし",
+    "ko": "날짜 없음",
+    "fr": "Sans date",
+    "de": "Ohne Datum",
+    "es": "Sin fecha"
+  },
+  "No events": {
+    "zh-Hans": "无日程",
+    "zh-Hant": "沒有行程",
+    "ja": "予定なし",
+    "ko": "이벤트 없음",
+    "fr": "Aucun événement",
+    "de": "Keine Ereignisse",
+    "es": "Sin eventos"
+  },
+  "No reminders": {
+    "zh-Hans": "无提醒事项",
+    "zh-Hant": "沒有提醒事項",
+    "ja": "リマインダーなし",
+    "ko": "미리 알림 없음",
+    "fr": "Aucun rappel",
+    "de": "Keine Erinnerungen",
+    "es": "Sin recordatorios"
+  },
+  "One-time": {
+    "zh-Hans": "一次性",
+    "zh-Hant": "一次性",
+    "ja": "1回のみ",
+    "ko": "한 번",
+    "fr": "Une seule fois",
+    "de": "Einmalig",
+    "es": "Una vez"
+  },
+  "Open System Settings": {
+    "zh-Hans": "打开系统设置",
+    "zh-Hant": "打開系統設定",
+    "ja": "システム設定を開く",
+    "ko": "시스템 설정 열기",
+    "fr": "Ouvrir Réglages Système",
+    "de": "Systemeinstellungen öffnen",
+    "es": "Abrir Ajustes del Sistema"
+  },
+  "Open at login": {
+    "zh-Hans": "登录时打开",
+    "zh-Hant": "登入時打開",
+    "ja": "ログイン時に開く",
+    "ko": "로그인 시 열기",
+    "fr": "Ouvrir à l’ouverture de session",
+    "de": "Bei der Anmeldung öffnen",
+    "es": "Abrir al iniciar sesión"
+  },
+  "Orchid": {
+    "zh-Hans": "兰花紫",
+    "zh-Hant": "蘭花紫",
+    "ja": "オーキッド",
+    "ko": "오키드",
+    "fr": "Orchidée",
+    "de": "Orchidee",
+    "es": "Orquídea"
+  },
+  "Overdue": {
+    "zh-Hans": "已过期",
+    "zh-Hant": "已過期",
+    "ja": "期限切れ",
+    "ko": "기한 지남",
+    "fr": "En retard",
+    "de": "Überfällig",
+    "es": "Vencidos"
+  },
+  "Periwinkle": {
+    "zh-Hans": "长春花蓝",
+    "zh-Hant": "長春花藍",
+    "ja": "ペリウィンクル",
+    "ko": "페리윙클",
+    "fr": "Pervenche",
+    "de": "Immergrün",
+    "es": "Pervinca"
+  },
+  "Pin the Window (⌘⇧P)": {
+    "zh-Hans": "固定窗口 (⌘⇧P)",
+    "zh-Hant": "固定視窗 (⌘⇧P)",
+    "ja": "ウインドウを固定 (⌘⇧P)",
+    "ko": "창 고정 (⌘⇧P)",
+    "fr": "Épingler la fenêtre (⌘⇧P)",
+    "de": "Fenster anheften (⌘⇧P)",
+    "es": "Fijar la ventana (⌘⇧P)"
+  },
+  "Quarterly": {
+    "zh-Hans": "每季度",
+    "zh-Hant": "每季",
+    "ja": "3か月ごと",
+    "ko": "분기마다",
+    "fr": "Trimestriel",
+    "de": "Vierteljährlich",
+    "es": "Trimestral"
+  },
+  "Quit Toki": {
+    "zh-Hans": "退出 Toki",
+    "zh-Hant": "結束 Toki",
+    "ja": "Toki を終了",
+    "ko": "Toki 종료",
+    "fr": "Quitter Toki",
+    "de": "Toki beenden",
+    "es": "Salir de Toki"
+  },
+  "Release Notes": {
+    "zh-Hans": "更新说明",
+    "zh-Hant": "更新說明",
+    "ja": "リリースノート",
+    "ko": "릴리스 노트",
+    "fr": "Notes de version",
+    "de": "Versionshinweise",
+    "es": "Notas de la versión"
+  },
+  "Release notes": {
+    "zh-Hans": "更新说明",
+    "zh-Hant": "更新說明",
+    "ja": "リリースノート",
+    "ko": "릴리스 노트",
+    "fr": "Notes de version",
+    "de": "Versionshinweise",
+    "es": "Notas de la versión"
+  },
+  "Reminders": {
+    "zh-Hans": "提醒事项",
+    "zh-Hant": "提醒事項",
+    "ja": "リマインダー",
+    "ko": "미리 알림",
+    "fr": "Rappels",
+    "de": "Erinnerungen",
+    "es": "Recordatorios"
+  },
+  "Rose": {
+    "zh-Hans": "玫瑰",
+    "zh-Hant": "玫瑰",
+    "ja": "ローズ",
+    "ko": "로즈",
+    "fr": "Rose",
+    "de": "Rosé",
+    "es": "Rosa"
+  },
+  "Settings": {
+    "zh-Hans": "设置",
+    "zh-Hant": "設定",
+    "ja": "設定",
+    "ko": "설정",
+    "fr": "Réglages",
+    "de": "Einstellungen",
+    "es": "Ajustes"
+  },
+  "Settings (⌘,)": {
+    "zh-Hans": "设置 (⌘,)",
+    "zh-Hant": "設定 (⌘,)",
+    "ja": "設定 (⌘,)",
+    "ko": "설정 (⌘,)",
+    "fr": "Réglages (⌘,)",
+    "de": "Einstellungen (⌘,)",
+    "es": "Ajustes (⌘,)"
+  },
+  "Settings…": {
+    "zh-Hans": "设置…",
+    "zh-Hant": "設定…",
+    "ja": "設定…",
+    "ko": "설정…",
+    "fr": "Réglages…",
+    "de": "Einstellungen …",
+    "es": "Ajustes…"
+  },
+  "Show All": {
+    "zh-Hans": "全部显示",
+    "zh-Hant": "顯示全部",
+    "ja": "すべてを表示",
+    "ko": "모두 보기",
+    "fr": "Tout afficher",
+    "de": "Alle einblenden",
+    "es": "Mostrar todo"
+  },
+  "Sunday": {
+    "zh-Hans": "星期日",
+    "zh-Hant": "星期日",
+    "ja": "日曜日",
+    "ko": "일요일",
+    "fr": "Dimanche",
+    "de": "Sonntag",
+    "es": "Domingo"
+  },
+  "System": {
+    "zh-Hans": "跟随系统",
+    "zh-Hant": "跟隨系統",
+    "ja": "システム",
+    "ko": "시스템",
+    "fr": "Système",
+    "de": "System",
+    "es": "Sistema"
+  },
+  "Teal": {
+    "zh-Hans": "青绿",
+    "zh-Hant": "青綠",
+    "ja": "ティール",
+    "ko": "틸",
+    "fr": "Bleu canard",
+    "de": "Petrol",
+    "es": "Verde azulado"
+  },
+  "The check did not go through: {why}": {
+    "zh-Hans": "检查未完成：{why}",
+    "zh-Hant": "檢查未完成：{why}",
+    "ja": "確認できませんでした：{why}",
+    "ko": "확인하지 못했습니다: {why}",
+    "fr": "La vérification a échoué : {why}",
+    "de": "Die Prüfung ist fehlgeschlagen: {why}",
+    "es": "La comprobación no se completó: {why}"
+  },
+  "The reminder could not be changed: {why}": {
+    "zh-Hans": "无法更改提醒事项：{why}",
+    "zh-Hant": "無法更改提醒事項：{why}",
+    "ja": "リマインダーを変更できませんでした：{why}",
+    "ko": "미리 알림을 변경할 수 없음: {why}",
+    "fr": "Impossible de modifier le rappel : {why}",
+    "de": "Die Erinnerung konnte nicht geändert werden: {why}",
+    "es": "No se pudo cambiar el recordatorio: {why}"
+  },
+  "The update did not go through: {e}": {
+    "zh-Hans": "更新未完成：{e}",
+    "zh-Hant": "更新未完成：{e}",
+    "ja": "アップデートできませんでした：{e}",
+    "ko": "업데이트하지 못했습니다: {e}",
+    "fr": "La mise à jour a échoué : {e}",
+    "de": "Das Update ist fehlgeschlagen: {e}",
+    "es": "La actualización no se completó: {e}"
+  },
+  "Today (⌘T)": {
+    "zh-Hans": "今天 (⌘T)",
+    "zh-Hant": "今天 (⌘T)",
+    "ja": "今日 (⌘T)",
+    "ko": "오늘 (⌘T)",
+    "fr": "Aujourd’hui (⌘T)",
+    "de": "Heute (⌘T)",
+    "es": "Hoy (⌘T)"
+  },
+  "Toki shows your events on their days.": {
+    "zh-Hans": "Toki 在日历上显示你的日程。",
+    "zh-Hant": "Toki 在行事曆上顯示你的行程。",
+    "ja": "Tokiは予定をその日に表示します。",
+    "ko": "Toki가 이벤트를 해당 날짜에 표시합니다.",
+    "fr": "Toki affiche vos événements à leur date.",
+    "de": "Toki zeigt deine Ereignisse an ihren Tagen.",
+    "es": "Toki muestra tus eventos en sus días."
+  },
+  "Toki shows your reminders and ticks them off when you do.": {
+    "zh-Hans": "Toki 显示你的提醒事项，并在你勾选时将其标为完成。",
+    "zh-Hant": "Toki 顯示你的提醒事項，並在你勾選時將其標為完成。",
+    "ja": "Tokiはリマインダーを表示し、チェックすると完了にします。",
+    "ko": "Toki가 미리 알림을 표시하고, 체크하면 완료로 표시합니다.",
+    "fr": "Toki affiche vos rappels et les marque comme terminés quand vous les cochez.",
+    "de": "Toki zeigt deine Erinnerungen und hakt sie ab, wenn du es tust.",
+    "es": "Toki muestra tus recordatorios y los completa cuando los marcas."
+  },
+  "Up to date.": {
+    "zh-Hans": "已是最新版本。",
+    "zh-Hant": "已是最新版本。",
+    "ja": "最新です。",
+    "ko": "최신 버전입니다.",
+    "fr": "À jour.",
+    "de": "Auf dem neuesten Stand.",
+    "es": "Está al día."
+  },
+  "Update to {version}": {
+    "zh-Hans": "更新到 {version}",
+    "zh-Hant": "更新到 {version}",
+    "ja": "{version} にアップデート",
+    "ko": "{version}(으)로 업데이트",
+    "fr": "Passer à la {version}",
+    "de": "Auf {version} aktualisieren",
+    "es": "Actualizar a {version}"
+  },
+  "Updates": {
+    "zh-Hans": "更新",
+    "zh-Hant": "更新",
+    "ja": "アップデート",
+    "ko": "업데이트",
+    "fr": "Mises à jour",
+    "de": "Updates",
+    "es": "Actualizaciones"
+  },
+  "Updating…": {
+    "zh-Hans": "正在更新…",
+    "zh-Hant": "正在更新…",
+    "ja": "アップデート中…",
+    "ko": "업데이트 중…",
+    "fr": "Mise à jour…",
+    "de": "Aktualisiere …",
+    "es": "Actualizando…"
+  },
+  "Version {version}": {
+    "zh-Hans": "版本 {version}",
+    "zh-Hant": "版本 {version}",
+    "ja": "バージョン {version}",
+    "ko": "버전 {version}",
+    "fr": "Version {version}",
+    "de": "Version {version}",
+    "es": "Versión {version}"
+  },
+  "Website": {
+    "zh-Hans": "网站",
+    "zh-Hant": "網站",
+    "ja": "Web サイト",
+    "ko": "웹사이트",
+    "fr": "Site web",
+    "de": "Website",
+    "es": "Sitio web"
+  },
+  "Week starts on": {
+    "zh-Hans": "每周的第一天",
+    "zh-Hant": "每週的第一天",
+    "ja": "週の始まり",
+    "ko": "주의 시작일",
+    "fr": "Premier jour de la semaine",
+    "de": "Wochenbeginn",
+    "es": "La semana empieza el"
+  },
+  "Weekly": {
+    "zh-Hans": "每周",
+    "zh-Hant": "每週",
+    "ja": "毎週",
+    "ko": "매주",
+    "fr": "Hebdomadaire",
+    "de": "Wöchentlich",
+    "es": "Semanal"
+  },
+  "Window": {
+    "zh-Hans": "窗口",
+    "zh-Hant": "視窗",
+    "ja": "ウインドウ",
+    "ko": "윈도우",
+    "fr": "Fenêtre",
+    "de": "Fenster",
+    "es": "Ventana"
+  },
+  "With solar terms and Chinese festivals.": {
+    "zh-Hans": "包括节气和节日。",
+    "zh-Hant": "包括節氣和節日。",
+    "ja": "二十四節気と中国の祝祭日も表示します。",
+    "ko": "절기와 중국 명절도 함께 표시합니다.",
+    "fr": "Avec les périodes solaires et les fêtes chinoises.",
+    "de": "Mit Sonnenperioden und chinesischen Festtagen.",
+    "es": "Con los términos solares y las fiestas chinas."
+  },
+  "Yearly": {
+    "zh-Hans": "每年",
+    "zh-Hant": "每年",
+    "ja": "毎年",
+    "ko": "매년",
+    "fr": "Annuel",
+    "de": "Jährlich",
+    "es": "Anual"
+  },
+  "{studio} presents": {
+    "zh-Hans": "{studio} 出品",
+    "zh-Hant": "{studio} 出品",
+    "ja": "{studio} 提供",
+    "ko": "{studio} 제공",
+    "fr": "{studio} présente",
+    "de": "{studio} präsentiert",
+    "es": "{studio} presenta"
+  }
+}

@@ -1,7 +1,5 @@
-.claude/
+/target
+/dist
+/vendor/*/target
+/vendor/*/Cargo.lock
 .DS_Store
-release/
-dist/
-# Xcode user data
-xcuserdata/
-*.xcuserstate
