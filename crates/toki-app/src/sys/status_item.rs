@@ -1,12 +1,12 @@
 //! Toki's item in the menu bar: it has no Dock icon and no window most of
 //! the time, so this is the way to the calendar and to everything else.
 //!
-//! The item is a badge with a small calendar in it, the size and the edge
-//! of the system's own input menu badge (`icons/menubar.svg`), as
-//! MiniCalendar's was; while the calendar is open the badge is filled and
-//! the calendar cut out of it (`menubar-open.svg`), as the system's fills
-//! while it is engaged. Both are template images the system tints,
-//! `ITEM_SIZE`, drawn at one and two pixels a point.
+//! The item is a calendar's page with a hill and the sun in it, plainer than
+//! the app's icon (`icons/menubar.png`); while the calendar is open it is
+//! turned inside out, the sky solid and the hill and the sun cut out of it
+//! (`menubar-open.png`). Both are template images the system tints,
+//! `ITEM_SIZE`, drawn by `scripts/make-icon.sh` at one and two pixels a
+//! point.
 //!
 //! A left click opens or closes the calendar; a right click, or Control
 //! and a click, shows the menu. The item has no menu of its own: the button
@@ -46,9 +46,10 @@ const AUTOSAVE: &str = "TokiCalendar";
 const HEALED_PLACE: f64 = 50.;
 
 /// The item's picture, in points.
-const ITEM_SIZE: NSSize = NSSize::new(22., 16.);
-const CLOSED: &[u8] = include_bytes!("../../assets/icons/menubar.svg");
-const OPEN: &[u8] = include_bytes!("../../assets/icons/menubar-open.svg");
+const ITEM_SIZE: NSSize = NSSize::new(18., 18.);
+/// Closed and open, each at one and two pixels a point.
+const CLOSED: [&[u8]; 2] = [include_bytes!("../../assets/icons/menubar-1x.png"), include_bytes!("../../assets/icons/menubar.png")];
+const OPEN: [&[u8]; 2] = [include_bytes!("../../assets/icons/menubar-open-1x.png"), include_bytes!("../../assets/icons/menubar-open.png")];
 
 thread_local! {
     /// The item, kept for the app's life, and whether the calendar is open.
@@ -180,14 +181,35 @@ fn template(svg: &[u8], size: NSSize) -> Option<Retained<NSImage>> {
     Some(image)
 }
 
-/// A new item, its badge and its clicks set, under the name its place is
+/// The item's own picture, closed or open, read once.
+fn mark(open: bool) -> Retained<NSImage> {
+    let pngs = if open { OPEN } else { CLOSED };
+    IMAGES.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry(pngs[0].as_ptr() as usize)
+            .or_insert_with(|| {
+                let image = NSImage::initWithSize(NSImage::alloc(), ITEM_SIZE);
+                for png in pngs {
+                    if let Some(rep) = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(png)) {
+                        rep.setSize(ITEM_SIZE);
+                        image.addRepresentation(&rep);
+                    }
+                }
+                image.setTemplate(true);
+                image
+            })
+            .clone()
+    })
+}
+
+/// A new item, its picture and its clicks set, under the name its place is
 /// kept by.
 fn make(mtm: MainThreadMarker, target: &MenuTarget) -> Retained<NSStatusItem> {
     let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     status.setAutosaveName(Some(&NSString::from_str(AUTOSAVE)));
     if let Some(button) = status.button(mtm) {
-        let open = OPEN_NOW.with(|o| *o.borrow());
-        button.setImage(Some(&cached(if open { OPEN } else { CLOSED }, ITEM_SIZE)));
+        button.setImage(Some(&mark(OPEN_NOW.with(|o| *o.borrow()))));
         button.setToolTip(Some(&NSString::from_str("Toki")));
         unsafe {
             button.setTarget(Some(target));
@@ -210,7 +232,7 @@ pub fn install() -> Option<UnboundedReceiver<ItemPick>> {
     Some(rx)
 }
 
-/// The badge filled while the calendar is open, outlined while it is not;
+/// The item's picture for the calendar open or not (`mark`);
 /// and while it is open a watch on presses in other apps (`ItemPick::Away`),
 /// so a press anywhere else on the menu bar puts it away as a press in
 /// another window does. A click on the bar opens another app's menu
@@ -233,7 +255,7 @@ pub fn set_open(open: bool) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     ITEM.with(|i| {
         if let Some(button) = i.borrow().as_ref().and_then(|s| s.button(mtm)) {
-            button.setImage(Some(&cached(if open { OPEN } else { CLOSED }, ITEM_SIZE)));
+            button.setImage(Some(&mark(open)));
         }
     });
 }

@@ -10,7 +10,8 @@
 #
 # --menubar also writes the menu bar's template image, for a product with a
 # menu bar item, to crates/toki-app/assets/icons: menubar.png at 36 px
-# (18 pt at 2x) and menubar-1x.png at 18.
+# (18 pt at 2x) and menubar-1x.png at 18, and the two while the calendar is
+# open, menubar-open.png and menubar-open-1x.png.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SRC=scripts/icon/icon.html
@@ -29,7 +30,7 @@ for s in 16 32 128 256 512; do
 done
 if (( menubar )); then
   mkdir -p "$BAR"
-  jobs+=("$BAR/menubar.png:36:template" "$BAR/menubar-1x.png:18:template")
+  jobs+=("$BAR/menubar.png:36:template" "$BAR/menubar-1x.png:18:template" "$BAR/menubar-open.png:36:open" "$BAR/menubar-open-1x.png:18:open")
 fi
 swift scripts/icon/render.swift "$SRC" "${jobs[@]}"
 python3 scripts/icon/ico.py "$OUT/icon.ico" "$TMP"/ico-{256,128,64,48,32,16}.png

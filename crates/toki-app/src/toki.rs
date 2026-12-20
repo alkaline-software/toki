@@ -1008,6 +1008,15 @@ impl Toki {
                     (self.events, self.reminders) = Default::default();
                     self.arrange();
                 }
+                // So many events on the day and so many reminders, no more.
+                "few" => {
+                    let n: usize = value.parse().unwrap_or(2);
+                    let day = self.chosen;
+                    self.events = toki_core::agenda::on_day(&self.events, &[], day).into_iter().filter_map(|i| if let toki_core::agenda::Item::Event(e) = i { Some(e.clone()) } else { None }).take(n).collect();
+                    self.reminders.retain(|r| !r.done);
+                    self.reminders.truncate(n);
+                    self.arrange();
+                }
                 "pin" => self.pinned = true,
                 // A newer version waits: the gear's and About's dots, its
                 // button and the link to its notes.

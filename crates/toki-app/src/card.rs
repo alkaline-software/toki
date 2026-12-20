@@ -10,10 +10,12 @@
 //! another app, unless it is pinned. It opens on today.
 //!
 //! The card is as tall as what it holds: the month's own weeks, and the
-//! day's list up to `MOST_H`, past which the list scrolls. What it holds is
-//! measured as it is drawn, and the card goes to its new height over a
-//! moment, its top where it is (`Toki::fit`). The window takes the larger
-//! height before the card grows and the smaller after it has shrunk.
+//! day's list up to `MOST_H`, past which the list scrolls. It is never
+//! shorter than the month over a day with nothing on it, on either tab.
+//! What it holds is measured as it is drawn, and the card goes to its new
+//! height over a moment, its top where it is (`Toki::fit`). The window
+//! takes the larger height before the card grows and the smaller after it
+//! has shrunk.
 //!
 //! A press on a row opens its details in a window beside the card
 //! (`detail.rs`).
@@ -76,6 +78,9 @@ const LETTERS_H: f32 = 18.;
 const MONTH_FOOT: f32 = 8.;
 /// The chosen day's name, over its list.
 const DAY_HEAD: f32 = 38.;
+/// What a list with nothing in it says, and the room under every list.
+const NONE_H: f32 = 36.;
+const LIST_FOOT: f32 = 12.;
 const BUTTON: f32 = 28.;
 /// The column a row's time or day stands in: this wide, and wider for a
 /// list with longer ones in it, up to a point (`Toki::when_width`).
@@ -467,7 +472,10 @@ impl Toki {
         let list = self.heights.borrow().get(if calendar { DAY_LIST } else { REMINDER_LIST }).copied();
         let first = self.tall.to == 0.;
         if let Some(list) = list {
-            let whole = HEAD_H + list + if calendar { MONTH_HEAD + LETTERS_H + weeks + MONTH_FOOT + 1. + DAY_HEAD } else { 0. };
+            let month = MONTH_HEAD + LETTERS_H + weeks + MONTH_FOOT + 1. + DAY_HEAD;
+            // Never under the month with an empty day, so a few reminders
+            // do not leave a sliver of a card.
+            let whole = HEAD_H + if calendar { month + list.max(NONE_H + LIST_FOOT) } else { list.max(month + NONE_H + LIST_FOOT) };
             // Rows that fold take the list's height along by themselves.
             let folding = !self.left.is_empty() || !self.came_in.is_empty();
             self.tall.set(whole.ceil().min(self.room), !first && !folding);
@@ -858,7 +866,7 @@ impl Toki {
         let asks = self.render_asks(&[(Kind::Events, self.events_access == Access::Unasked || self.events_access == Access::Refused && self.asks()), (Kind::Reminders, self.reminders_access == Access::Unasked)], cx);
         let none = (empty && asks.is_none()).then(|| nothing(t("No events"), &theme));
         self.scrollers.name(&self.day_scroll);
-        let list = v_flex().id("day-list").size_full().overflow_y_scroll().track_scroll(&self.day_scroll).child(self.measured(DAY_LIST, v_flex().px(px(PAD)).pb(px(12.)).children(asks).children(none).children(rows), cx));
+        let list = v_flex().id("day-list").size_full().overflow_y_scroll().track_scroll(&self.day_scroll).child(self.measured(DAY_LIST, v_flex().px(px(PAD)).pb(px(LIST_FOOT)).children(asks).children(none).children(rows), cx));
         v_flex()
             .flex_1()
             .min_h_0()
@@ -984,10 +992,11 @@ impl Toki {
             rows.extend(drawn);
         }
         let asks = self.render_asks(&[(Kind::Reminders, self.reminders_access == Access::Unasked || self.reminders_access == Access::Refused && self.asks())], cx);
-        let none = (empty && asks.is_none()).then(|| nothing(t("No reminders"), &theme).pt(px(10.)));
+        // In the middle of the card, which is taller than these words need.
+        let none = (empty && asks.is_none()).then(|| div().absolute().inset_0().flex().items_center().justify_center().child(nothing(t("No reminders"), &theme)));
         self.scrollers.name(&self.list_scroll);
-        let list = v_flex().id("reminder-list").size_full().overflow_y_scroll().track_scroll(&self.list_scroll).child(self.measured(REMINDER_LIST, v_flex().px(px(PAD)).pt(px(4.)).pb(px(12.)).children(asks).children(none).children(rows), cx));
-        v_flex().size_full().child(self.scroller(list.into_any_element(), &self.list_scroll, &theme)).into_any_element()
+        let list = v_flex().id("reminder-list").size_full().overflow_y_scroll().track_scroll(&self.list_scroll).child(self.measured(REMINDER_LIST, v_flex().px(px(PAD)).pt(px(4.)).pb(px(LIST_FOOT)).children(asks).children(rows), cx));
+        v_flex().size_full().child(self.scroller(list.into_any_element(), &self.list_scroll, &theme).children(none)).into_any_element()
     }
 
     // -- a row -----------------------------------------------------------------------
@@ -1234,7 +1243,7 @@ pub(crate) fn named(title: String) -> String {
 
 /// A list with nothing in it, as tall as a row.
 fn nothing(said: &'static str, theme: &Theme) -> Div {
-    div().h(px(36.)).flex().items_center().justify_center().text_color(theme.muted_foreground).child(words(said))
+    div().h(px(NONE_H)).flex().items_center().justify_center().text_color(theme.muted_foreground).child(words(said))
 }
 
 /// A hairline on the card: of the ink, so it is as strong over whatever

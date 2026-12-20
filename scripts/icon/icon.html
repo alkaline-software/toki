@@ -44,7 +44,7 @@
 <div class="card usage">
   <div class="label">
     <h2>Beside its name</h2>
-    <p>Drawn at 48 px as a full square. The host rounds the corners. At the end, the menu bar's template image at 18 pt, tinted as the system tints it.</p>
+    <p>Drawn at 48 px as a full square. The host rounds the corners. At the end, the menu bar's template image at 18 pt, closed and open, tinted as the system tints it.</p>
   </div>
   <div class="bars">
     <div class="bar dark" id="bar-dark"></div>
@@ -101,11 +101,157 @@ function snap(u, v, w) {
 }
 
 // ---------------------------------------------------------------------------
-// The subject: a calendar's page, its head in the accent under two rings,
-// and on it the moon, which the months were counted by, in the amber. `u`
-// is pixels per unit, so the drawing can simplify as it gets small: below
-// 32 px the moon is larger and the rings thicker.
+// The subject: a calendar's page drawn as a landscape, three ranges of hills
+// at its foot in the accent, nearer and deeper, and the days over them in
+// the sky, today in the amber. `u` is pixels per unit, so the drawing can
+// simplify as it gets small: below 32 px the days are one row of three and
+// the rings are thicker.
 // ---------------------------------------------------------------------------
+const VIEW = { x0: 21, y0: 24, x1: 79, y1: 81, r: 10 };
+const SKY = '#f9e6ea', DAY = '#d98ea5', RANGES = ['#f5d7de', '#f0c9d3', ACCENT];
+
+// A hill across the page: its foot at y, its top h over that at x, w its breadth.
+function hillPath(ctx, y, h, x, w) {
+  ctx.beginPath();
+  ctx.moveTo(-10, 110); ctx.lineTo(-10, y);
+  ctx.bezierCurveTo(x - w * 0.6, y, x - w * 0.42, y - h, x, y - h);
+  ctx.bezierCurveTo(x + w * 0.42, y - h, x + w * 0.6, y, 110, y);
+  ctx.lineTo(110, 110); ctx.closePath();
+}
+
+function drawView(ctx, u, small) {
+  const p = VIEW, w = snap(u, 0, LINE)[1];
+  const [x0] = snap(u, p.x0, LINE), [x1] = snap(u, p.x1, LINE);
+  const [y0] = snap(u, p.y0, LINE), [y1] = snap(u, p.y1, LINE);
+  const page = () => rr(ctx, x0, y0, x1 - x0, y1 - y0, p.r);
+  const dot = (x, y, r, color) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); };
+  ctx.save(); page(); ctx.clip();
+  ctx.fillStyle = SKY; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  [[70, 12, 34, 40], [76, 14, 70, 46], [82, 14, 36, 60]].forEach((h, i) => { hillPath(ctx, ...h); ctx.fillStyle = RANGES[i]; ctx.fill(); });
+  if (small) {
+    for (const i of [0, 1, 2]) dot(36 + i * 14, 44.5, i === 1 ? 5.4 : 3.7, i === 1 ? AMBER : DAY);
+  } else {
+    for (const j of [0, 1]) for (const i of [0, 1, 2, 3]) {
+      const today = i === 2 && j === 1;
+      dot(32.75 + i * 11.5, 37.25 + j * 10.5, today ? 4.4 : 2.8, today ? AMBER : DAY);
+    }
+  }
+  ctx.restore();
+  page(); ctx.strokeStyle = NAVY; ctx.lineWidth = w; ctx.stroke();
+  for (const x of [36, 64]) {
+    const [xs, ws] = snap(u, x, small ? 6.5 : 5);
+    stroke(ctx, [[xs, y0 - 6], [xs, y0 + 5]], NAVY, ws);
+  }
+}
+
+// The menu bar's is plainer than the icon, since all it has to say at 18
+// points is a calendar: a page with a solid head and two short rings, a hill
+// and the sun in it. The days over the hills with rings that tall read as a
+// deer's face. Drawn on a grid of 36, a pixel each at two a point, so every
+// edge is sharp. While the calendar is open it is turned inside out: the sky
+// solid, the hill and the sun cut out of it.
+function viewTemplate(ctx, open) {
+  const cut = f => { ctx.save(); ctx.globalCompositeOperation = 'destination-out'; f(); ctx.restore(); };
+  const hill = () => {
+    ctx.beginPath(); ctx.moveTo(4, 34); ctx.lineTo(4, 24);
+    ctx.bezierCurveTo(10, 18, 15, 19, 20, 23.5); ctx.bezierCurveTo(24, 27, 28, 27, 32, 25);
+    ctx.lineTo(32, 34); ctx.closePath(); ctx.fill();
+  };
+  const sun = () => { ctx.beginPath(); ctx.arc(23.5, 18, 2.5, 0, Math.PI * 2); ctx.fill(); };
+  // The page's room inside its edge, under its head.
+  const inside = f => { ctx.save(); ctx.beginPath(); ctx.rect(0, open ? 14 : 12, 36, 24); ctx.clip(); rr(ctx, 7, 8, 22, 22, 3); ctx.clip(); f(); ctx.restore(); };
+  ctx.save();
+  ctx.scale(100 / 36, 100 / 36);
+  rr(ctx, 4, 5, 28, 28, 6); ctx.fill();
+  for (const x of [10, 23]) { rr(ctx, x, 2, 3, 6, 1.5); ctx.fill(); }
+  if (open) {
+    cut(() => { ctx.fillRect(0, 12, 36, 2); inside(hill); sun(); });
+  } else {
+    cut(() => inside(() => ctx.fillRect(0, 0, 36, 36)));
+    // Cut to the page's own edge, so no seam shows where they meet.
+    ctx.save(); rr(ctx, 4, 5, 28, 28, 6); ctx.clip(); hill(); ctx.restore(); sun();
+  }
+  ctx.restore();
+}
+
+// The subject tried before it: a page with a cherry blossom on it, its foot
+// blown up at one side, the next page under it in the amber.
+
+// A cherry blossom: five petals, each with its notch.
+function blossomPath(ctx, cx, cy, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + i * Math.PI * 2 / 5;
+    const p = (d, t) => [cx + d * r * Math.cos(a + t), cy + d * r * Math.sin(a + t)];
+    ctx.lineTo(...p(0.3, -0.63));
+    ctx.bezierCurveTo(...p(0.72, -0.74), ...p(0.98, -0.42), ...p(1.02, -0.17));
+    ctx.lineTo(...p(0.82, 0));
+    ctx.lineTo(...p(1.02, 0.17));
+    ctx.bezierCurveTo(...p(0.98, 0.42), ...p(0.72, 0.74), ...p(0.3, 0.63));
+  }
+  ctx.closePath();
+}
+
+const BLOWN = { x0: 23, y0: 24, x1: 77, y1: 80, head: 37.5, r: 9 };
+
+function drawBlownPage(ctx, u, small) {
+  const p = BLOWN, w = snap(u, 0, LINE)[1];
+  const [x0] = snap(u, p.x0, LINE), [x1] = snap(u, p.x1, LINE);
+  const [y0] = snap(u, p.y0, LINE), [y1] = snap(u, p.y1, LINE), [head] = snap(u, p.head, LINE);
+  const page = () => {
+    ctx.beginPath();
+    ctx.moveTo(x0 + p.r, y0);
+    ctx.arcTo(x1, y0, x1, y0 + p.r, p.r);
+    // The foot, lifted at the right and back down to the next page's.
+    ctx.lineTo(x1, y1 - 18);
+    ctx.quadraticCurveTo(x1 - 0.3, y1 - 12.5, x1 - 6, y1 - 10.5);
+    ctx.bezierCurveTo(x1 - 18, y1 - 6.5, x1 - 27, y1 - 1, x0 + 20, y1);
+    ctx.arcTo(x0, y1, x0, y1 - p.r, p.r);
+    ctx.arcTo(x0, y0, x0 + p.r, y0, p.r);
+    ctx.closePath();
+  };
+  const edge = () => { ctx.strokeStyle = NAVY; ctx.lineWidth = w; ctx.lineJoin = 'round'; ctx.stroke(); };
+  rr(ctx, x0, y0, x1 - x0, y1 - y0, p.r); ctx.fillStyle = AMBER; ctx.fill(); edge();
+  page(); ctx.fillStyle = '#ffffff'; ctx.fill();
+  ctx.save(); page(); ctx.clip();
+  ctx.fillStyle = ACCENT; ctx.fillRect(x0, y0, x1 - x0, head - y0);
+  stroke(ctx, [[x0, head], [x1, head]], NAVY, w, 'butt');
+  blossomPath(ctx, 49, 57, 14); ctx.fillStyle = ACCENT; ctx.fill();
+  if (!small) { ctx.beginPath(); ctx.arc(49, 57, 2.7, 0, Math.PI * 2); ctx.fillStyle = '#ffffff'; ctx.fill(); }
+  ctx.restore();
+  page(); edge();
+  for (const x of [37, 63]) {
+    const [xs, ws] = snap(u, x, small ? 6.5 : 5);
+    stroke(ctx, [[xs, y0 - 6], [xs, y0 + 5]], NAVY, ws);
+  }
+}
+
+// The same in one color for the menu bar, drawn whole in the 100-unit box,
+// its edges on whole pixels at 18 and 36. While the calendar is open it is
+// turned inside out: the page an outline, the flower solid.
+function blownTemplate(ctx, open) {
+  const black = '#000', x = 100 / 9, y = 125 / 9, w = 700 / 9, h = 725 / 9, r = 13;
+  const cut = f => { ctx.save(); ctx.globalCompositeOperation = 'destination-out'; f(); ctx.restore(); };
+  const foot = () => { ctx.beginPath(); ctx.moveTo(94, 68); ctx.bezierCurveTo(74, 74, 64, 88, 24, 99); };
+  rr(ctx, x, y, w, h, r); ctx.fill();
+  if (open) {
+    const t = 25 / 3;
+    cut(() => {
+      // Over the lifted foot alone: the next page under it stays solid.
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(100, 0); ctx.lineTo(94, 56); ctx.bezierCurveTo(74, 62, 64, 76, 24, 87); ctx.lineTo(0, 87); ctx.closePath(); ctx.clip();
+      rr(ctx, x + t, y + t, w - 2 * t, h - 2 * t, r - t * 0.6); ctx.fill();
+    });
+  }
+  cut(() => {
+    if (!open) { blossomPath(ctx, 48, 51, 22); ctx.fill(); }
+    for (const at of [32, 68]) stroke(ctx, [[at, 8], [at, 22]], black, 17);
+    foot(); ctx.lineWidth = 6.5; ctx.stroke();
+  });
+  if (open) { blossomPath(ctx, 47, 52, 19.5); ctx.fill(); }
+  for (const at of [32, 68]) stroke(ctx, [[at, 9], [at, 22]], black, 9);
+}
+
+// The first subject: a page under two rings, and on it the moon.
 
 const PAGE = { x0: 23, y0: 25, x1: 77, y1: 80, head: 41, r: 9 };
 const LINE = 2.8;
@@ -151,6 +297,18 @@ function moonPath(ctx, cx, cy, r) {
 const VARIANT = 0;
 
 const CANDIDATES = [
+  {
+    name: 'Days over the hills',
+    desc: 'A calendar\'s page drawn as a landscape: three ranges of hills in the accent, and the days in the sky over them, today in the amber. The menu bar\'s is a plainer page with a hill and the sun.',
+    subject: drawView,
+    template: viewTemplate,
+  },
+  {
+    name: 'A cherry blossom, the page lifting',
+    desc: 'A calendar\'s page with a cherry blossom on it, its head and the flower in the accent. The foot is blown up at one side, and the next page shows under it in the amber.',
+    subject: drawBlownPage,
+    template: blownTemplate,
+  },
   {
     name: 'A page and the moon',
     desc: 'A calendar\'s page with two rings, its head in the accent, and the moon on it in the amber: the month, and the lunar dates under its days.',
@@ -266,12 +424,19 @@ function gradientCanvas(size, [from, to]) {
 }
 
 // The menu bar's template image, for a product with a menu bar item: the
-// subject as one black silhouette with one feature cut out of it, on a
-// transparent square, scaled to fill it. The system tints it for the bar,
-// so only its alpha counts.
-function drawTemplate(canvas, px) {
+// subject in black, as a silhouette with one feature cut out of it or drawn
+// whole by the subject (`template`), on a transparent square, scaled to fill
+// it. The system tints it for the bar, so only its alpha counts. `open` is
+// the image while what hangs from the item is open.
+function drawTemplate(canvas, px, open = false) {
   canvas.width = px; canvas.height = px;
   const ctx = canvas.getContext('2d');
+  if (CHOSEN.template) {
+    ctx.scale(px / 100, px / 100);
+    ctx.fillStyle = ctx.strokeStyle = '#000'; ctx.lineJoin = 'round';
+    CHOSEN.template(ctx, open);
+    return;
+  }
   const fit = templateFit();
   ctx.scale(px / 100, px / 100);
   ctx.translate(50, 50); ctx.scale(fit.k, fit.k); ctx.translate(-fit.x, -fit.y);
@@ -340,18 +505,21 @@ for (const id of ['bar-dark', 'bar-light']) {
     app.appendChild(makeCanvas(icon, 48, { bleed: true }));
     const t = document.createElement('span'); t.textContent = NAME;
     app.appendChild(t);
-    const m = document.createElement('canvas'); m.className = 'template';
-    drawTemplate(m, Math.round(18 * (window.devicePixelRatio || 1)));
-    m.style.width = '18px'; m.style.height = '18px';
-    app.appendChild(m);
+    for (const open of [false, true]) {
+      const m = document.createElement('canvas'); m.className = 'template';
+      drawTemplate(m, Math.round(18 * (window.devicePixelRatio || 1)), open);
+      m.style.width = '18px'; m.style.height = '18px';
+      app.appendChild(m);
+    }
     bar.appendChild(app);
   }
 }
 
-// The menu bar's image as a data URL, 36 px (18 pt at 2x) by default.
-window.exportTemplate = (px = 36) => {
+// The menu bar's image as a data URL, 36 px (18 pt at 2x) by default, and
+// the one while the calendar is open.
+window.exportTemplate = (px = 36, open = false) => {
   const c = document.createElement('canvas');
-  drawTemplate(c, px);
+  drawTemplate(c, px, open);
   return c.toDataURL('image/png');
 };
 

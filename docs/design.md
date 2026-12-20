@@ -4,7 +4,7 @@ How Toki looks and moves, where it is more than the standards say (`../standards
 
 ## Rules
 
-- **The card is as tall as what it holds.** The month has its own weeks and no more, and the day's list its rows, up to 720 in all, past which the list scrolls. A day, a month or a tab chosen takes the card to its new height over 220 ms, its top and everything above the change where they are. This is the one place a press moves an edge (`AGENTS.md`, A press moves nothing), and only the card's foot.
+- **The card is as tall as what it holds.** The month has its own weeks and no more, and the day's list its rows, up to 720 in all, past which the list scrolls. It is never shorter than the month over a day with nothing on it, on the Reminders tab too: two reminders alone made a sliver of a card. A day, a month or a tab chosen takes the card to its new height over 220 ms, its top and everything above the change where they are. This is the one place a press moves an edge (`AGENTS.md`, A press moves nothing), and only the card's foot.
 - **A row opens beside the card.** An event's and a reminder's details are a window of their own at the card's left, its arrow at the row, or at its right where the screen has no room. The next press on the card puts it away, as does the list moving under it, and the calendar takes it along when it goes.
 - **The head is MiniCalendar's.** Two tabs fill the card's top with the pin between them. A tab's outer corner goes round with the card's, the gap between them even all the way, and its other three are square: the person's own wish, over No sharp corners. There is no way to the settings on the card: the item's menu and ⌘, are. A newer version that waits is a line of that menu and a dot in the settings.
 - **A calendar's color is the person's.** It comes from the system and marks what belongs to that calendar, nothing else. It is taken toward the ink only where it could not be told from the card (`card::seen`).
@@ -16,9 +16,11 @@ Rose, the one the family had free, and near the red MiniCalendar had for today. 
 
 ## The icon
 
-A calendar's page with two rings, its head in the accent, and a moon in the studio's amber, for the month and for the lunar dates. There is no spark, since no model works in Toki. The candidate beside it, a page with two weeks of days and today in the amber, reads as any calendar's icon, and its days blur at 16 pixels (`VARIANT` in `scripts/icon/icon.html`).
+A calendar's page drawn as a landscape: three ranges of hills at its foot in the accent, the nearer the deeper, and the days in the sky over them, today in the studio's amber. There is no spark, since no model works in Toki. `scripts/icon/icon.html` draws it (`VARIANT` 0) and `scripts/make-icon.sh --menubar` renders every size. Below 32 pixels the days are one row of three.
 
-The menu bar's item is MiniCalendar's badge: 22 by 16, with the edge and the corner of the system's input menu badge and a small calendar in it, filled while the calendar is open (`icons/menubar.svg`, `menubar-open.svg`).
+The menu bar's item is plainer than the icon and no copy of it, since all it has to say at 18 points is a calendar: a page with a solid head and two short rings, a hill and the sun in it (`icons/menubar.png`), drawn on a grid of 36 so every edge is sharp. While the calendar is open it is turned inside out, the sky solid and the hill and the sun cut out (`menubar-open.png`).
+
+Tried and dropped: the moon on a page, the first icon; a page of days alone, which reads as any calendar's; a cherry blossom, its page lifting in the wind, which leaned too far on Japan (the three are in the page's `CANDIDATES`); hills without days, which said nothing of a calendar; and in the menu bar the icon's own drawing in one color, whose tall rings and three dots read as a deer's face.
 
 ## The card
 

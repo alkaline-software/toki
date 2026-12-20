@@ -307,7 +307,7 @@ pub fn install_menu_bar() -> Option<futures::channel::mpsc::UnboundedReceiver<It
     None
 }
 
-/// The item's badge filled while the calendar is open.
+/// The item's picture turned inside out while the calendar is open.
 #[cfg(target_os = "macos")]
 pub fn set_menu_bar_open(open: bool) {
     status_item::set_open(open);

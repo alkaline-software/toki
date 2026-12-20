@@ -1,4 +1,4 @@
-<p align="center"><img src="crates/toki-app/assets/icon/icon-256.png" alt="Toki's icon: a calendar's page with a moon on it." width="128"></p>
+<p align="center"><img src="crates/toki-app/assets/icon/icon-256.png" alt="Toki's icon: a calendar's page with its days in the sky over a range of hills." width="128"></p>
 
 # Toki
 

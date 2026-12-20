@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="22" height="16" viewBox="0 0 22 16">
-  <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="22" height="16">
-    <rect width="22" height="16" fill="#fff"/>
-    <rect x="6.3" y="3.5" width="9.4" height="2" rx=".8"/>
-    <rect x="6.3" y="6.7" width="2.3" height="2.3" rx=".55"/><rect x="9.85" y="6.7" width="2.3" height="2.3" rx=".55"/><rect x="13.4" y="6.7" width="2.3" height="2.3" rx=".55"/>
-    <rect x="6.3" y="10.2" width="2.3" height="2.3" rx=".55"/><rect x="9.85" y="10.2" width="2.3" height="2.3" rx=".55"/><rect x="13.4" y="10.2" width="2.3" height="2.3" rx=".55"/>
-  </mask>
-  <rect width="22" height="16" rx="5.5" mask="url(#m)"/>
-</svg>
