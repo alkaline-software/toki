@@ -2,13 +2,14 @@
 
 ## What this is
 
-**Toki** (時, "time") is a menu bar calendar for the Mac: the month with its lunar dates, solar terms and festivals, and the day's events and reminders from the system's own calendar. It takes the place of MiniCalendar, a Swift app, and goes on in its repository: the versions before v1.7.0 are MiniCalendar's. Rust and GPUI, built to the Alkaline Software standards. It lives in the menu bar: a click on its item opens the calendar, and the settings are its only other window.
+**Toki** (時, "time") is a menu bar calendar for the Mac: the month with its lunar dates, solar terms and festivals, and the day's events and reminders from the system's own calendar. It takes the place of MiniCalendar, a Swift app, and goes on in its repository: the versions before v1.7.0 are MiniCalendar's. Rust and GPUI, built to the Alkaline Software standards. It has a main window with the month, the week, the day and the reminders, and an item in the menu bar whose click opens the calendar as a quick look; the settings are its third window.
 
 This file is the map: what the product is, the rules in a line each, and which doc to read before touching what. The detail is in `docs/`, each rule's whole story in `docs/principles.md`.
 
 ## Rules that hold everywhere
 
-- Nothing jumps.
+- Nothing jumps, a hover and a press included: `widgets::hover_layer` and `lit`, never gpui's `hover` style.
+- A card that floats is solid before its shadow comes (`widgets::lift`).
 - Only what is on top answers the pointer.
 - A press moves nothing. (`docs/probing.md`)
 - No sharp corners. (`docs/probing.md`)
@@ -32,6 +33,7 @@ This file is the map: what the product is, the rules in a line each, and which d
 |---|---|
 | The system's calendars and reminders, permissions, entitlements, lunar dates, solar terms, festivals, the month's grid (`sys/store.rs`, `agenda.rs`, `almanac.rs`, `day.rs`) | `docs/calendar.md` |
 | How anything looks or moves (`card.rs`, `settings.rs`, the icon) | `docs/design.md` |
+| The main window (`shell.rs`, `views.rs`, `tasks.rs`) | `docs/design.md`, The main window |
 | Checking a change in the window from a script, measuring a speed | `docs/probing.md` |
 | Making the product faster or lighter | `docs/optimize.md` |
 | Cutting a release | `docs/release.md` |

@@ -12,8 +12,27 @@ pub struct Moment {
     pub minute: u16,
 }
 
+/// An address as the system follows it: `webcal` read as the web's.
+pub fn subscription_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = url.strip_prefix("webcals://").map(|r| format!("https://{r}")).or_else(|| url.strip_prefix("webcal://").map(|r| format!("https://{r}")));
+    let url = rest.unwrap_or_else(|| if url.contains("://") { url.to_string() } else { format!("https://{url}") });
+    let host = url.split("://").nth(1)?.split(['/', '?', '#']).next()?;
+    (url.starts_with("http") && host.contains('.') && !host.contains(' ')).then_some(url)
+}
+
+/// A name for a calendar followed and not named: the last part of its
+/// address without its ending, else its host.
+pub fn name_of_url(url: &str) -> String {
+    let path = url.split("://").nth(1).unwrap_or(url);
+    let path = path.split(['?', '#']).next().unwrap_or(path);
+    let last = path.rsplit('/').find(|p| !p.is_empty()).unwrap_or(path);
+    let last = last.strip_suffix(".ics").unwrap_or(last);
+    if last.contains('.') && !path.contains('/') { last.to_string() } else { last.replace(['_', '-'], " ") }
+}
+
 /// A calendar or a list of reminders.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Source {
     pub id: String,
     pub title: String,
@@ -23,6 +42,100 @@ pub struct Source {
     pub writable: bool,
     /// The account it is in (iCloud, Google).
     pub account: String,
+    /// The account's identifier, where a new calendar is made.
+    pub account_id: String,
+    /// Its name, color and notes are the system's alone (the birthdays of
+    /// the person's contacts): it cannot be renamed or put away.
+    pub fixed: bool,
+    /// What the person wrote about it.
+    pub notes: Option<String>,
+    /// The address a calendar that is followed is read from.
+    pub url: Option<String>,
+    pub subscribed: bool,
+    /// Whether the account lets it be shared with people.
+    pub can_share: bool,
+    /// The people it is shared with, for one of the person's own.
+    pub sharees: Vec<Sharee>,
+    /// Who shares it with the person, for one that is theirs.
+    pub owner: Option<String>,
+    /// Anyone may follow it at `public_url`.
+    pub public: bool,
+    pub public_url: Option<String>,
+    pub can_publish: bool,
+}
+
+/// Someone a calendar is shared with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sharee {
+    pub name: Option<String>,
+    /// Their email address, or the address the account knows them by.
+    pub address: String,
+    /// They may change what it holds, as well as see it.
+    pub edits: bool,
+    pub status: Answer,
+}
+
+/// Where someone stands with an invitation to a calendar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Waiting,
+    Accepted,
+    Declined,
+    Unknown,
+}
+
+impl Sharee {
+    /// Their name where the account has one, else their address.
+    pub fn shown(&self) -> &str {
+        self.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&self.address)
+    }
+}
+
+/// What a calendar's or a list's info changes, each part only where it
+/// changed (`Source::changes`).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct SourceChange {
+    pub title: Option<String>,
+    pub color: Option<[f32; 3]>,
+    pub notes: Option<String>,
+    pub url: Option<String>,
+    pub public: Option<bool>,
+    /// People to share it with: their address and whether they may edit.
+    pub add: Vec<(String, bool)>,
+    /// People it is no longer shared with, by address.
+    pub remove: Vec<String>,
+    /// People whose right to edit changed.
+    pub access: Vec<(String, bool)>,
+}
+
+impl SourceChange {
+    pub fn is_empty(&self) -> bool {
+        *self == SourceChange::default()
+    }
+}
+
+impl Source {
+    /// What takes this calendar to `to`: the parts that differ.
+    pub fn changes(&self, to: &Source) -> SourceChange {
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.002);
+        let had: Vec<&str> = self.sharees.iter().map(|s| s.address.as_str()).collect();
+        let has: Vec<&str> = to.sharees.iter().map(|s| s.address.as_str()).collect();
+        SourceChange {
+            title: (to.title != self.title).then(|| to.title.clone()),
+            color: (!close(self.color, to.color)).then_some(to.color),
+            notes: (to.notes.clone().unwrap_or_default() != self.notes.clone().unwrap_or_default()).then(|| to.notes.clone().unwrap_or_default()),
+            url: (to.url != self.url).then(|| to.url.clone().unwrap_or_default()),
+            public: (to.public != self.public).then_some(to.public),
+            add: to.sharees.iter().filter(|s| !had.contains(&s.address.as_str())).map(|s| (s.address.clone(), s.edits)).collect(),
+            remove: self.sharees.iter().filter(|s| !has.contains(&s.address.as_str())).map(|s| s.address.clone()).collect(),
+            access: to.sharees.iter().filter(|s| self.sharees.iter().any(|w| w.address == s.address && w.edits != s.edits)).map(|s| (s.address.clone(), s.edits)).collect(),
+        }
+    }
+
+    /// Whether it may be renamed, recolored and put away.
+    pub fn mine(&self) -> bool {
+        !self.fixed
+    }
 }
 
 /// One occurrence of an event; a repeating event is one of these a time.
@@ -49,6 +162,12 @@ pub struct Event {
     pub canceled: bool,
     /// Its place has coordinates of its own.
     pub on_map: bool,
+    /// The first of its alarms that is counted from its start, in minutes
+    /// before it (`edit::EventDraft::alert`).
+    pub alert: Option<i32>,
+    /// Not for Toki to change: its calendar is only followed, or it has
+    /// people invited, whom a change would be sent to.
+    pub fixed: bool,
 }
 
 impl Event {
@@ -500,4 +619,24 @@ pub enum Access {
     /// Refused, kept from the person by a profile, or given for writing alone.
     Refused,
     Given,
+}
+
+#[cfg(test)]
+mod addresses {
+    use super::*;
+
+    #[test]
+    fn a_calendar_followed_is_read_from_the_web() {
+        assert_eq!(subscription_url("webcal://example.com/a.ics").as_deref(), Some("https://example.com/a.ics"));
+        assert_eq!(subscription_url(" example.com/holidays.ics ").as_deref(), Some("https://example.com/holidays.ics"));
+        assert_eq!(subscription_url("http://calendar.example.org/x?y=1").as_deref(), Some("http://calendar.example.org/x?y=1"));
+        assert_eq!(subscription_url("not an address"), None);
+        assert_eq!(subscription_url("ftp://example.com/a.ics"), None);
+    }
+
+    #[test]
+    fn a_calendar_followed_and_not_named_takes_its_address_for_a_name() {
+        assert_eq!(name_of_url("https://example.com/cal/us_holidays.ics"), "us holidays");
+        assert_eq!(name_of_url("https://calendar.example.org"), "calendar.example.org");
+    }
 }

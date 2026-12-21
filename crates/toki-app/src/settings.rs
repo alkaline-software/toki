@@ -28,7 +28,7 @@ use crate::i18n::{phrase, t, tf, weave};
 use crate::menu::Entry;
 use crate::sys::store::Kind;
 use crate::toki::{color, Escape, OpenSettings, Outcome, Toki};
-use crate::widgets::{choice_pill, kanji, page_in, small_pill, swallow_click, tip, wordmark, Press};
+use crate::widgets::{choice_pill, hover_layer, kanji, lit, mix, page_in, small_pill, swallow_click, tip, wordmark, Press};
 
 /// The window's size as it opens, and the least it is dragged to. It is
 /// never narrower than it opens: the rows are laid out for that width,
@@ -37,7 +37,7 @@ pub const SETTINGS_W: Pixels = px(860.);
 pub const SETTINGS_H: Pixels = px(600.);
 /// About's name in kanji, for a product with a Japanese name (`Some("絵巻")`);
 /// a product with an English name has none.
-const KANJI: Option<&str> = Some("時");
+pub(crate) const KANJI: Option<&str> = Some("時");
 /// The product's site, for About's first pill, once it has one.
 const SITE: Option<&str> = None;
 const SETTINGS_MIN: Size<Pixels> = Size { width: SETTINGS_W, height: px(460.) };
@@ -99,14 +99,16 @@ impl Render for SettingsView {
 pub fn open(toki: WeakEntity<Toki>, cx: &mut App) {
     let Some(m) = toki.upgrade() else { return };
     // In the Dock before the window opens, so it opens in front.
-    crate::sys::in_dock(true);
-    cx.set_menus(crate::app_menus());
+    cx.set_menus(crate::app_menus(m.read(cx).day_and_week()));
     if let Some(handle) = m.read(cx).settings {
         if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
             cx.activate(true);
             return;
         }
     }
+    // A new window: nothing in it is under the pointer yet.
+    crate::widgets::forget_hovers("set-");
+    crate::widgets::forget_hovers("pill-");
     let bounds = Bounds::centered(None, size(SETTINGS_W, SETTINGS_H), cx);
     let titlebar = if cfg!(target_os = "macos") {
         TitlebarOptions { title: Some(t("Settings").into()), appears_transparent: true, traffic_light_position: Some(point(px(17.), px(19.))) }
@@ -266,6 +268,13 @@ pub(crate) enum Said {
 /// tenth of its wait late, to gather wakeups, and a fade timed from the
 /// note's first drawing was cut to a frame or two.
 pub(crate) fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &mut Context<Toki>) -> Option<AnyElement> {
+    passing_lifted(id, note, said, None, cx)
+}
+
+/// `passing` for a card that floats, with the card's shadow laid under it
+/// at `radius`: the card is solid before its shadow comes and the shadow
+/// goes first (`widgets::lift`).
+pub(crate) fn passing_lifted(id: &str, note: impl IntoElement, said: &Cell<Said>, lifted: Option<(gpui_component::Theme, Pixels)>, cx: &mut Context<Toki>) -> Option<AnyElement> {
     fn wake(wait: Duration, cx: &mut Context<Toki>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
@@ -291,7 +300,23 @@ pub(crate) fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &
     };
     let key = ElementId::Name(format!("{id}-{}", if out { "out" } else { "in" }).into());
     // It may shrink, so words cut to the room there is end in an ellipsis.
-    Some(div().min_w_0().child(note).with_animation(key, Animation::new(NOTE_FADE).with_easing(ease_out_quint()), move |d, t| d.opacity(if out { 1. - t } else { t })).into_any_element())
+    Some(
+        div()
+            .min_w_0()
+            .when_some(lifted.as_ref().map(|(_, r)| *r), |d, r| d.rounded(r))
+            .child(note)
+            .with_animation(key, Animation::new(NOTE_FADE).with_easing(ease_out_quint()), move |d, t| {
+                let t = if out { 1. - t } else { t };
+                match &lifted {
+                    Some((theme, _)) => {
+                        let (solid, shadow) = crate::widgets::lift(t);
+                        d.opacity(solid).shadow(crate::widgets::float_shadow_at(theme, shadow))
+                    }
+                    None => d.opacity(t),
+                }
+            })
+            .into_any_element(),
+    )
 }
 
 impl Toki {
@@ -305,6 +330,8 @@ impl Toki {
         }
         let lang_fade = self.lang_at.map(|at| at.elapsed().as_secs_f32() / LANG_FADE.as_secs_f32()).filter(|run| *run < 1.).map(|run| ease_out_quint()(run));
         let section = self.settings_section;
+        // The name's field belongs to this window, so it is made here.
+        self.name_field(window, cx);
         let rows = match section {
             "about" => self.about_rows(cx),
             "font" => self.font_rows(cx),
@@ -404,16 +431,23 @@ impl Toki {
                     Some(at) => Some(div().size(px(7.)).rounded_full().bg(theme.primary).opacity(at).child(crate::widgets::next_frame())),
                     None => waiting(key).then(|| div().size(px(7.)).rounded_full().bg(theme.primary)),
                 };
+                // The chosen one's plate and the pointer's are one ground,
+                // which a press takes from the one to the other.
+                let hover = format!("set-nav-{key}");
+                let chosen = self.motion.amount(&format!("nav-{key}"), active, cx);
+                let plate = chosen.unwrap_or(if active { 1. } else { 0. }).max(0.6 * lit(&hover).0);
                 h_flex()
                     .id(SharedString::from(format!("settings-nav-{key}")))
+                    .relative()
                     .h(px(30.))
                     .px(px(10.))
                     .gap(px(9.))
                     .items_center()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .when(active, |d| d.bg(theme.sidebar_accent))
-                    .when(!active, |d| d.hover(|s| s.bg(theme.sidebar_accent.opacity(0.6))))
+                    .bg(theme.sidebar_accent.opacity(plate))
+                    .child(hover_layer(hover))
+                    .when(chosen.is_some(), |d| d.child(crate::widgets::next_frame()))
                     // A press on a section is not a drag of the window.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -497,19 +531,21 @@ impl Toki {
         let slider = self.motion.slider("glass", f32::from(at) / 100., 200., Rc::new(move |this: &mut Self, to, done, cx| set(this, (to * 100.).round() as u8, done, cx)), cx);
         let moved = at != GLASS;
         let moving = self.motion.amount("glass-reset", moved, cx);
-        let (ink, over) = (theme.foreground, theme.foreground.opacity(0.07));
+        let lit_reset = lit("set-glass-reset").0;
         let reset = div().size(px(24.)).flex_shrink_0().when(moved || moving.is_some(), |d| {
             d.child(
                 div()
                     .id("glass-reset")
+                    .relative()
                     .size_full()
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(7.))
                     .cursor_pointer()
-                    .text_color(theme.muted_foreground)
-                    .hover(move |s| s.bg(over).text_color(ink))
+                    .bg(theme.foreground.opacity(0.07 * lit_reset))
+                    .text_color(mix(theme.muted_foreground, theme.foreground, lit_reset))
+                    .child(hover_layer("set-glass-reset"))
                     .managed_tooltip(|window, cx| tip(t("Reset"), window, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
@@ -537,6 +573,7 @@ impl Toki {
             Rc::new(|this: &mut Self, key, _, cx| this.edit(|c| c.calendar.week_start = key.to_string(), false, cx)),
             cx,
         ));
+        let scales = self.motion.switch("day-and-week", self.day_and_week(), Rc::new(|this: &mut Self, on, _, cx| this.set_day_and_week(on, cx)), cx);
         let lunar = self.motion.switch("lunar", self.lunar(), Rc::new(|this: &mut Self, on, _, cx| this.edit(|c| c.calendar.lunar = Some(on), false, cx)), cx);
         // A refusal from the system is a mark before the switch, its words
         // in the mark's tooltip: a line under the name would grow the row.
@@ -547,13 +584,57 @@ impl Toki {
             passing("login-refused", mark, &self.login_said_at, cx)
         });
         let login = h_flex().gap(px(10.)).items_center().children(refused).child(login).into_any_element();
+        // The calendar under an item in the menu bar; out, Toki is its
+        // window and its Dock icon.
+        let bar = self.motion.switch("menu-bar", self.cfg.app.menu_bar, Rc::new(|this: &mut Self, on, _, cx| {
+            this.edit(|c| c.app.menu_bar = on, false, cx);
+            crate::sys::set_menu_bar_shown(on);
+            if !on {
+                this.close(cx);
+            }
+        }), cx);
+        // The picture at the start of the controls and what is done with
+        // it after; a press on the picture chooses one too.
+        let said = self.avatar_said.clone().and_then(|why| {
+            let why = SharedString::from(why);
+            let mark = div().id("avatar-refused").child(Icon::default().path("icons/triangle-alert.svg").with_size(px(15.)).text_color(theme.warning)).managed_tooltip(move |window, cx| tip(why.clone(), window, cx));
+            passing("avatar-refused", mark, &self.avatar_said_at, cx)
+        });
+        let picture = h_flex()
+            .w(CONTROL_W)
+            .gap(px(8.))
+            .items_center()
+            .child(self.avatar(28., cx).id("settings-avatar").relative().cursor_pointer().opacity(1. - 0.15 * lit("set-avatar").0).child(hover_layer("set-avatar")).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
+            .child(small_pill("avatar-choose", "icons/image.svg", t("Choose…"), Press::Quiet, false, &theme).h(CONTROL_H).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
+            .when(self.you.picture.is_some(), |d| d.child(small_pill("avatar-remove", "icons/trash.svg", t("Remove"), Press::Quiet, false, &theme).h(CONTROL_H).on_click(cx.listener(|this, _, _, cx| this.use_avatar(None, cx)))))
+            .children(said)
+            .into_any_element();
+        let name = match self.name_input.clone() {
+            Some(input) => div()
+                .w(CONTROL_W)
+                .h(CONTROL_H)
+                .px(px(9.))
+                .flex()
+                .items_center()
+                .rounded(px(7.))
+                .border_1()
+                .border_color(theme.foreground.opacity(0.16))
+                .bg(theme.background)
+                .text_size(px(13.))
+                .child(gpui_component::input::Input::new(&input).appearance(false).bordered(false).px_0())
+                .into_any_element(),
+            None => div().w(CONTROL_W).h(CONTROL_H).into_any_element(),
+        };
         vec![
+            group(Some(t("You").into()), None, vec![line(t("Picture").into(), None, picture, &theme), line(t("Name").into(), None, name, &theme)], &theme),
             group(
                 None,
                 None,
                 vec![
                     line(t("Week starts on").into(), None, week.into_any_element(), &theme),
+                    line(t("Day and week views").into(), None, scales, &theme),
                     line(t("Lunar dates").into(), Some(t("With solar terms and Chinese festivals.").into()), lunar, &theme),
+                    line(t("Show in menu bar").into(), None, bar, &theme),
                     line(t("Open at login").into(), None, login, &theme),
                 ],
                 &theme,
@@ -655,8 +736,10 @@ impl Toki {
         let filled = self.motion.amount(&format!("shown-{}", s.id), on, cx);
         let at = filled.unwrap_or(if on { 1. } else { 0. });
         let id = s.id.clone();
+        let hover = format!("set-source-{}", s.id);
         h_flex()
             .id(ElementId::Name(format!("source-{}", s.id).into()))
+            .relative()
             .flex_1()
             .min_w_0()
             .h(px(32.))
@@ -665,7 +748,8 @@ impl Toki {
             .items_center()
             .rounded(px(7.))
             .cursor_pointer()
-            .hover(|d| d.bg(theme.foreground.opacity(0.05)))
+            .bg(theme.foreground.opacity(0.05 * lit(&hover).0))
+            .child(hover_layer(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let id = id.clone();
                 this.edit(
@@ -701,14 +785,15 @@ impl Toki {
     /// first one is, the pills to the source and the notes, and the updates.
     fn about_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
-        let hover = theme.link;
+        let studio_lit = lit("set-studio").0;
         let studio = div()
             .id("studio-link")
+            .relative()
             .cursor_pointer()
-            .text_color(theme.foreground)
+            .text_color(mix(theme.foreground, theme.link, studio_lit))
             .text_decoration_1()
-            .text_decoration_color(theme.foreground.opacity(0.35))
-            .hover(move |s| s.text_color(hover).text_decoration_color(hover))
+            .text_decoration_color(mix(theme.foreground.opacity(0.35), theme.link, studio_lit))
+            .child(hover_layer("set-studio"))
             .on_click(|_, _, _| crate::sys::open("https://github.com/alkaline-software"))
             .child("Alkaline Software")
             .into_any_element();
@@ -719,8 +804,8 @@ impl Toki {
             .pb(px(28.))
             .child(weave(&t("{studio} presents"), vec![("studio", studio)], h_flex().text_size(px(14.)).text_color(theme.muted_foreground).gap(px(0.))))
             // The icon and the name open the source, as the GitHub pill does.
-            .child(div().id("about-icon").mt(px(18.)).cursor_pointer().hover(|s| s.opacity(0.82)).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(img("icon/icon-512.png").size(px(88.))))
-            .child(h_flex().id("about-name").mt(px(6.)).items_center().cursor_pointer().hover(|s| s.opacity(0.82)).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(wordmark("Toki", 42., theme.primary, cx)).when_some(KANJI, |d, k| d.child(kanji(k, 42., theme.primary, cx))))
+            .child(div().id("about-icon").relative().mt(px(18.)).cursor_pointer().opacity(1. - 0.18 * lit("set-about-icon").0).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(hover_layer("set-about-icon")).child(img("icon/icon-512.png").size(px(88.))))
+            .child(h_flex().id("about-name").relative().mt(px(6.)).items_center().cursor_pointer().opacity(1. - 0.18 * lit("set-about-name").0).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(hover_layer("set-about-name")).child(wordmark("Toki", 42., theme.primary, cx)).when_some(KANJI, |d, k| d.child(kanji(k, 42., theme.primary, cx))))
             .child(div().mt(px(4.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(tf("Version {version}", &[("version", &update::current_version())])));
         let pills = h_flex()
             .w_full()
@@ -757,16 +842,17 @@ impl Toki {
                 Some(div().id("update-said").min_w_0().truncate().managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)).child(w).into_any_element())
             }
             (None, Some(v)) => {
-                let (ink, hover) = (theme.muted_foreground, theme.link);
+                let (ink, notes_lit) = (theme.muted_foreground, lit("set-update-notes").0);
                 Some(
                     div()
                         .id("update-notes")
+                        .relative()
                         .flex_shrink_0()
                         .cursor_pointer()
-                        .text_color(ink)
+                        .text_color(mix(ink, theme.link, notes_lit))
                         .text_decoration_1()
-                        .text_decoration_color(ink.opacity(0.6))
-                        .hover(move |s| s.text_color(hover).text_decoration_color(hover))
+                        .text_decoration_color(mix(ink.opacity(0.6), theme.link, notes_lit))
+                        .child(hover_layer("set-update-notes"))
                         .on_click(move |_, _, _| crate::sys::open(&update::release_page(&v)))
                         .child(t("Release notes"))
                         .into_any_element(),
@@ -822,6 +908,7 @@ impl Toki {
         // changes its words and moves none of its edges.
         h_flex()
             .id("language-pill")
+            .relative()
             .w(LANG_W)
             .justify_center()
             .h(CONTROL_H)
@@ -833,7 +920,8 @@ impl Toki {
             .border_color(theme.foreground.opacity(0.16))
             .text_size(px(12.5))
             .cursor_pointer()
-            .hover(|s| s.bg(theme.foreground.opacity(0.06)))
+            .bg(theme.foreground.opacity(0.06 * lit("set-language").0))
+            .child(hover_layer("set-language"))
             // A press on it is not a drag of the window's top.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .relative()
@@ -864,7 +952,7 @@ impl Toki {
             crate::sys::set_own_language(if code == "system" { None } else { crate::i18n::LANGS.iter().find(|(c, _, _)| *c == code).map(|(_, _, bundle)| *bundle).or(Some("en")) });
             crate::i18n::set(&code);
             crate::sys::forget_dates();
-            cx.set_menus(crate::app_menus());
+            cx.set_menus(crate::app_menus(self.day_and_week()));
             self.name_menu();
             self.arrange();
             self.lang_at = Some(Instant::now());

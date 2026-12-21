@@ -40,14 +40,14 @@ use toki_core::config::Config;
 use crate::bubble::{Bubble, Fade, Side, ARROW_H, ARROW_W, GO, RADIUS, SHADE};
 use crate::fonts::{words, Words};
 use crate::i18n::{t, tf};
-use crate::settings::passing;
+use crate::settings::passing_lifted;
 use crate::sys::store::Kind;
 use crate::sys::{day_text, time_text, Backing, Laid, Shape};
 use crate::toki::{almanac_text, color, event_key, row_key, Escape, OpenSettings, Toki};
 use crate::ui_state::UiState;
-use crate::widgets::{edge_fade, next_frame, small_pill, swallow_click, tip, Press, PAGE_IN, SLIDE};
+use crate::widgets::{edge_fade, hover_layer, lit, mix, next_frame, small_pill, swallow_click, tip, Press, PAGE_IN, SLIDE};
 
-actions!(toki_card, [TogglePin, Today, MonthBefore, MonthAfter, DayBefore, DayAfter, WeekBefore, WeekAfter, CalendarTab, RemindersTab, UndoTick, RedoTick]);
+actions!(toki_card, [TogglePin, Today, MonthBefore, MonthAfter, DayBefore, DayAfter, WeekBefore, WeekAfter, CalendarTab, RemindersTab, UndoTick, RedoTick, NewThing]);
 
 /// The calendar's own keys, bound only while its window has the keyboard.
 pub const CONTEXT: &str = "Card";
@@ -70,6 +70,11 @@ const BELOW: f32 = 2.;
 /// all round, so their outer corners go round with the card's, and the
 /// line under them.
 const TAB_IN: f32 = 8.;
+/// Each end of the head's row, the way to the main window and the pin: a
+/// square as tall as the tabs.
+const END_W: f32 = TAB_H;
+/// A tab's corners, between the ends' outer ones and square.
+const TAB_R: f32 = 6.;
 const TAB_H: f32 = 30.;
 const HEAD_H: f32 = TAB_IN * 2. + TAB_H + 1.;
 /// The month but its weeks: its name's row, the days' letters, its foot.
@@ -183,6 +188,9 @@ impl Toki {
             return;
         }
         crate::sys::heal_menu_bar();
+        // A new window: nothing in it is under the pointer yet.
+        crate::widgets::forget_hovers("card-");
+        crate::widgets::forget_hovers("pill-allow");
         let Some((display, bounds, at, arrow_x)) = Self::place(cx) else { return };
         (self.card_at, self.arrow_x) = (at, arrow_x);
         self.room = f32::from(bounds.size.height) - ARROW_H - SHADE;
@@ -364,7 +372,8 @@ impl Toki {
         if !self.is_open() {
             return;
         }
-        self.close_detail(cx);
+        self.end_detail(cx);
+        self.menus.close(cx);
         self.going = true;
         self.looking = false;
         self.fade = self.fade.turned(0.);
@@ -523,6 +532,15 @@ impl Toki {
             crate::sys::set_window_alpha(window, alpha);
         }
         let router = cx.entity().downgrade();
+        // The calendar's own menu: a right click's.
+        let pick = Rc::new(|this: &mut Self, _: &'static str, id: SharedString, _: &mut Window, cx: &mut Context<Self>| this.card_pick(&id, cx));
+        let close = Rc::new(|this: &mut Self, cx: &mut Context<Self>| {
+            this.menus.close(cx);
+            this.menu_on = None;
+            cx.notify();
+        });
+        let ours = |m: &crate::menu::Menu| m.what == "card";
+        let menu = if self.menus.open.as_ref().is_some_and(ours) || self.menus.gone.as_ref().is_some_and(|(m, _)| ours(m)) { self.menus.render(pick, close, cx) } else { None };
         div()
             .size_full()
             .relative()
@@ -550,13 +568,32 @@ impl Toki {
             .on_action(cx.listener(|this, _: &WeekAfter, _, cx| this.on_calendar(|this, cx| this.step_day(7, cx), cx)))
             .on_action(cx.listener(|this, _: &CalendarTab, _, cx| this.show_tab("calendar", cx)))
             .on_action(cx.listener(|this, _: &RemindersTab, _, cx| this.show_tab("reminders", cx)))
-            .on_action(cx.listener(|this, _: &UndoTick, _, cx| this.undo_tick(cx)))
-            .on_action(cx.listener(|this, _: &RedoTick, _, cx| this.redo_tick(cx)))
-            .on_action(cx.listener(|this, _: &Escape, _, cx| if this.detail.is_some() { this.close_detail(cx) } else { this.close(cx) }))
+            .on_action(cx.listener(|this, _: &UndoTick, _, cx| this.undo(cx)))
+            .on_action(cx.listener(|this, _: &RedoTick, _, cx| this.redo(cx)))
+            .on_action(cx.listener(|this, _: &Escape, _, cx| {
+                if this.menus.open.is_some() {
+                    this.menus.close(cx);
+                    this.menu_on = None;
+                    cx.notify();
+                } else if this.detail.is_some() {
+                    this.end_detail(cx)
+                } else {
+                    this.close(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::shell::OpenMain, _, cx| {
+                this.close(cx);
+                this.open_main(cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewThing, _, cx| {
+                let (reminder, day) = (this.tab == "reminders" || !this.writable(false), this.chosen);
+                this.begin_new(reminder, day, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::CloseWindow, _, cx| this.close(cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(None, cx)))
             .child(shape)
             .child(card)
+            .children(menu)
             // The scroll router, a raw listener in the capture phase,
             // registered at paint, before any scroller hears the wheel.
             .child(
@@ -588,70 +625,97 @@ impl Toki {
             .into_any_element()
     }
 
-    /// The row over everything: the two tabs with the pin between them. A
-    /// tab fills its end of the card, its outer corner going round with the
-    /// card's and the others square, as MiniCalendar had them.
+    /// The row over everything: at its ends the way to the main window and
+    /// the pin, each a square with its outer corner going round with the
+    /// card's, and between them the two tabs, their corners a little round,
+    /// each with its icon before its name.
     fn render_head(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let (accent, ink, pinned) = (theme.primary, theme.foreground, self.pinned);
-        let tab = |key: &'static str, label: &'static str, cx: &mut Context<Self>| {
+        let round = px(RADIUS - TAB_IN);
+        let tab = |key: &'static str, icon: &'static str, label: &'static str, cx: &mut Context<Self>| {
             let on = self.tab == key;
             // The wash goes from one tab to the other where it stands.
             let moving = self.motion.amount(&format!("card-{key}"), on, cx);
             let at = moving.unwrap_or(if on { 1. } else { 0. });
-            let corner = |d: Stateful<Div>| if key == "calendar" { d.rounded_tl(px(RADIUS - TAB_IN)) } else { d.rounded_tr(px(RADIUS - TAB_IN)) };
-            corner(div().id(key))
+            // The pointer's wash and the chosen one's are one ground, so
+            // the press that chooses it takes the one into the other.
+            let hover = format!("card-tab-{key}");
+            let wash = if theme.mode.is_dark() { 0.2 } else { 0.14 } * at + 0.06 * lit(&hover).0 * (1. - at);
+            let color = mix(ink.opacity(0.78), accent, at);
+            div()
+                .id(key)
+                .relative()
                 .flex_1()
                 .h_full()
+                .rounded(px(TAB_R))
                 .flex()
+                .gap(px(7.))
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
                 .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if on { accent } else { ink.opacity(0.78) })
-                .bg(accent.opacity(if theme.mode.is_dark() { 0.2 } else { 0.14 } * at))
-                .hover(move |s| if on { s } else { s.bg(accent.opacity(0.06)) })
+                .text_color(color)
+                .bg(accent.opacity(wash))
+                .child(hover_layer(hover))
                 .when(moving.is_some(), |d| d.child(next_frame()))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     this.show_tab(key, cx);
                 }))
+                .child(Icon::default().path(icon).with_size(px(15.)).text_color(color))
                 .child(words(label))
         };
-        let calendar = tab("calendar", t("Calendar"), cx);
-        let reminders = tab("reminders", t("Reminders"), cx);
-        let pin = div()
-            .id("card-pin")
-            .group("pin")
-            .w(px(40.))
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
+        // An end of the row: an icon on a cell as tall as the tabs, washed
+        // whole under the pointer, its outer corner the card's.
+        let end = |id: &'static str, left: bool| {
+            let key = format!("card-{id}");
+            div()
+                .id(id)
+                .relative()
+                .w(px(END_W))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .rounded(px(TAB_R))
+                .map(|d| if left { d.rounded_tl(round) } else { d.rounded_tr(round) })
+                .bg(ink.opacity(0.07 * lit(&key).0))
+                .child(hover_layer(key))
+        };
+        let calendar = tab("calendar", "icons/calendar.svg", t("Calendar"), cx);
+        let reminders = tab("reminders", "icons/circle-check.svg", t("Reminders"), cx);
+        let open = end("open-main", true)
+            .managed_tooltip(|window, cx| tip(t("Open Toki (⌘O)"), window, cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.close(cx);
+                this.open_main(cx);
+            }))
+            .child(Icon::default().path("icons/app-window.svg").with_size(px(16.)).text_color(theme.muted_foreground));
+        let held = self.motion.amount("card-pinned", pinned, cx).unwrap_or(if pinned { 1. } else { 0. });
+        let pin_icon = |path: &'static str, color: Hsla, amount: f32| div().absolute().inset_0().flex().items_center().justify_center().opacity(amount).child(Icon::default().path(path).with_size(px(15.)).text_color(color));
+        let pin = end("pin", false)
             .managed_tooltip(move |window, cx| tip(if pinned { t("Auto-Hide Window (⌘⇧P)") } else { t("Pin the Window (⌘⇧P)") }, window, cx))
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 this.toggle_pin(cx);
             }))
-            .child(
-                div()
-                    .size(px(26.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(7.))
-                    .group_hover("pin", move |s| s.bg(ink.opacity(0.07)))
-                    .child(Icon::default().path(if pinned { "icons/pin-filled.svg" } else { "icons/pin.svg" }).with_size(px(15.)).text_color(if pinned { accent } else { theme.muted_foreground })),
-            );
+            // The one icon fades into the other.
+            .when(held < 1., |d| d.child(pin_icon("icons/pin.svg", theme.muted_foreground, 1. - held)))
+            .when(held > 0., |d| d.child(pin_icon("icons/pin-filled.svg", accent, held)))
+            .when(held > 0. && held < 1., |d| d.child(next_frame()));
         // The line is a box of its own: a border on one side of a box with no
         // ground left a trace of itself along the other.
         v_flex()
             .h(px(HEAD_H))
             .flex_shrink_0()
-            .child(h_flex().flex_1().min_h_0().p(px(TAB_IN)).child(calendar).child(pin).child(reminders))
+            // Between the cells the room there is around them, so each
+            // stands on its own.
+            .child(h_flex().flex_1().min_h_0().p(px(TAB_IN)).gap(px(TAB_IN)).child(open).child(calendar).child(reminders).child(pin))
             .child(div().h(px(1.)).bg(line(&theme)))
             .into_any_element()
     }
@@ -667,10 +731,12 @@ impl Toki {
 
     fn render_month(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let wash = theme.foreground.opacity(0.07);
+        let wash = |key: &str| theme.foreground.opacity(0.07 * lit(key).0);
         let arrow = |id: &'static str, icon: &'static str, by: i32, label: &'static str, cx: &mut Context<Self>| {
+            let hover = format!("card-{id}");
             div()
                 .id(id)
+                .relative()
                 .size(px(BUTTON))
                 .flex_shrink_0()
                 .flex()
@@ -678,7 +744,8 @@ impl Toki {
                 .justify_center()
                 .rounded(px(7.))
                 .cursor_pointer()
-                .hover(move |s| s.bg(wash))
+                .bg(wash(&hover))
+                .child(hover_layer(hover))
                 .managed_tooltip(move |window, cx| tip(label, window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
@@ -693,13 +760,15 @@ impl Toki {
         let coming = |d: Div| d.relative().top(px(way * 8. * (1. - t_month))).opacity(t_month).when(month_moves, |d| d.child(next_frame()));
         let title = div()
             .id("month-title")
+            .relative()
             .h(px(BUTTON))
             .px(px(12.))
             .flex()
             .items_center()
             .rounded(px(7.))
             .cursor_pointer()
-            .hover(move |s| s.bg(wash))
+            .bg(wash("card-month-title"))
+            .child(hover_layer("card-month-title"))
             .managed_tooltip(|window, cx| tip(t("Today (⌘T)"), window, cx))
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
@@ -744,6 +813,8 @@ impl Toki {
             let ink = if today { theme.primary_foreground } else { theme.foreground };
             let pale = if inside || today { 1. } else { 0.36 };
             let quiet = if today { theme.primary_foreground.opacity(0.85) } else { theme.muted_foreground };
+            let hover = format!("card-day-{i}");
+            let ground = if day != self.chosen && !today { lit(&hover).0 } else { 0. };
             div()
                 .id(("day", i))
                 .relative()
@@ -753,12 +824,25 @@ impl Toki {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .group("day")
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                     swallow_click(window, cx);
                     this.choose(day, cx);
+                    // Twice: something new on it.
+                    if e.click_count() == 2 && this.writable(false) {
+                        this.begin_new(false, day, cx);
+                    }
                 }))
-                .child(div().absolute().size(px(CHOSEN)).rounded_full().when(day != self.chosen && !today, |d| d.group_hover("day", |s| s.bg(theme.foreground.opacity(0.06)))))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    swallow_click(window, cx);
+                    this.choose(day, cx);
+                    this.day_menu(day, e.position, cx);
+                }))
+                .child({
+                    let (places, name) = (self.places.clone(), format!("day-{}", day.number()));
+                    canvas(move |b, _, _| { places.borrow_mut().insert(name, b); }, |_, _, _, _| ()).absolute().inset_0()
+                })
+                .child(hover_layer(hover))
+                .when(ground > 0., |d| d.child(div().absolute().size(px(CHOSEN)).rounded_full().bg(theme.foreground.opacity(0.06 * ground))))
                 .when(today, |d| d.child(div().absolute().size(px(TODAY)).rounded_full().bg(theme.primary)))
                 .child(
                     v_flex()
@@ -809,29 +893,81 @@ impl Toki {
             all.extend(solar_term(self.chosen).map(String::from));
             almanac_text(&all.join(" · "))
         });
+        // Something new on the day, at the end of its name's line.
+        let writable = self.writable(false);
+        let new = writable.then(|| {
+            let key = "card-new-event";
+            let day = self.chosen;
+            div()
+                .id(key)
+                .relative()
+                .size(px(24.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.))
+                .cursor_pointer()
+                .bg(theme.foreground.opacity(0.07 * lit(key).0))
+                .child(hover_layer(key))
+                .managed_tooltip(|window, cx| tip(t("New Event (⌘N)"), window, cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    swallow_click(window, cx);
+                    this.begin_new(false, day, cx);
+                }))
+                .child(Icon::default().path("icons/plus.svg").with_size(px(15.)).text_color(theme.muted_foreground))
+        });
         let head = h_flex()
             .flex_shrink_0()
             .h(px(DAY_HEAD))
-            .px(px(PAD))
-            .pt(px(12.))
-            .gap(px(10.))
-            .items_baseline()
-            .child(div().flex_shrink_0().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(words(day_text(Shape::Long, self.chosen))))
-            .children(almanac.map(|w| div().flex_1().min_w_0().text_right().truncate().text_size(px(12.)).text_color(theme.muted_foreground).child(words(w))));
-        let items: Vec<Item> = on_day(&self.events, &self.reminders, self.chosen);
-        let here: Vec<String> = items.iter().map(|i| match i {
+            .pl(px(PAD))
+            .pr(px(if writable { PAD - 5. } else { PAD }))
+            .pt(px(9.))
+            .gap(px(8.))
+            .items_center()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(10.))
+                    .items_baseline()
+                    .child(div().flex_shrink_0().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(words(day_text(Shape::Long, self.chosen))))
+                    .children(almanac.map(|w| div().flex_1().min_w_0().text_right().truncate().text_size(px(12.)).text_color(theme.muted_foreground).child(words(w)))),
+            )
+            .children(new);
+        let here: std::collections::HashSet<String> = on_day(&self.events, &self.reminders, self.chosen).into_iter().map(|i| match i {
             Item::Event(e) => event_key(e),
             Item::Reminder(r) => row_key(r),
         }).collect();
-        // One that repeats, once ticked, is due another day: its row goes.
-        let gone: Vec<(Reminder, bool, f32)> = self.left.iter().filter(|(k, l)| !here.contains(k) && l.reminder.due.is_some_and(|d| d.on() == self.chosen)).map(|(_, l)| (l.reminder.clone(), l.ticked, 1. - run(Some(l.at), crate::widgets::FOLD_ANIM).0)).collect();
-        let items: Vec<(Owned, Option<f32>, bool)> = items
+        // What has left the day is drawn a moment more, shrinking where it
+        // stood: an event put away, a reminder put away or ticked that
+        // repeats and is due another day now.
+        let fold = crate::widgets::FOLD_ANIM;
+        let gone_e: Vec<(Event, f32)> = self.left_events.iter().filter(|(k, (e, _))| !here.contains(*k) && e.is_on(self.chosen)).map(|(_, (e, at))| (e.clone(), 1. - run(Some(*at), fold).0)).collect();
+        let gone_r: Vec<(Reminder, bool, f32)> = self.left.iter().filter(|(k, l)| !here.contains(*k) && l.reminder.due.is_some_and(|d| d.on() == self.chosen)).map(|(_, l)| (l.reminder.clone(), l.ticked, 1. - run(Some(l.at), fold).0)).collect();
+        let (events, reminders): (std::borrow::Cow<[Event]>, std::borrow::Cow<[Reminder]>) = if gone_e.is_empty() && gone_r.is_empty() {
+            (self.events.as_slice().into(), self.reminders.as_slice().into())
+        } else {
+            (self.events.iter().cloned().chain(gone_e.iter().map(|(e, _)| e.clone())).collect::<Vec<_>>().into(), self.reminders.iter().cloned().chain(gone_r.iter().map(|(r, _, _)| r.clone())).collect::<Vec<_>>().into())
+        };
+        // What has come grows in where it stands.
+        let coming = |key: &str| self.came_in.get(key).map(|at| run(Some(*at), fold)).filter(|(_, moving)| *moving).map(|(t, _)| t);
+        let items: Vec<(Owned, Option<f32>, bool)> = on_day(&events, &reminders, self.chosen)
             .into_iter()
             .map(|i| match i {
-                Item::Event(e) => (Owned::Event(e.clone()), None, false),
-                Item::Reminder(r) => (Owned::Reminder(r.clone()), None, r.done),
+                Item::Event(e) => {
+                    let key = event_key(e);
+                    let leaving = (!here.contains(&key)).then(|| gone_e.iter().find(|(g, _)| event_key(g) == key).map(|(_, at)| *at)).flatten();
+                    (Owned::Event(e.clone()), leaving.or_else(|| coming(&key)), false)
+                }
+                Item::Reminder(r) => {
+                    let key = row_key(r);
+                    match (!here.contains(&key)).then(|| gone_r.iter().find(|(g, _, _)| row_key(g) == key)).flatten() {
+                        Some((_, ticked, at)) => (Owned::Reminder(r.clone()), Some(*at), *ticked),
+                        None => (Owned::Reminder(r.clone()), coming(&key), r.done),
+                    }
+                }
             })
-            .chain(gone.into_iter().map(|(r, ticked, at)| (Owned::Reminder(r), Some(at), ticked)))
             .collect();
         let empty = items.is_empty();
         let whens: Vec<Vec<String>> = items
@@ -859,7 +995,7 @@ impl Toki {
                     return away;
                 }
                 match item {
-                    Owned::Event(e) => self.render_event(&e, when, cx),
+                    Owned::Event(e) => self.render_event(&e, when, at, cx),
                     Owned::Reminder(r) => self.render_reminder(&r, when, ticked, at, cx),
                 }
             })
@@ -867,7 +1003,16 @@ impl Toki {
         let asks = self.render_asks(&[(Kind::Events, self.events_access == Access::Unasked || self.events_access == Access::Refused && self.asks()), (Kind::Reminders, self.reminders_access == Access::Unasked)], cx);
         let none = (empty && asks.is_none()).then(|| nothing(t("No events"), &theme));
         self.scrollers.name(&self.day_scroll);
-        let list = v_flex().id("day-list").size_full().overflow_y_scroll().track_scroll(&self.day_scroll).child(self.measured(DAY_LIST, v_flex().px(px(PAD)).pb(px(LIST_FOOT)).children(asks).children(none).children(rows), cx));
+        let list = v_flex()
+            .id("day-list")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.day_scroll)
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                swallow_click(window, cx);
+                this.list_menu(e.position, cx);
+            }))
+            .child(self.measured(DAY_LIST, v_flex().px(px(PAD)).pb(px(LIST_FOOT)).children(asks).children(none).children(rows), cx));
         v_flex()
             .flex_1()
             .min_h_0()
@@ -920,7 +1065,7 @@ impl Toki {
     /// stand once given. One refused says so too, and its button goes to
     /// where that is changed: an empty day would say there is nothing on it.
     /// Reminders refused are a choice, said in their own tab alone.
-    fn render_asks(&mut self, kinds: &[(Kind, bool)], cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_asks(&mut self, kinds: &[(Kind, bool)], cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
         let rows: Vec<AnyElement> = kinds
             .iter()
@@ -996,7 +1141,47 @@ impl Toki {
         // In the middle of the card, which is taller than these words need.
         let none = (empty && asks.is_none()).then(|| div().absolute().inset_0().flex().items_center().justify_center().child(nothing(t("No reminders"), &theme)));
         self.scrollers.name(&self.list_scroll);
-        let list = v_flex().id("reminder-list").size_full().overflow_y_scroll().track_scroll(&self.list_scroll).child(self.measured(REMINDER_LIST, v_flex().px(px(PAD)).pt(px(4.)).pb(px(LIST_FOOT)).children(asks).children(rows), cx));
+        let top = {
+            let places = self.places.clone();
+            canvas(move |b, _, _| { places.borrow_mut().insert("list-top".into(), Bounds::new(b.origin, size(b.size.width, px(40.)))); }, |_, _, _, _| ()).absolute().inset_0()
+        };
+        // A line at the top to write a new one on, as the main window has at
+        // its foot.
+        let new = self.writable(true).then(|| {
+            let key = "card-new-reminder";
+            h_flex()
+                .id(key)
+                .relative()
+                .mt(px(6.))
+                .h(px(30.))
+                .px(px(8.))
+                .gap(px(8.))
+                .items_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .text_size(px(13.))
+                .text_color(theme.muted_foreground)
+                .bg(theme.foreground.opacity(0.06 * lit(key).0))
+                .child(hover_layer(key))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    swallow_click(window, cx);
+                    let day = this.chosen;
+                    this.begin_new(true, day, cx);
+                }))
+                .child(Icon::default().path("icons/circle-plus.svg").with_size(px(16.)))
+                .child(words(t("New Reminder")))
+        });
+        let list = v_flex()
+            .id("reminder-list")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.list_scroll)
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                swallow_click(window, cx);
+                this.list_menu(e.position, cx);
+            }))
+            .child(top)
+            .child(self.measured(REMINDER_LIST, v_flex().px(px(PAD)).pt(px(4.)).pb(px(LIST_FOOT)).children(asks).children(new).children(rows), cx));
         v_flex().size_full().child(self.scroller(list.into_any_element(), &self.list_scroll, &theme).children(none)).into_any_element()
     }
 
@@ -1063,13 +1248,17 @@ impl Toki {
     fn render_row(&mut self, key: String, when: Vec<String>, ink: Hsla, mark: Option<AnyElement>, title: String, struck: bool, notes: Option<&str>, at: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let open = self.detail.as_ref().is_some_and(|d| d.key == key);
-        let wash = ink.opacity(if theme.mode.is_dark() { 0.2 } else { 0.13 });
-        let lit = ink.opacity(if theme.mode.is_dark() { 0.27 } else { 0.19 });
+        let hover = format!("card-row-{key}");
+        // Lit under the pointer and while its details are open, and each
+        // comes and goes over a moment.
+        let shown = self.motion.amount(&format!("open-{key}"), open, cx).unwrap_or(if open { 1. } else { 0. });
+        let ground = mix(ink.opacity(if theme.mode.is_dark() { 0.2 } else { 0.13 }), ink.opacity(if theme.mode.is_dark() { 0.27 } else { 0.19 }), lit(&hover).0.max(shown));
+        let opening = shown > 0. && shown < 1.;
         let pale = if struck { 0.5 } else { 1. };
         let short = notes.map(|n| toki_core::agenda::notes(n).0).map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|n| !n.is_empty()).map(|n| {
             div().pt(px(1.)).text_size(px(11.5)).line_height(px(15.)).text_color(theme.muted_foreground).opacity(pale).line_clamp(2).text_ellipsis().child(words(n))
         });
-        let (places, place_of, pressed) = (self.places.clone(), key.clone(), key.clone());
+        let (places, place_of, pressed, menu_key) = (self.places.clone(), key.clone(), key.clone(), key.clone());
         let plate = h_flex()
             .id(ElementId::Name(format!("row-{key}").into()))
             .relative()
@@ -1081,14 +1270,24 @@ impl Toki {
             .pr(px(10.))
             .py(px(6.))
             .rounded(px(8.))
-            .bg(if open { lit } else { wash })
+            .bg(ground)
             .cursor_pointer()
-            .hover(move |s| s.bg(lit))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .child(hover_layer(hover))
+            .when(opening, |d| d.child(next_frame()))
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
-                if this.pressed.take().as_ref() != Some(&pressed) {
+                // Twice: the editor on it.
+                if e.click_count() == 2 {
+                    this.pressed = None;
+                    this.end_detail(cx);
+                    this.begin_edit(pressed.clone(), cx);
+                } else if this.pressed.take().as_ref() != Some(&pressed) {
                     this.open_detail(pressed.clone(), cx);
                 }
+            }))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                swallow_click(window, cx);
+                this.row_menu(menu_key.clone(), e.position, cx);
             }))
             // Where it stands, for its details' arrow.
             .child(canvas(move |b, _, _| { places.borrow_mut().insert(place_of, b); }, |_, _, _, _| ()).absolute().inset_0())
@@ -1107,12 +1306,12 @@ impl Toki {
         self.folding(&format!("row-{key}"), at, div().py(px(2.5)).child(h_flex().items_start().child(when).child(plate)), cx)
     }
 
-    fn render_event(&mut self, e: &Event, when: Vec<String>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_event(&mut self, e: &Event, when: Vec<String>, at: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let key = event_key(e);
         let source = self.source(&e.source).cloned();
         let ink = source.as_ref().map_or(theme.muted_foreground, |s| seen(color(s), &theme));
-        self.render_row(key, when, ink, None, e.title.clone(), e.canceled, e.notes.as_deref(), None, cx)
+        self.render_row(key, when, ink, None, e.title.clone(), e.canceled, e.notes.as_deref(), at, cx)
     }
 
     fn render_reminder(&mut self, r: &Reminder, when: Vec<String>, ticked: bool, at: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
@@ -1123,6 +1322,8 @@ impl Toki {
         let done = self.flips.get(&r.id).copied().unwrap_or(ticked);
         let filling = self.motion.amount(&format!("tick-{}", r.id), done, cx).unwrap_or(if done { 1. } else { 0. });
         let id = r.id.clone();
+        let hover = format!("card-tick-{key}");
+        let ring = lit(&hover).0;
         let mark = div()
             .id(ElementId::Name(format!("tick-{key}").into()))
             .relative()
@@ -1131,19 +1332,19 @@ impl Toki {
             .p(px(4.))
             .flex_shrink_0()
             .cursor_pointer()
-            .group("tick")
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 this.tick(id.clone(), !done, cx);
             }))
+            .child(hover_layer(hover))
             .child(
                 div()
                     .relative()
                     .size(px(TICK))
                     .rounded_full()
                     .border_2()
-                    .border_color(ink.opacity(0.75))
-                    .group_hover("tick", |s| s.border_color(ink).bg(ink.opacity(0.2)))
+                    .border_color(ink.opacity(0.75 + 0.25 * ring))
+                    .bg(ink.opacity(0.2 * ring))
                     .when(filling > 0., |d| {
                         d.child(div().absolute().top(px(-2.)).left(px(-2.)).size(px(TICK)).rounded_full().bg(ink).opacity(filling).flex().items_center().justify_center().child(Icon::default().path("icons/check.svg").with_size(px(11.)).text_color(on_color(ink))))
                     })
@@ -1155,30 +1356,36 @@ impl Toki {
 
     /// What could not be done, over the card's foot for its time.
     fn render_notice(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.render_notice_in("card-notice", CARD_W - PAD * 2., theme, cx).map(|d| div().absolute().bottom(px(12.)).left_0().right_0().px(px(PAD)).flex().justify_center().child(d).into_any_element())
+    }
+
+    /// The same, in a window `room` wide, for the window to place.
+    pub(crate) fn render_notice_in(&mut self, id: &'static str, room: f32, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (words, said) = self.notice.take()?;
         let whole = words.clone();
+        let quiet = self.notice_quiet;
+        let ink = if quiet { theme.foreground } else { theme.danger };
         let pill = div()
-            .id("card-notice")
-            .max_w(px(CARD_W - PAD * 2.))
+            .id(id)
+            .max_w(px(room))
             .px(px(12.))
             .py(px(7.))
             .rounded(px(10.))
             .border_1()
-            .border_color(theme.danger.opacity(0.35))
+            .border_color(if quiet { theme.border } else { theme.danger.opacity(0.35) })
             .bg(theme.popover)
-            .shadow(crate::widgets::float_shadow(theme))
             .occlude()
             .text_size(px(12.))
             .line_height(px(16.))
-            .text_color(theme.danger)
+            .text_color(ink)
             .line_clamp(2)
-            .managed_tooltip(move |window, cx| tip(whole.clone(), window, cx))
-            .child(words.clone());
-        let drawn = passing("card-notice", pill, &said, cx);
+            .when(!quiet, |d| d.managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)))
+            .child(crate::widgets::key_text(&words));
+        let drawn = passing_lifted(id, pill, &said, Some((theme.clone(), px(10.))), cx);
         if drawn.is_some() {
             self.notice = Some((words, said));
         }
-        drawn.map(|d| div().absolute().bottom(px(12.)).left_0().right_0().px(px(PAD)).flex().justify_center().child(d).into_any_element())
+        drawn
     }
 
     /// For a script: the key of the row at this place on the tab showing.

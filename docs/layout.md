@@ -4,12 +4,19 @@ Where each part is, a line a file.
 
 ```
 Cargo.toml                 the workspace and the one version
-crates/toki-core/       everything without a window: paths, config, process, update, the faces fetched (faces.rs, packs.rs), the CLI
+crates/toki-core/       everything without a window: paths, config, process, update, the faces fetched (faces.rs, packs.rs), the person kept once for every app of the studio (you.rs, the standards' copy), the CLI
 crates/toki-app/        the window
   src/main.rs                key bindings, menus, the menu bar item, a script's copy
   src/toki.rs                the app's one state: the days, what they hold, ticking, updates
   src/card.rs                the calendar under the item: its window, the month, the lists
   src/detail.rs              a row's details, in a window beside it
+  src/edit.rs                the editor in that window, a right click's menus, the writes and their ⌘Z
+  src/avatar.rs              the person's picture and name, the studio's (`toki_core::you`), at the sidebar's foot and in General
+  src/shell.rs               the main window: its frame, the sidebar, the strip, the day's panel
+  src/sources.rs             the calendars and lists themselves: made, renamed, colored, shared, followed, put away
+  src/info.rs                a calendar's or a list's info in the details' window, and the card that makes one
+  src/views.rs               the main window's month, week and day
+  src/tasks.rs               the main window's reminders
   src/bubble.rs              the outline of both: a card with an arrow; how they fade and grow
   src/settings.rs            the settings window: rail, group, line, line_noted, passing
   src/widgets.rs             the shared drawing: choice_pill, key_text, tip, page_in, edge_fade, Motion

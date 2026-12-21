@@ -16,11 +16,12 @@ use block2::RcBlock;
 use futures::channel::oneshot;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, Bool};
-use objc2::{msg_send, AllocAnyThread as _, Message as _};
+use objc2::{msg_send, sel, AllocAnyThread as _, Message as _};
 use objc2_app_kit::{NSColor, NSColorSpace};
-use objc2_event_kit::{EKAlarm, EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEvent, EKEventStatus, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceFrequency, EKRecurrenceRule, EKReminder};
-use objc2_foundation::{NSArray, NSCopying as _, NSDate, NSDateComponentUndefined, NSDateComponents, NSError, NSNotification, NSNotificationCenter, NSString};
-use toki_core::agenda::{Access, Due, Event, Every, Reminder, Source};
+use objc2_event_kit::{EKAlarm, EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEvent, EKEventStatus, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceFrequency, EKRecurrenceRule, EKReminder, EKSpan};
+use objc2_foundation::{NSArray, NSCalendar, NSCopying as _, NSDate, NSDateComponentUndefined, NSDateComponents, NSError, NSNotification, NSNotificationCenter, NSString};
+use toki_core::agenda::{Access, Answer, Due, Event, Every, Moment, Reminder, Sharee, Source, SourceChange};
+use toki_core::edit::{Changed, EventDraft, ReminderDraft};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -56,7 +57,12 @@ impl Store {
                 // Kept to the thread's end, which is the app's.
                 let _observer = unsafe { NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(EKEventStoreChangedNotification), Some(&held.0), None, &told) };
                 while let Ok(job) = rx.recv() {
-                    autoreleasepool(|_| job(&held));
+                    // An exception of the system's ends the job, whose asker
+                    // hears nothing (`ask`), and the calendar goes on.
+                    let run = std::panic::AssertUnwindSafe(|| job(&held));
+                    if let Err(e) = autoreleasepool(|_| objc2::exception::catch(run)) {
+                        eprintln!("toki: the calendar refused: {}", e.map_or_else(|| "an exception".into(), |e| format!("{e:?}")));
+                    }
                 }
             })
             .expect("a thread for the calendar");
@@ -128,7 +134,7 @@ struct Was {
 
 impl Held {
     pub fn sources(&self, kind: Kind) -> Vec<Source> {
-        unsafe { self.0.calendarsForEntityType(kind.entity()) }.iter().map(|c| source(&c)).collect()
+        unsafe { self.0.calendarsForEntityType(kind.entity()) }.iter().map(|c| source(&c, kind)).collect()
     }
 
     /// The sources to search: all but the hidden ones. None when every one
@@ -165,6 +171,8 @@ impl Held {
                     repeats: repeats(&e),
                     canceled: e.status() == EKEventStatus::Canceled,
                     on_map: on_map(&e),
+                    alert: alert(&e),
+                    fixed: e.calendar().is_none_or(|c| !c.allowsContentModifications()) || e.hasAttendees(),
                 }
             })
             .collect();
@@ -271,6 +279,412 @@ impl Held {
     }
 }
 
+/// Writing: what a person made, changed or put away in the editor. Each
+/// is found by its own identifier, never by its name.
+impl Held {
+    /// The calendar a new event goes in and the list a new reminder does,
+    /// as the system's settings say.
+    pub fn defaults(&self) -> (Option<String>, Option<String>) {
+        unsafe { (self.0.defaultCalendarForNewEvents().map(|c| c.calendarIdentifier().to_string()), self.0.defaultCalendarForNewReminders().map(|c| c.calendarIdentifier().to_string())) }
+    }
+
+    fn calendar(&self, id: &str) -> Result<Retained<EKCalendar>, String> {
+        let c = unsafe { self.0.calendarWithIdentifier(&NSString::from_str(id)) }.ok_or("the calendar is gone")?;
+        if unsafe { c.allowsContentModifications() } { Ok(c) } else { Err("the calendar is read only".into()) }
+    }
+
+    /// The occurrence of an event that starts at `start`: every occurrence
+    /// of one that repeats has the event's identifier.
+    fn occurrence(&self, id: &str, start: f64) -> Result<Retained<EKEvent>, String> {
+        let (from, to) = (NSDate::dateWithTimeIntervalSince1970(start - 1.), NSDate::dateWithTimeIntervalSince1970(start + 1.));
+        let found = unsafe { self.0.eventsMatchingPredicate(&self.0.predicateForEventsWithStartDate_endDate_calendars(&from, &to, None)) };
+        let mut found = found.iter().filter(|e| unsafe { e.eventIdentifier() }.is_some_and(|i| i.to_string() == id) && (unsafe { e.startDate().timeIntervalSince1970() } - start).abs() < 1.);
+        let e = found.next().or_else(|| unsafe { self.0.eventWithIdentifier(&NSString::from_str(id)) }.filter(|e| (unsafe { e.startDate().timeIntervalSince1970() } - start).abs() < 1.));
+        let e = e.ok_or("the event is gone")?;
+        if unsafe { e.hasAttendees() } {
+            return Err("it has people invited".into());
+        }
+        Ok(e)
+    }
+
+    /// An event made, or the occurrence at `at` changed (with `future`, it
+    /// and every one after it), from `draft`; with `was` only what differs
+    /// from it is written. Its identifier, and when it starts now.
+    pub fn save_event(&self, at: Option<(String, f64)>, was: Option<EventDraft>, draft: EventDraft, future: bool) -> Result<(String, f64), String> {
+        let (e, changed) = match &at {
+            Some((id, start)) => (self.occurrence(id, *start)?, was.as_ref().map_or(Changed::all(), |w| draft.changed(w))),
+            None => (unsafe { EKEvent::eventWithEventStore(&self.0) }, Changed::all()),
+        };
+        unsafe {
+            if changed.calendar {
+                let c = self.calendar(&draft.calendar)?;
+                e.setCalendar(Some(&c));
+            }
+            if changed.title {
+                e.setTitle(Some(&NSString::from_str(draft.title.trim())));
+            }
+            if changed.when {
+                e.setAllDay(draft.all_day);
+                let (from, to) = if draft.all_day { (Moment { day: draft.from.day, minute: 0 }, Moment { day: draft.to.day, minute: 0 }) } else { (draft.from, draft.to) };
+                let (from, to) = (date(from)?, date(to)?);
+                e.setStartDate(Some(&from));
+                e.setEndDate(Some(&to));
+            }
+            if changed.location {
+                let place = NSString::from_str(draft.location.trim());
+                e.setLocation((!draft.location.trim().is_empty()).then_some(&*place));
+            }
+            if changed.notes {
+                let notes = NSString::from_str(&draft.notes);
+                e.setNotes((!draft.notes.trim().is_empty()).then_some(&*notes));
+            }
+            if changed.repeat {
+                e.setRecurrenceRules(draft.repeat.map(|r| NSArray::from_retained_slice(&[rule(r)])).as_deref());
+            }
+            if changed.alert {
+                // The first alarm counted from the start is the one the
+                // editor shows; the others stay.
+                let mut alarms: Vec<Retained<EKAlarm>> = e.alarms().map(|a| a.to_vec()).unwrap_or_default();
+                let first = alarms.iter().position(|a| a.absoluteDate().is_none());
+                if let Some(at) = first {
+                    alarms.remove(at);
+                }
+                if let Some(before) = draft.alert {
+                    alarms.insert(first.unwrap_or(0), EKAlarm::alarmWithRelativeOffset(-60. * f64::from(before)));
+                }
+                e.setAlarms(Some(&NSArray::from_retained_slice(&alarms)));
+            }
+            self.0.saveEvent_span_commit_error(&e, if future { EKSpan::FutureEvents } else { EKSpan::ThisEvent }, true).map_err(|e| e.localizedDescription().to_string())?;
+            Ok((e.eventIdentifier().map(|i| i.to_string()).unwrap_or_else(|| e.calendarItemIdentifier().to_string()), e.startDate().timeIntervalSince1970()))
+        }
+    }
+
+    /// The occurrence at `start` put away, or with `future` it and every
+    /// one after it.
+    pub fn remove_event(&self, id: &str, start: f64, future: bool) -> Result<(), String> {
+        let e = self.occurrence(id, start)?;
+        if unsafe { e.calendar().is_none_or(|c| !c.allowsContentModifications()) } {
+            return Err("the calendar is read only".into());
+        }
+        unsafe { self.0.removeEvent_span_commit_error(&e, if future { EKSpan::FutureEvents } else { EKSpan::ThisEvent }, true) }.map_err(|e| e.localizedDescription().to_string())
+    }
+
+    /// A reminder made, or the one of `id` changed, from `draft`; with
+    /// `was` only what differs from it is written. Its identifier.
+    pub fn save_reminder(&self, id: Option<String>, was: Option<ReminderDraft>, draft: ReminderDraft) -> Result<String, String> {
+        let (r, changed) = match &id {
+            Some(id) => (self.reminder(id)?, was.as_ref().map_or(Changed::all(), |w| draft.changed(w))),
+            None => (unsafe { EKReminder::reminderWithEventStore(&self.0) }, Changed::all()),
+        };
+        unsafe {
+            if changed.calendar {
+                let c = self.calendar(&draft.list)?;
+                r.setCalendar(Some(&c));
+            }
+            if changed.title {
+                r.setTitle(Some(&NSString::from_str(draft.title.trim())));
+            }
+            if changed.when {
+                let c = draft.due.map(components);
+                r.setDueDateComponents(c.as_deref());
+                // A time is a time to be told at, as the system's Reminders
+                // has it: one alarm, at it.
+                let alarm = draft.due.filter(|d| d.time.is_some()).and_then(|d| date(Moment { day: d.on(), minute: d.minute().unwrap_or(0) }).ok()).map(|at| EKAlarm::alarmWithAbsoluteDate(&at));
+                r.setAlarms(alarm.map(|a| NSArray::from_retained_slice(&[a])).as_deref());
+            }
+            if changed.notes {
+                let notes = NSString::from_str(&draft.notes);
+                r.setNotes((!draft.notes.trim().is_empty()).then_some(&*notes));
+            }
+            if changed.repeat {
+                r.setPriority(draft.priority as usize);
+                if draft.repeat != was.as_ref().and_then(|w| w.repeat).filter(|_| id.is_some()) || id.is_none() {
+                    r.setRecurrenceRules(draft.repeat.filter(|_| draft.due.is_some()).map(|e| NSArray::from_retained_slice(&[rule(e)])).as_deref());
+                }
+            }
+        }
+        self.save(&r)?;
+        Ok(unsafe { r.calendarItemIdentifier() }.to_string())
+    }
+
+    pub fn remove_reminder(&self, id: &str) -> Result<(), String> {
+        let r = self.reminder(id)?;
+        unsafe { self.0.removeReminder_commit_error(&r, true) }.map_err(|e| e.localizedDescription().to_string())
+    }
+
+    // -- calendars and lists ------------------------------------------------------------
+
+    /// A calendar or a list of the person's, whatever it allows.
+    fn any_calendar(&self, id: &str) -> Result<Retained<EKCalendar>, String> {
+        unsafe { self.0.calendarWithIdentifier(&NSString::from_str(id)) }.ok_or_else(|| "the calendar is gone".into())
+    }
+
+    fn save_calendar(&self, c: &EKCalendar) -> Result<(), String> {
+        unsafe { self.0.saveCalendar_commit_error(c, true) }.map_err(|e| e.localizedDescription().to_string())
+    }
+
+    /// The accounts a new calendar (or with `Kind::Reminders`, a new
+    /// list) may be made in: their identifier and their name.
+    pub fn accounts(&self, kind: Kind) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for s in unsafe { self.0.sources() }.iter() {
+            let o: &AnyObject = s.as_ref();
+            let open = !answers(o, sel!(allowsCalendarAddDeleteModify)) || unsafe { msg_send![o, allowsCalendarAddDeleteModify] };
+            let takes = match kind {
+                Kind::Events => !answers(o, sel!(allowsEvents)) || unsafe { msg_send![o, allowsEvents] },
+                Kind::Reminders => !answers(o, sel!(allowsTasks)) || unsafe { msg_send![o, allowsTasks] },
+            };
+            // The birthdays and the calendars followed have accounts of
+            // their own, which take nothing new.
+            let kind_of = unsafe { s.sourceType() };
+            if open && takes && kind_of != objc2_event_kit::EKSourceType::Birthdays && kind_of != objc2_event_kit::EKSourceType::Subscribed {
+                out.push(unsafe { (s.sourceIdentifier().to_string(), s.title().to_string()) });
+            }
+        }
+        out
+    }
+
+    /// A calendar (or a list) made in the account `account`: its identifier.
+    pub fn new_source(&self, kind: Kind, account: &str, title: &str, color: [f32; 3]) -> Result<String, String> {
+        unsafe {
+            let source = self.0.sourceWithIdentifier(&NSString::from_str(account)).ok_or("the account is gone")?;
+            let c = EKCalendar::calendarForEntityType_eventStore(kind.entity(), &self.0);
+            c.setSource(Some(&source));
+            c.setTitle(&NSString::from_str(title.trim()));
+            set_color(&c, color);
+            self.save_calendar(&c)?;
+            Ok(c.calendarIdentifier().to_string())
+        }
+    }
+
+    /// A calendar followed at `url`, kept by the system and read again as
+    /// it is changed there: its identifier.
+    pub fn subscribe(&self, url: &str, title: &str, color: [f32; 3]) -> Result<String, String> {
+        let address = toki_core::agenda::subscription_url(url).ok_or("that is not the address of a calendar")?;
+        let store: &AnyObject = &self.0;
+        if !answers(store, sel!(getSubscribedCalendarsSourceCreateIfNeededWithError:)) || !answers_class("EKCalendar", sel!(setSubcalURL:)) {
+            return Err("this Mac does not let calendars be followed here".into());
+        }
+        unsafe {
+            let mut error: *mut NSError = std::ptr::null_mut();
+            let source: Option<Retained<objc2_event_kit::EKSource>> = msg_send![store, getSubscribedCalendarsSourceCreateIfNeededWithError: &mut error];
+            let source = source.ok_or_else(|| error.as_ref().map_or("the calendars followed have no account".into(), |e| e.localizedDescription().to_string()))?;
+            let c = EKCalendar::calendarForEntityType_eventStore(EKEntityType::Event, &self.0);
+            c.setSource(Some(&source));
+            let name = if title.trim().is_empty() { toki_core::agenda::name_of_url(&address) } else { title.trim().to_string() };
+            c.setTitle(&NSString::from_str(&name));
+            set_color(&c, color);
+            let o: &AnyObject = &c;
+            let link = objc2_foundation::NSURL::URLWithString(&NSString::from_str(&address)).ok_or("that is not the address of a calendar")?;
+            let _: () = msg_send![o, setSubcalURL: &*link];
+            self.save_calendar(&c)?;
+            // Read now, rather than at the system's next round.
+            if answers(o, sel!(refresh)) {
+                let _: bool = msg_send![o, refresh];
+            }
+            Ok(c.calendarIdentifier().to_string())
+        }
+    }
+
+    /// A calendar's or a list's info changed: each part that differs.
+    pub fn change_source(&self, id: &str, change: SourceChange) -> Result<(), String> {
+        let c = self.any_calendar(id)?;
+        let o: &AnyObject = &c;
+        unsafe {
+            if let Some(title) = &change.title {
+                c.setTitle(&NSString::from_str(title.trim()));
+            }
+            if let Some(color) = change.color {
+                set_color(&c, color);
+            }
+            if let Some(notes) = &change.notes {
+                if answers(o, sel!(setNotes:)) {
+                    let text = NSString::from_str(notes);
+                    let text: Option<&NSString> = (!notes.trim().is_empty()).then_some(&text);
+                    let _: () = msg_send![o, setNotes: text];
+                }
+            }
+            if let Some(url) = &change.url {
+                let address = toki_core::agenda::subscription_url(url).ok_or("that is not the address of a calendar")?;
+                let link = objc2_foundation::NSURL::URLWithString(&NSString::from_str(&address)).ok_or("that is not the address of a calendar")?;
+                if !answers(o, sel!(setSubcalURL:)) {
+                    return Err("this Mac does not let the address be changed here".into());
+                }
+                let _: () = msg_send![o, setSubcalURL: &*link];
+            }
+            if let Some(public) = change.public {
+                if !answers(o, sel!(setIsPublished:)) {
+                    return Err("this Mac does not let calendars be made public here".into());
+                }
+                let _: () = msg_send![o, setIsPublished: public];
+            }
+            if !change.add.is_empty() || !change.remove.is_empty() || !change.access.is_empty() {
+                if !answers(o, sel!(addSharee:)) || !answers_class("EKSharee", sel!(shareeWithName:emailAddress:)) {
+                    return Err("this Mac does not let calendars be shared here".into());
+                }
+                for address in &change.remove {
+                    if let Some(s) = sharees(o).into_iter().find(|s| sharee_address(s).eq_ignore_ascii_case(address)) {
+                        let _: () = msg_send![o, removeSharee: &*s];
+                    }
+                }
+                for (address, edits) in &change.access {
+                    if let Some(s) = sharees(o).into_iter().find(|s| sharee_address(s).eq_ignore_ascii_case(address)) {
+                        let _: () = msg_send![&*s, setShareeAccessLevel: access_level(*edits)];
+                    }
+                }
+                let class = objc2::runtime::AnyClass::get(c"EKSharee").ok_or("this Mac does not let calendars be shared here")?;
+                for (address, edits) in &change.add {
+                    let mail = NSString::from_str(address.trim());
+                    let s: Option<Retained<AnyObject>> = msg_send![class, shareeWithName: std::ptr::null::<NSString>(), emailAddress: &*mail];
+                    let s = s.ok_or("that address cannot be shared with")?;
+                    let _: () = msg_send![&*s, setShareeAccessLevel: access_level(*edits)];
+                    let _: () = msg_send![o, addSharee: &*s];
+                }
+            }
+        }
+        self.save_calendar(&c)
+    }
+
+    /// A calendar or a list put away, with all it holds; for one followed,
+    /// no longer followed.
+    pub fn remove_source(&self, id: &str) -> Result<(), String> {
+        let c = self.any_calendar(id)?;
+        unsafe { self.0.removeCalendar_commit_error(&c, true) }.map_err(|e| e.localizedDescription().to_string())
+    }
+}
+
+/// Whether an object of the system's answers to `sel`: what is not in
+/// the system's own interface may be gone from a later one, and is then
+/// not offered.
+fn answers(o: &AnyObject, sel: objc2::runtime::Sel) -> bool {
+    unsafe { msg_send![o, respondsToSelector: sel] }
+}
+
+/// The same, for every object of the class named.
+fn answers_class(class: &str, sel: objc2::runtime::Sel) -> bool {
+    let Ok(name) = std::ffi::CString::new(class) else { return false };
+    objc2::runtime::AnyClass::get(&name).is_some_and(|c| c.instance_method(sel).is_some())
+}
+
+fn set_color(c: &EKCalendar, [r, g, b]: [f32; 3]) {
+    let color = NSColor::colorWithSRGBRed_green_blue_alpha(r.into(), g.into(), b.into(), 1.);
+    unsafe {
+        let _: () = msg_send![c, setColor: &*color];
+    }
+}
+
+fn access_level(edits: bool) -> usize {
+    if edits { 2 } else { 1 }
+}
+
+/// The people a calendar is shared with, as the system keeps them: a set
+/// or a list.
+fn sharees(c: &AnyObject) -> Vec<Retained<AnyObject>> {
+    if !answers(c, sel!(sharees)) {
+        return Vec::new();
+    }
+    unsafe {
+        let all: Option<Retained<AnyObject>> = msg_send![c, sharees];
+        let Some(all) = all else { return Vec::new() };
+        let list: Retained<AnyObject> = if answers(&all, sel!(allObjects)) { msg_send![&*all, allObjects] } else { all };
+        let n: usize = msg_send![&*list, count];
+        (0..n).filter_map(|i| { let s: Option<Retained<AnyObject>> = msg_send![&*list, objectAtIndex: i]; s }).collect()
+    }
+}
+
+/// Text or an address as the system has it, as text.
+fn said(o: Option<Retained<AnyObject>>) -> Option<String> {
+    let o = o?;
+    unsafe {
+        let text: Option<Retained<NSString>> = if answers(&o, sel!(absoluteString)) { msg_send![&*o, absoluteString] } else if answers(&o, sel!(length)) { Some(Retained::cast_unchecked(o)) } else { None };
+        text.map(|t| t.to_string()).filter(|t| !t.trim().is_empty())
+    }
+}
+
+/// Text the system keeps on an object, by the name of what is asked: none
+/// where it has none, and none where it refuses the question with an
+/// exception, as a list of reminders does for a calendar's sharing though
+/// it says it answers.
+fn read(o: &AnyObject, sel: objc2::runtime::Sel) -> Option<String> {
+    if !answers(o, sel) {
+        return None;
+    }
+    let asked = std::panic::AssertUnwindSafe(|| -> Option<Retained<AnyObject>> { unsafe { msg_send![o, performSelector: sel] } });
+    said(objc2::exception::catch(asked).ok().flatten())
+}
+
+/// A yes or no the system answers, where it does: false where it does not.
+macro_rules! flag {
+    ($o:expr, $name:ident) => {
+        answers($o, sel!($name)) && {
+            #[allow(unused_unsafe)]
+            let yes: bool = unsafe { msg_send![$o, $name] };
+            yes
+        }
+    };
+}
+
+fn sharee_address(s: &AnyObject) -> String {
+    read(s, sel!(emailAddress)).or_else(|| read(s, sel!(address)).map(|a| a.strip_prefix("mailto:").map(str::to_string).unwrap_or(a))).unwrap_or_default()
+}
+
+fn sharee(s: &AnyObject) -> Sharee {
+    let (access, status): (usize, usize) = unsafe { (if answers(s, sel!(shareeAccessLevel)) { msg_send![s, shareeAccessLevel] } else { 0 }, if answers(s, sel!(shareeStatus)) { msg_send![s, shareeStatus] } else { 0 }) };
+    Sharee {
+        name: read(s, sel!(displayName)).or_else(|| read(s, sel!(name))),
+        address: sharee_address(s),
+        edits: access == 2,
+        status: match status {
+            1 => Answer::Waiting,
+            2 => Answer::Accepted,
+            3 => Answer::Declined,
+            _ => Answer::Unknown,
+        },
+    }
+}
+
+/// A moment on the person's clock, as the system's calendar has it: a
+/// day of summer time counts its own hours.
+fn date(m: Moment) -> Result<Retained<NSDate>, String> {
+    let c = NSDateComponents::new();
+    c.setYear(m.day.year as isize);
+    c.setMonth(isize::from(m.day.month));
+    c.setDay(isize::from(m.day.day));
+    c.setHour((m.minute / 60) as isize);
+    c.setMinute((m.minute % 60) as isize);
+    NSCalendar::currentCalendar().dateFromComponents(&c).ok_or_else(|| "no such time".into())
+}
+
+/// The day and the time a reminder is due, as the system keeps them.
+fn components(d: Due) -> Retained<NSDateComponents> {
+    let c = NSDateComponents::new();
+    c.setYear(d.year as isize);
+    c.setMonth(isize::from(d.month));
+    c.setDay(isize::from(d.day));
+    if let Some((h, m)) = d.time {
+        c.setHour(isize::from(h));
+        c.setMinute(isize::from(m));
+    }
+    c
+}
+
+/// A rule that repeats so often, with no end.
+fn rule((every, n): (Every, u32)) -> Retained<EKRecurrenceRule> {
+    let frequency = match every {
+        Every::Day => EKRecurrenceFrequency::Daily,
+        Every::Week => EKRecurrenceFrequency::Weekly,
+        Every::Month => EKRecurrenceFrequency::Monthly,
+        Every::Year => EKRecurrenceFrequency::Yearly,
+    };
+    unsafe { EKRecurrenceRule::initRecurrenceWithFrequency_interval_end(EKRecurrenceRule::alloc(), frequency, n.max(1) as isize, None) }
+}
+
+/// The first of an event's alarms counted from its start, in minutes
+/// before it.
+fn alert(e: &EKEvent) -> Option<i32> {
+    unsafe { e.alarms() }?.iter().find(|a| unsafe { a.absoluteDate() }.is_none()).map(|a| (-unsafe { a.relativeOffset() } / 60.).round() as i32)
+}
+
 impl Was {
     /// Whether `copy` is what ticking `of` left behind.
     fn left(&self, of: &EKReminder, copy: &EKReminder) -> bool {
@@ -323,18 +737,52 @@ fn source_id(item: &EKCalendarItem) -> String {
     unsafe { item.calendar().map(|c| c.calendarIdentifier().to_string()) }.unwrap_or_default()
 }
 
-fn source(c: &EKCalendar) -> Source {
+fn source(c: &EKCalendar, kind: Kind) -> Source {
     unsafe {
         let color: Option<Retained<NSColor>> = msg_send![c, color];
         let rgb = color.and_then(|c| c.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()));
         let account: Option<Retained<AnyObject>> = msg_send![c, source];
         let account: Option<Retained<NSString>> = account.and_then(|a| msg_send![&a, title]);
+        let o: &AnyObject = c;
+        let account_id: Option<Retained<objc2_event_kit::EKSource>> = c.source();
+        let account_id = account_id.map(|a| a.sourceIdentifier().to_string()).unwrap_or_default();
+        // A list of reminders is shared and followed in the Reminders app's
+        // own way, which the system does not tell: only its name, color and
+        // notes are read.
+        if kind == Kind::Reminders {
+            return Source {
+                id: c.calendarIdentifier().to_string(),
+                title: c.title().to_string(),
+                color: rgb.map_or([0.5; 3], |c| [c.redComponent() as f32, c.greenComponent() as f32, c.blueComponent() as f32]),
+                writable: c.allowsContentModifications(),
+                account: text(account).unwrap_or_default(),
+                account_id,
+                fixed: c.isImmutable(),
+                ..Default::default()
+            };
+        }
+        let sharees: Vec<Sharee> = sharees(o).iter().map(|s| sharee(s)).filter(|s| !s.address.is_empty()).collect();
+        // The system's word for how it is shared: 1 by the person, 2 with
+        // them; its owner is then who shares it.
+        let status: usize = if answers(o, sel!(sharingStatus)) { msg_send![o, sharingStatus] } else { 0 };
+        let owner = (status == 2).then(|| read(o, sel!(sharedOwnerName)).or_else(|| read(o, sel!(sharedOwnerEmail)))).flatten();
         Source {
             id: c.calendarIdentifier().to_string(),
             title: c.title().to_string(),
             color: rgb.map_or([0.5; 3], |c| [c.redComponent() as f32, c.greenComponent() as f32, c.blueComponent() as f32]),
             writable: c.allowsContentModifications(),
             account: text(account).unwrap_or_default(),
+            account_id,
+            fixed: c.isImmutable(),
+            notes: read(o, sel!(notes)),
+            url: read(o, sel!(subcalURL)),
+            subscribed: c.isSubscribed() || flag!(o, isSubscribed),
+            can_share: flag!(o, canBeShared),
+            owner,
+            sharees,
+            public: flag!(o, isPublished),
+            public_url: read(o, sel!(publishURLString)).or_else(|| read(o, sel!(publishURL))),
+            can_publish: flag!(o, canBePublished),
         }
     }
 }
@@ -386,6 +834,8 @@ pub fn probe(path: PathBuf) {
             }
             let sources = futures::executor::block_on(store.ask(move |s| s.sources(kind))).unwrap_or_default();
             say(format!("{kind:?} sources: {}, writable {}", sources.len(), sources.iter().filter(|s| s.writable).count()));
+            // What the system says of each, as counts: no name or address.
+            say(format!("{kind:?} kinds: fixed {}, subscribed {}, with an address {}, can share {}, shared by the person {}, sharees {} (waiting {}, editing {}), shared with the person {}, public {}, with notes {}; accounts to make one in {}", sources.iter().filter(|s| s.fixed).count(), sources.iter().filter(|s| s.subscribed).count(), sources.iter().filter(|s| s.url.is_some()).count(), sources.iter().filter(|s| s.can_share).count(), sources.iter().filter(|s| !s.sharees.is_empty()).count(), sources.iter().map(|s| s.sharees.len()).sum::<usize>(), sources.iter().flat_map(|s| &s.sharees).filter(|s| s.status == Answer::Waiting).count(), sources.iter().flat_map(|s| &s.sharees).filter(|s| s.edits).count(), sources.iter().filter(|s| s.owner.is_some()).count(), sources.iter().filter(|s| s.public).count(), sources.iter().filter(|s| s.notes.is_some()).count(), futures::executor::block_on(store.ask(move |s| s.accounts(kind).len())).unwrap_or(0)));
             let t = Instant::now();
             if kind == Kind::Events {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64());
@@ -396,6 +846,220 @@ pub fn probe(path: PathBuf) {
                 say(format!("reminders: {}, open {}, dated {}, timed {}, repeating {}, in {:?}", found.len(), found.iter().filter(|r| !r.done).count(), found.iter().filter(|r| r.due.is_some()).count(), found.iter().filter(|r| r.due.is_some_and(|d| d.time.is_some())).count(), found.iter().filter(|r| r.repeats.is_some()).count(), t.elapsed()));
             }
         }
+        if std::env::var("TOKI_STORE_EDIT").is_ok_and(|v| v == "count") {
+            // What the tests may have left: a count, by the test's own name.
+            let day = super::moment(super::now()).day;
+            let (a, b) = (super::begins(day), super::begins(day.plus(70)));
+            let events = futures::executor::block_on(store.ask(move |h| h.events(a, b, &[]).iter().filter(|e| e.title.starts_with("Toki test")).count())).unwrap_or(0);
+            let reminders = futures::executor::block_on(store.ask(|h| h.reminders(&[]).iter().filter(|r| !r.done && r.title.starts_with("Toki test")).count())).unwrap_or(0);
+            let sources = futures::executor::block_on(store.ask(|h| h.sources(Kind::Events).into_iter().chain(h.sources(Kind::Reminders)).filter(|s| s.title.starts_with("Toki test")).count())).unwrap_or(0);
+            say(format!("named Toki test in the next 70 days: events {events}, open reminders {reminders}; calendars and lists {sources}"));
+        } else if std::env::var("TOKI_STORE_EDIT").is_ok_and(|v| v == "sources") {
+            source_writes(&store, &mut say);
+        } else if std::env::var_os("TOKI_STORE_EDIT").is_some() {
+            writes(&store, &mut say);
+        }
         say("end".into());
+        // A script's copy: nothing more to do.
+        std::process::exit(0);
     });
+}
+
+/// For a script: every write the editor makes, tried on things of the
+/// script's own, named "Toki test" and a month away, each found by the
+/// identifier its making gave back and put away at the end whatever
+/// happened. A line a step, each saying whether it held; nothing of the
+/// person's own is read out or written.
+fn writes(store: &Store, say: &mut impl FnMut(String)) {
+    use toki_core::edit::later;
+    let ask = |f: Box<dyn FnOnce(&Held) -> Result<String, String> + Send>| futures::executor::block_on(store.ask(f)).unwrap_or_else(|_| Err("no answer".into()));
+    let check = |say: &mut dyn FnMut(String), step: &str, held: Result<String, String>| say(format!("{step}: {}", match held { Ok(s) => format!("ok {s}"), Err(e) => format!("FAILED {e}") }));
+    let day = super::moment(super::now()).day.plus(30);
+    let at = Moment { day, minute: 3 * 60 };
+    let (calendar, list) = futures::executor::block_on(store.ask(|h| h.defaults())).unwrap_or_default();
+    say(format!("defaults: calendar {}, list {}", calendar.is_some(), list.is_some()));
+    // What the test made, by its own identifiers, to put away at the end.
+    let made = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, f64)>::new()));
+    let made_r = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let span = |from: Moment, days: i32| (super::begins(from.day) - 3600., super::begins(from.day.plus(days)) + 86400.);
+    if let Some(calendar) = calendar {
+        let draft = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: at, to: later(at, 30), location: "Test place".into(), notes: String::new(), repeat: None, alert: None };
+        // Made.
+        let (d, m) = (draft.clone(), made.clone());
+        let r = ask(Box::new(move |h| {
+            let (id, start) = h.save_event(None, None, d, false)?;
+            m.lock().unwrap().push((id.clone(), start));
+            let (a, b) = span(at, 0);
+            let e = h.events(a, b, &[]).into_iter().find(|e| e.id == id).ok_or("not found after making")?;
+            (e.title == "Toki test" && e.location.as_deref() == Some("Test place") && e.from == at && e.to == later(at, 30) && e.alert.is_none()).then_some("as written".into()).ok_or(format!("read back other: from {:?} to {:?} alert {:?}", e.from.minute, e.to.minute, e.alert))
+        }));
+        check(say, "event made", r);
+        // Changed: its name, an hour on, an alert; the place kept.
+        let (was, m) = (draft.clone(), made.clone());
+        let r = ask(Box::new(move |h| {
+            let (id, start) = m.lock().unwrap().first().cloned().ok_or("none made")?;
+            let mut now = was.clone();
+            now.title = "Toki test 2".into();
+            now.move_start(later(at, 60));
+            now.alert = Some(15);
+            let (id2, start2) = h.save_event(Some((id.clone(), start)), Some(was), now, false)?;
+            m.lock().unwrap()[0] = (id2.clone(), start2);
+            let (a, b) = span(at, 0);
+            let e = h.events(a, b, &[]).into_iter().find(|e| e.id == id2).ok_or("not found after changing")?;
+            (e.title == "Toki test 2" && e.location.as_deref() == Some("Test place") && e.from.minute == 4 * 60 && e.alert == Some(15) && id2 == id).then_some("name, time and alert changed, place kept, same identifier".into()).ok_or(format!("read back other: {:?} {} alert {:?} same id {}", e.title.len(), e.from.minute, e.alert, id2 == id))
+        }));
+        check(say, "event changed", r);
+        // Put away.
+        let m = made.clone();
+        let r = ask(Box::new(move |h| {
+            let (id, start) = m.lock().unwrap().remove(0);
+            h.remove_event(&id, start, false)?;
+            let (a, b) = span(at, 0);
+            (!h.events(a, b, &[]).iter().any(|e| e.id == id)).then_some("gone".into()).ok_or("still there".into())
+        }));
+        check(say, "event put away", r);
+        // A weekly one: one time changed, the rest after its second put
+        // away, then all.
+        let mut weekly = draft.clone();
+        weekly.repeat = Some((Every::Week, 1));
+        let m = made.clone();
+        let r = ask(Box::new(move |h| {
+            let (id, start) = h.save_event(None, None, weekly.clone(), false)?;
+            m.lock().unwrap().push((id.clone(), start));
+            let (a, b) = span(at, 21);
+            let times: Vec<Event> = h.events(a, b, &[]).into_iter().filter(|e| e.id == id).collect();
+            if times.len() != 4 || times.iter().any(|e| e.repeats != Some((Every::Week, 1))) {
+                return Err(format!("{} times in four weeks", times.len()));
+            }
+            let second = times[1].clone();
+            let mut one = EventDraft::of(&second);
+            let was = one.clone();
+            one.title = "Toki test, once".into();
+            h.save_event(Some((id.clone(), second.start)), Some(was), one, false)?;
+            let titles: Vec<String> = h.events(a, b, &[]).into_iter().filter(|e| e.id == id || e.title.starts_with("Toki test")).map(|e| e.title).collect();
+            if titles.iter().filter(|t| *t == "Toki test, once").count() != 1 || titles.iter().filter(|t| *t == "Toki test").count() != 3 {
+                return Err(format!("after one time changed: {} once, {} kept", titles.iter().filter(|t| *t == "Toki test, once").count(), titles.iter().filter(|t| *t == "Toki test").count()));
+            }
+            let ids: Vec<bool> = h.events(a, b, &[]).into_iter().filter(|e| e.title.starts_with("Toki test")).map(|e| e.id == id).collect();
+            let third = times[2].start;
+            h.remove_event(&id, third, true)?;
+            let left: Vec<(String, bool)> = h.events(a, b, &[]).into_iter().filter(|e| e.id == id || e.title.starts_with("Toki test")).map(|e| (e.title, e.id == id)).collect();
+            if left.len() != 2 {
+                return Err(format!("{} times left after the third and on were put away: {left:?}; before, same identifier: {ids:?}", left.len()));
+            }
+            h.remove_event(&id, start, true)?;
+            let left = h.events(a, b, &[]).into_iter().filter(|e| e.id == id).count();
+            m.lock().unwrap().retain(|(i, _)| *i != id);
+            (left == 0).then_some("four times, one changed alone, the third on put away, then all".into()).ok_or(format!("{left} left after all were put away"))
+        }));
+        check(say, "weekly event", r);
+    }
+    if let Some(list) = list {
+        let draft = ReminderDraft { list, title: "Toki test".into(), due: Some(Due { year: day.year, month: day.month, day: day.day, time: None }), repeat: None, priority: 0, notes: String::new() };
+        let m = made_r.clone();
+        let d = draft.clone();
+        let r = ask(Box::new(move |h| {
+            let id = h.save_reminder(None, None, d)?;
+            m.lock().unwrap().push(id.clone());
+            let r = h.reminders(&[]).into_iter().find(|r| r.id == id).ok_or("not found after making")?;
+            (r.title == "Toki test" && r.due == Some(Due { year: day.year, month: day.month, day: day.day, time: None }) && !r.done).then_some("as written".into()).ok_or("read back other".into())
+        }));
+        check(say, "reminder made", r);
+        let m = made_r.clone();
+        let r = ask(Box::new(move |h| {
+            let id = m.lock().unwrap().first().cloned().ok_or("none made")?;
+            let mut now = draft.clone();
+            now.set_time(Some(9 * 60 + 30));
+            now.priority = 1;
+            now.notes = "a note".into();
+            now.repeat = Some((Every::Month, 1));
+            let id2 = h.save_reminder(Some(id.clone()), Some(draft), now)?;
+            let r = h.reminders(&[]).into_iter().find(|r| r.id == id2).ok_or("not found after changing")?;
+            let alarms = h.reminder(&id2).ok().and_then(|r| unsafe { r.alarms() }).map_or(0, |a| a.count());
+            (r.due.and_then(|d| d.time) == Some((9, 30)) && r.priority == 1 && r.notes.as_deref() == Some("a note") && r.repeats == Some((Every::Month, 1)) && alarms == 1 && id2 == id).then_some("time with one alarm, priority, note and repeat, same identifier".into()).ok_or(format!("read back other: time {:?} priority {} repeats {:?} alarms {alarms}", r.due.and_then(|d| d.time), r.priority, r.repeats))
+        }));
+        check(say, "reminder changed", r);
+        let m = made_r.clone();
+        let r = ask(Box::new(move |h| {
+            let id = m.lock().unwrap().remove(0);
+            h.remove_reminder(&id)?;
+            (!h.reminders(&[]).iter().any(|r| r.id == id)).then_some("gone".into()).ok_or("still there".into())
+        }));
+        check(say, "reminder put away", r);
+    }
+    // Whatever a failed step left behind, by its own identifier.
+    let (events, reminders) = (std::mem::take(&mut *made.lock().unwrap()), std::mem::take(&mut *made_r.lock().unwrap()));
+    let left = events.len() + reminders.len();
+    let cleared = futures::executor::block_on(store.ask(move |h| events.iter().filter(|(id, start)| h.remove_event(id, *start, true).is_ok()).count() + reminders.iter().filter(|id| h.remove_reminder(id).is_ok()).count())).unwrap_or(0);
+    say(format!("left behind by a failed step: {left}, put away {cleared}"));
+}
+
+/// For a script: every write the sidebar makes to a calendar and a list
+/// themselves, tried on ones of the script's own named "Toki test", each
+/// found by the identifier its making gave back and put away at the end
+/// whatever happened. A calendar is followed at a public address of
+/// holidays, and no one is shared with. A line a step; nothing of the
+/// person's own is read out or written.
+fn source_writes(store: &Store, say: &mut impl FnMut(String)) {
+    const FOLLOWED: &str = "https://calendar.google.com/calendar/ical/en.australian%23holiday%40group.v.calendar.google.com/public/basic.ics";
+    let made = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let ask = |f: Box<dyn FnOnce(&Held) -> Result<String, String> + Send>| futures::executor::block_on(store.ask(f)).unwrap_or_else(|_| Err("no answer".into()));
+    let check = |say: &mut dyn FnMut(String), step: &str, held: Result<String, String>| say(format!("{step}: {}", match held { Ok(s) => format!("ok {s}"), Err(e) => format!("FAILED {e}") }));
+    for kind in [Kind::Events, Kind::Reminders] {
+        let m = made.clone();
+        let r = ask(Box::new(move |h| {
+            let (account, _) = h.accounts(kind).into_iter().next().ok_or("no account to make one in")?;
+            let id = h.new_source(kind, &account, "Toki test", [1., 0.231, 0.188])?;
+            m.lock().unwrap().push(id.clone());
+            let s = h.sources(kind).into_iter().find(|s| s.id == id).ok_or("not found after making")?;
+            (s.title == "Toki test" && s.account_id == account).then_some("as written".into()).ok_or("read back other".into())
+        }));
+        check(say, &format!("{kind:?}: made"), r);
+        let m = made.clone();
+        let r = ask(Box::new(move |h| {
+            let id = m.lock().unwrap().last().cloned().ok_or("none made")?;
+            let notes = (kind == Kind::Events).then(|| "a note".to_string());
+            h.change_source(&id, SourceChange { title: Some("Toki test 2".into()), color: Some([0., 0.478, 1.]), notes: notes.clone(), ..Default::default() })?;
+            let s = h.sources(kind).into_iter().find(|s| s.id == id).ok_or("not found after changing")?;
+            let blue = (s.color[2] - 1.).abs() < 0.05 && s.color[0] < 0.1;
+            (s.title == "Toki test 2" && blue && (kind == Kind::Reminders || s.notes == notes)).then_some("name, color and notes changed".into()).ok_or(format!("read back other: name kept {}, blue {blue}, notes {}", s.title == "Toki test", s.notes.is_some()))
+        }));
+        check(say, &format!("{kind:?}: changed"), r);
+        let m = made.clone();
+        let r = ask(Box::new(move |h| {
+            let id = m.lock().unwrap().pop().ok_or("none made")?;
+            h.remove_source(&id)?;
+            (!h.sources(kind).iter().any(|s| s.id == id)).then_some("gone".into()).ok_or("still there".into())
+        }));
+        check(say, &format!("{kind:?}: put away"), r);
+    }
+    let m = made.clone();
+    let r = ask(Box::new(move |h| {
+        let id = h.subscribe(FOLLOWED, "Toki test", [0.8, 0.341, 0.882])?;
+        m.lock().unwrap().push(id.clone());
+        let s = h.sources(Kind::Events).into_iter().find(|s| s.id == id).ok_or("not found after following")?;
+        (s.subscribed && s.url.as_deref() == Some(FOLLOWED) && !s.writable).then_some("followed, its address kept, read only".into()).ok_or(format!("read back other: subscribed {} address {} writable {}", s.subscribed, s.url.is_some(), s.writable))
+    }));
+    check(say, "followed", r);
+    // The system reads it in a moment.
+    std::thread::sleep(Duration::from_secs(8));
+    let m = made.clone();
+    let r = ask(Box::new(move |h| {
+        let id = m.lock().unwrap().last().cloned().ok_or("none followed")?;
+        let now = super::now();
+        let n = h.events(now - 400. * 86400., now + 400. * 86400., &[]).iter().filter(|e| e.source == id).count();
+        Ok(format!("{n} events read from it"))
+    }));
+    check(say, "followed, read", r);
+    let m = made.clone();
+    let r = ask(Box::new(move |h| {
+        let id = m.lock().unwrap().pop().ok_or("none followed")?;
+        h.remove_source(&id)?;
+        (!h.sources(Kind::Events).iter().any(|s| s.id == id)).then_some("no longer followed".into()).ok_or("still there".into())
+    }));
+    check(say, "unsubscribed", r);
+    let left = std::mem::take(&mut *made.lock().unwrap());
+    let n = left.len();
+    let cleared = futures::executor::block_on(store.ask(move |h| left.iter().filter(|id| h.remove_source(id).is_ok()).count())).unwrap_or(0);
+    say(format!("left behind by a failed step: {n}, put away {cleared}"));
 }

@@ -8,7 +8,7 @@ const TODAY: Day = Day::new(2026, 12, 20);
 
 fn event(id: &str, from: (Day, u16), to: (Day, u16), all_day: bool) -> Event {
     let at = |(day, minute)| Moment { day, minute };
-    Event { id: id.into(), source: "a".into(), title: id.into(), location: None, notes: None, url: None, all_day, start: 0., end: 0., from: at(from), to: at(to), repeats: None, canceled: false, on_map: false }
+    Event { id: id.into(), source: "a".into(), title: id.into(), location: None, notes: None, url: None, all_day, start: 0., end: 0., from: at(from), to: at(to), repeats: None, canceled: false, on_map: false, alert: None, fixed: false }
 }
 
 fn reminder(id: &str, due: Option<(Day, Option<(u8, u8)>)>, repeats: Option<(Every, u32)>) -> Reminder {

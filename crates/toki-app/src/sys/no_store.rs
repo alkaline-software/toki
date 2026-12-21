@@ -52,3 +52,25 @@ impl Held {
         Err("not on this system".into())
     }
 }
+
+impl Held {
+    pub fn accounts(&self, _kind: Kind) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    pub fn new_source(&self, _kind: Kind, _account: &str, _title: &str, _color: [f32; 3]) -> Result<String, String> {
+        Err("not on this system".into())
+    }
+
+    pub fn subscribe(&self, _url: &str, _title: &str, _color: [f32; 3]) -> Result<String, String> {
+        Err("not on this system".into())
+    }
+
+    pub fn change_source(&self, _id: &str, _change: toki_core::agenda::SourceChange) -> Result<(), String> {
+        Err("not on this system".into())
+    }
+
+    pub fn remove_source(&self, _id: &str) -> Result<(), String> {
+        Err("not on this system".into())
+    }
+}

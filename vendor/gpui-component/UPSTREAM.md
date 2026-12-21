@@ -349,6 +349,8 @@ upstream revision finds them.
 
 67. `crates/ui/src/input/search.rs` (`SearchPanel::render`): the panel keeps one animation id from its opening to the end of its close (`search-panel-{opened}`), and its close is drawn off `SearchSession::closed_at`; the replace row's turn is drawn off `replace_turn`'s time on a box with no id; the frames for both are asked for in `render`. Keyed on the way it went, the panel's id changed as it began to close, every element in it had a new one and lost its state, and a chevron turned in the session played its turn again as the panel went. Marked `(Studio addition.)`.
 
+68. `crates/ui/src/tooltip.rs` (`render_tooltip`, `lifted`, `Tooltip::render`) and `crates/base/src/tooltip.rs` (`TooltipTransition::Leave`, `TooltipOverlay::let_go`, `LEAVE_DURATION`): a tooltip's shadow is laid under its card by the renderer, and on the way in the card is solid before the shadow comes; it goes by fading where it stood over 120 ms, its shadow first, where upstream's went from one frame to the next. gpui adds up the alpha of what it lays on something half clear, so in a window that lets what is under it through, a card half there over its own shadow came out darker than the page and turned light only at its end. Marked `(Studio addition.)`.
+
 ## Updating
 
 Check out the new upstream revision, copy the four crates over these, re-apply

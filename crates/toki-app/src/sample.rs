@@ -9,15 +9,31 @@ use toki_core::day::Day;
 use crate::toki::Toki;
 
 pub fn fill(toki: &mut Toki) {
-    let source = |id: &str, title: &str, color: [f32; 3]| Source { id: id.into(), title: title.into(), color, writable: true, account: if matches!(id, "holidays" | "trips") { "Google" } else { "iCloud" }.into() };
+    let source = |id: &str, title: &str, color: [f32; 3]| Source { id: id.into(), title: title.into(), color, writable: true, account: if matches!(id, "holidays" | "trips") { "Google" } else { "iCloud" }.into(), account_id: if matches!(id, "holidays" | "trips") { "google" } else { "icloud" }.into(), can_share: !matches!(id, "holidays" | "trips"), ..Default::default() };
     toki.calendars = vec![source("work", "Work", [0.16, 0.5, 0.96]), source("home", "Home", [0.2, 0.78, 0.35]), source("trips", "Trips", [0.95, 0.6, 0.07]), source("holidays", "Holidays", [0.69, 0.32, 0.87])];
+    // One followed at an address, one shared by the person, one shared
+    // with them.
+    if let Some(h) = toki.calendars.iter_mut().find(|s| s.id == "holidays") {
+        (h.subscribed, h.writable, h.url, h.account, h.account_id) = (true, false, Some("https://calendars.example.com/holidays.ics".into()), "Subscriptions".into(), "subscribed".into());
+    }
+    if let Some(h) = toki.calendars.iter_mut().find(|s| s.id == "home") {
+        h.can_publish = true;
+        h.notes = Some("The family's days.".into());
+        h.sharees = vec![
+            toki_core::agenda::Sharee { name: Some("Ana Ruiz".into()), address: "ana@example.com".into(), edits: true, status: toki_core::agenda::Answer::Accepted },
+            toki_core::agenda::Sharee { name: None, address: "ben@example.com".into(), edits: false, status: toki_core::agenda::Answer::Waiting },
+        ];
+    }
+    if let Some(h) = toki.calendars.iter_mut().find(|s| s.id == "trips") {
+        (h.owner, h.can_share) = (Some("Sam Lee".into()), false);
+    }
     toki.lists = vec![source("errands", "Errands", [1., 0.23, 0.19]), source("bills", "Bills", [0.35, 0.34, 0.84]), source("garden", "Garden", [1., 0.8, 0.])];
     (toki.events_access, toki.reminders_access) = (Access::Given, Access::Given);
     let today = toki.today;
     let event = |source: &str, title: &str, from: (i32, u16), to: (i32, u16), all_day: bool| {
         let at = |(days, minute): (i32, u16)| Moment { day: today.plus(days), minute };
         let seconds = |(days, minute): (i32, u16)| f64::from(today.plus(days).number()) * 86400. + f64::from(minute) * 60.;
-        Event { id: title.into(), source: source.into(), title: title.into(), location: None, notes: None, url: None, all_day, start: seconds(from), end: seconds(to), from: at(from), to: at(to), repeats: None, canceled: false, on_map: false }
+        Event { id: title.into(), source: source.into(), title: title.into(), location: None, notes: None, url: None, all_day, start: seconds(from), end: seconds(to), from: at(from), to: at(to), repeats: None, canceled: false, on_map: false, alert: None, fixed: false }
     };
     let mut plan = event("work", "Planning the spring release with the whole team", (0, 600), (0, 690), false);
     plan.location = Some("Room 4, or https://meet.example.com/abc-defg".into());
@@ -105,7 +121,7 @@ pub fn hard(toki: &mut Toki) {
     add("🐱 猫三联疫苗", Due { time: Some((22, 30)), ..day(805) }, Some((Every::Year, 3)), Some("有效期3年"));
     add("Take the long medicine whose name nobody at the pharmacy has ever managed to say out loud twice in a row", Due { time: Some((23, 59)), ..day(0) }, Some((Every::Day, 1)), None);
     add("", day(-1), Some((Every::Day, 1)), None);
-    toki.calendars.extend((0..14).map(|n| Source { id: format!("many-{n}"), title: if n == 3 { "A calendar somebody gave a whole sentence for its name".into() } else { format!("Team {n}") }, color: [n as f32 / 14., 0.5, 1. - n as f32 / 14.], writable: true, account: "Exchange – pingu@example.com".into() }));
+    toki.calendars.extend((0..14).map(|n| Source { id: format!("many-{n}"), title: if n == 3 { "A calendar somebody gave a whole sentence for its name".into() } else { format!("Team {n}") }, color: [n as f32 / 14., 0.5, 1. - n as f32 / 14.], writable: true, account: "Exchange – pingu@example.com".into(), account_id: "exchange".into(), ..Default::default() }));
 }
 
 /// So many of each, for a measure of a busy day.

@@ -76,15 +76,20 @@ pub struct Toki {
     // -- what the system holds
     /// None in a copy that has no calendar to ask: a bare executable, or a
     /// script's with made-up days.
-    store: Option<Store>,
+    pub(crate) store: Option<Store>,
+    /// The calendar and the list something new goes in, as the system
+    /// says.
+    pub(crate) defaults: (Option<String>, Option<String>),
     pub(crate) events_access: Access,
     pub(crate) reminders_access: Access,
     pub(crate) calendars: Vec<Source>,
     pub(crate) lists: Vec<Source>,
+    /// The accounts a new calendar and a new list may be made in.
+    pub(crate) accounts: (Vec<(String, String)>, Vec<(String, String)>),
     pub(crate) events: Vec<Event>,
     pub(crate) reminders: Vec<Reminder>,
     /// The days whose events are here.
-    read: Option<(Day, Day)>,
+    pub(crate) read: Option<(Day, Day)>,
     /// For a script: refused as a person refuses.
     denied: bool,
     /// A read is under way, and what was asked for since: the events
@@ -116,11 +121,31 @@ pub struct Toki {
     /// stands over a read that comes meanwhile.
     telling: Vec<String>,
     pub(crate) left: HashMap<String, Left>,
+    /// Events that have left the day chosen, for the moment their rows go.
+    pub(crate) left_events: HashMap<String, (Event, Instant)>,
     pub(crate) came_in: HashMap<String, Instant>,
-    /// The ticks to take back, the last last, and those taken back.
-    undo: Vec<(String, bool)>,
-    redo: Vec<(String, bool)>,
+    /// What was written to take back, the last last, and what was taken
+    /// back; a write under way, and the draft of what it puts away.
+    pub(crate) undo: Vec<crate::edit::Op>,
+    pub(crate) redo: Vec<crate::edit::Op>,
+    pub(crate) writing: bool,
+    pub(crate) gone_draft: Option<crate::edit::Draft>,
+    /// Made on made-up days, for their names.
+    pub(crate) made: usize,
+    /// What a menu of the calendar's is on.
+    pub(crate) menu_on: Option<crate::edit::MenuOn>,
+    /// The details are the editor: a press on the calendar leaves them.
+    pub(crate) detail_editing: bool,
+    /// The main window (`shell.rs`).
+    pub(crate) main: crate::shell::Main,
+    /// The place in the main window the details or the editor about to
+    /// open hang beside, where a key alone would find the card's row; and
+    /// the place a menu of the main window's was opened on.
+    pub(crate) main_anchor: Option<String>,
+    pub(crate) menu_place: Option<String>,
     pub(crate) notice: Option<(SharedString, Cell<Said>)>,
+    /// The notice says what was done, not what went wrong.
+    pub(crate) notice_quiet: bool,
     /// How far the wheel has gone toward the next month.
     pub(crate) wheel: f32,
     pub(crate) wheel_at: Option<Instant>,
@@ -177,6 +202,13 @@ pub struct Toki {
     pub(crate) at_login: bool,
     pub(crate) login_said: Option<String>,
     pub(crate) login_said_at: Cell<Said>,
+    /// The name's field in General, while the settings are open.
+    pub(crate) name_input: Option<Entity<gpui_component::input::InputState>>,
+    /// The person, as the studio keeps them for every app (`avatar.rs`).
+    pub(crate) you: toki_core::you::You,
+    /// Why the picture chosen could not be used, for a while.
+    pub(crate) avatar_said: Option<String>,
+    pub(crate) avatar_said_at: Cell<Said>,
     pub(crate) update: UpdateRow,
 }
 
@@ -253,6 +285,7 @@ impl Toki {
             store,
             calendars: Vec::new(),
             lists: Vec::new(),
+            accounts: Default::default(),
             events: Vec::new(),
             reminders: Vec::new(),
             read: None,
@@ -273,10 +306,21 @@ impl Toki {
             flips: HashMap::new(),
             telling: Vec::new(),
             left: HashMap::new(),
+            left_events: HashMap::new(),
             came_in: HashMap::new(),
+            defaults: (None, None),
             undo: Vec::new(),
             redo: Vec::new(),
+            writing: false,
+            gone_draft: None,
+            made: 0,
+            menu_on: None,
+            detail_editing: false,
+            main: crate::shell::Main::new(today, cx),
+            main_anchor: None,
+            menu_place: None,
             notice: None,
+            notice_quiet: false,
             wheel: 0.,
             wheel_at: None,
             wheel_steps: 0,
@@ -316,8 +360,14 @@ impl Toki {
             at_login: false,
             login_said: None,
             login_said_at: Default::default(),
+            name_input: None,
+            you: toki_core::you::read(),
+            avatar_said: None,
+            avatar_said_at: Default::default(),
             update: UpdateRow::default(),
         };
+        toki.adopt_you();
+        toki.you = toki_core::you::read();
         toki.set_font(cx);
         toki.fetch_chosen(cx);
         toki.arrange();
@@ -342,8 +392,10 @@ impl Toki {
             return;
         }
         self.reading = true;
-        // The months beside it too, so one step has its days at once.
-        let (from, to) = (month_from(self.month, -1).plus(-7), month_from(self.month, 2).plus(14));
+        // The months beside it too, so one step has its days at once; and
+        // the main window's, which goes its own way.
+        let (low, high) = if self.main.window.is_some() { (self.month.min(month_from(self.main.day, 0)), self.month.max(month_from(self.main.day, 0))) } else { (self.month, self.month) };
+        let (from, to) = (month_from(low, -1).plus(-7), month_from(high, 2).plus(14));
         let (start, end) = (crate::sys::begins(from), crate::sys::begins(to));
         self.events_access = access(Kind::Events);
         self.reminders_access = access(Kind::Reminders);
@@ -354,7 +406,8 @@ impl Toki {
             let rest = all.then(|| {
                 let calendars = if events { s.sources(Kind::Events) } else { Vec::new() };
                 let lists = if reminders { s.sources(Kind::Reminders) } else { Vec::new() };
-                (calendars, lists, if reminders { s.reminders(&no_lists) } else { Vec::new() })
+                let accounts = (if events { s.accounts(Kind::Events) } else { Vec::new() }, if reminders { s.accounts(Kind::Reminders) } else { Vec::new() });
+                (calendars, lists, if reminders { s.reminders(&no_lists) } else { Vec::new() }, s.defaults(), accounts)
             });
             (happens, rest)
         });
@@ -363,10 +416,11 @@ impl Toki {
             let _ = this.update(cx, |this, cx| {
                 this.reading = false;
                 if let Ok((events, rest)) = found {
-                    this.events = events;
+                    let before = std::mem::replace(&mut this.events, events);
+                    this.fold_events(&before, cx);
                     this.read = Some((from, to));
-                    if let Some((calendars, lists, reminders)) = rest {
-                        (this.calendars, this.lists) = (calendars, lists);
+                    if let Some((calendars, lists, reminders, defaults, accounts)) = rest {
+                        (this.calendars, this.lists, this.defaults, this.accounts) = (calendars, lists, defaults, accounts);
                         this.take_reminders(reminders, cx);
                     }
                     this.arrange();
@@ -404,6 +458,34 @@ impl Toki {
         }
         self.reminders = now;
         self.flips.retain(|id, _| self.telling.contains(id));
+    }
+
+    /// The events of the day chosen as they are now, against `before`: one
+    /// gone shrinks away where it stood, and a new one grows in.
+    pub(crate) fn fold_events(&mut self, before: &[Event], cx: &mut Context<Self>) {
+        if !self.is_open() || before.is_empty() {
+            return;
+        }
+        let day = self.chosen;
+        let keys = |all: &[Event]| all.iter().filter(|e| e.is_on(day)).map(event_key).collect::<HashSet<_>>();
+        let (were, are) = (keys(before), keys(&self.events));
+        if were == are {
+            return;
+        }
+        let at = Instant::now();
+        for e in before.iter().filter(|e| e.is_on(day) && !are.contains(&event_key(e))) {
+            self.left_events.insert(event_key(e), (e.clone(), at));
+        }
+        self.came_in.extend(are.difference(&were).map(|k| (k.clone(), at)));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FOLD_ANIM + Duration::from_millis(20)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.left_events.retain(|_, (_, at)| at.elapsed() < FOLD_ANIM);
+                this.came_in.retain(|_, at| at.elapsed() < FOLD_ANIM);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The month's squares made again, from the days and what they hold.
@@ -559,25 +641,11 @@ impl Toki {
     /// A reminder ticked off, or its tick taken back.
     pub(crate) fn tick(&mut self, id: String, done: bool, cx: &mut Context<Self>) {
         self.redo.clear();
-        self.undo.push((id.clone(), done));
+        self.undo.push(crate::edit::Op::Tick(id.clone(), done));
         self.complete(id, done, cx);
     }
 
-    pub(crate) fn undo_tick(&mut self, cx: &mut Context<Self>) {
-        if let Some((id, done)) = self.undo.pop() {
-            self.redo.push((id.clone(), done));
-            self.complete(id, !done, cx);
-        }
-    }
-
-    pub(crate) fn redo_tick(&mut self, cx: &mut Context<Self>) {
-        if let Some((id, done)) = self.redo.pop() {
-            self.undo.push((id.clone(), done));
-            self.complete(id, done, cx);
-        }
-    }
-
-    fn complete(&mut self, id: String, done: bool, cx: &mut Context<Self>) {
+    pub(crate) fn complete(&mut self, id: String, done: bool, cx: &mut Context<Self>) {
         self.flips.insert(id.clone(), done);
         self.telling.push(id.clone());
         cx.notify();
@@ -605,8 +673,9 @@ impl Toki {
                 this.told(&id);
                 if let Ok(Err(why)) = said {
                     this.flips.remove(&id);
-                    this.undo.retain(|(i, _)| *i != id);
-                    this.redo.retain(|(i, _)| *i != id);
+                    this.undo.retain(|op| !matches!(op, crate::edit::Op::Tick(i, _) if *i == id));
+                    this.redo.retain(|op| !matches!(op, crate::edit::Op::Tick(i, _) if *i == id));
+                    this.notice_quiet = false;
                     this.notice = Some((tf("The reminder could not be changed: {why}", &[("why", &why)]).into(), Cell::default()));
                     cx.notify();
                 }
@@ -678,6 +747,11 @@ impl Toki {
         const COMMAND: u64 = 1 << 20;
         let item = |key: &str, title: &str, icon: &str, char: &str| ItemLine::Item { key: key.into(), title: t(title).into(), icon: crate::assets::bytes(icon), keys: (char.into(), if char.is_empty() { 0 } else { COMMAND }) };
         crate::sys::set_menu_bar_lines(vec![
+            item("open", crate::i18n::phrase("Open Toki"), "icons/app-window.svg", ""),
+            ItemLine::Gap,
+            item("new-event", crate::i18n::phrase("New Event"), "icons/calendar-plus.svg", ""),
+            item("new-reminder", crate::i18n::phrase("New Reminder"), "icons/circle-plus.svg", ""),
+            ItemLine::Gap,
             item("settings", crate::i18n::phrase("Settings…"), "icons/settings.svg", ","),
             ItemLine::Gap,
             ItemLine::Item { key: "update".into(), title: update, icon: crate::assets::bytes(if self.update.found.is_some() { "icons/download.svg" } else { "icons/refresh.svg" }), keys: (String::new(), 0) },
@@ -691,6 +765,26 @@ impl Toki {
     pub(crate) fn menu_pick(&mut self, key: &str, cx: &mut Context<Self>) {
         match key {
             "quit" => cx.quit(),
+            "open" => {
+                self.close(cx);
+                self.open_main(cx);
+            }
+            // The calendar, and once it is drawn, the editor beside today.
+            "new-event" | "new-reminder" => {
+                let reminder = key == "new-reminder";
+                if !self.is_open() {
+                    self.open(cx);
+                }
+                self.tab = if reminder { "reminders" } else { "calendar" };
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(350)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        let day = this.chosen;
+                        this.begin_new(reminder, day, cx);
+                    });
+                })
+                .detach();
+            }
             "settings" => self.open_settings(None, cx),
             "about" => self.open_settings(Some("about"), cx),
             "update" => {
@@ -705,6 +799,7 @@ impl Toki {
 
     /// The settings shown, on `section` or where they were left.
     pub fn open_settings(&mut self, section: Option<&'static str>, cx: &mut Context<Self>) {
+        self.read_you(cx);
         if let Some(s) = section.filter(|s| *s != self.settings_section) {
             self.settings_section = s;
             self.settings_scroll.set_offset(point(px(0.), px(0.)));
@@ -719,13 +814,13 @@ impl Toki {
     pub fn settings_closed(&mut self, cx: &mut Context<Self>) {
         self.settings = None;
         self.settings_focus = None;
+        self.name_input = None;
         self.faces.shut();
         self.ground.set(None);
         if std::mem::take(&mut self.looking) {
             self.close(cx);
         }
         self.menus.close(cx);
-        crate::sys::in_dock(false);
     }
 
     /// The day's check for a newer version, at launch and each time the
@@ -849,14 +944,39 @@ impl Toki {
     // -- probes ------------------------------------------------------------------
 
     fn press(&mut self, at: &str, detail: bool, cx: &mut Context<Self>) {
+        self.press_with(at, detail, MouseButton::Left, cx);
+    }
+
+    /// The pointer brought to a place in the calendar and left there, in
+    /// points from the card's top left: `hover=346,28`.
+    /// The main window, when it is what a probe looks at (`TOKI_MAIN`): a
+    /// press or the pointer goes to it, in points from its top left.
+    fn probed_main(&self) -> Option<AnyWindowHandle> {
+        self.main.window.filter(|_| std::env::var_os("TOKI_MAIN").is_some()).map(Into::into)
+    }
+
+    fn hover(&mut self, at: &str, cx: &mut Context<Self>) {
+        use crate::bubble::{ARROW_H, SHADE};
+        let n: Vec<f32> = at.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        let main = self.probed_main();
+        let (Some(handle), [x, y]) = (self.settings.or(main).or(self.window.map(Into::into)), &n[..]) else { return };
+        let (dx, dy) = if self.settings.is_some() || main.is_some() { (0., 0.) } else { (SHADE, ARROW_H) };
+        let position = point(px(x + dx), px(y + dy));
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }), cx));
+        });
+    }
+
+    fn press_with(&mut self, at: &str, detail: bool, button: MouseButton, cx: &mut Context<Self>) {
         use crate::bubble::{ARROW_H, SHADE};
         let n: Vec<f32> = at.split(',').filter_map(|p| p.trim().parse().ok()).collect();
         let beside = self.detail.as_ref().and_then(|d| d.window).filter(|_| detail).map(Into::into);
-        let (Some(handle), [x, y, rest @ ..]) = (beside.or(self.settings).or(self.window.map(Into::into)), &n[..]) else { return };
-        let (dx, dy) = if detail { (SHADE, SHADE) } else if self.settings.is_some() { (0., 0.) } else { (SHADE, ARROW_H) };
+        let main = self.probed_main().filter(|_| !detail);
+        let (Some(handle), [x, y, rest @ ..]) = (beside.or(self.settings).or(main).or(self.window.map(Into::into)), &n[..]) else { return };
+        let (dx, dy) = if detail { (SHADE, SHADE) } else if self.settings.is_some() || main.is_some() { (0., 0.) } else { (SHADE, ARROW_H) };
         let place = |x: f32, y: f32| point(px(x + dx), px(y + dy));
         let (from, to) = (place(*x, *y), if let [x, y] = rest { place(*x, *y) } else { place(*x, *y) });
-        let (button, modifiers, click_count) = (MouseButton::Left, Modifiers::default(), 1);
+        let (modifiers, click_count) = (Modifiers::default(), 1);
         cx.spawn(async move |_, cx| {
             let events = [
                 PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }),
@@ -968,6 +1088,11 @@ impl Toki {
                 "press" => self.press(value, false, cx),
                 // The same in a row's details, from that card's top left.
                 "pressdetail" => self.press(value, true, cx),
+                // The same with the right button: `rightpress=300,470`.
+                "rightpress" => self.press_with(value, false, MouseButton::Right, cx),
+                "rightpressdetail" => self.press_with(value, true, MouseButton::Right, cx),
+                // The pointer brought there and left: `hover=346,28`.
+                "hover" => self.hover(value, cx),
                 // The details take the keyboard, as a press in them does.
                 "keydetail" => {
                     if let Some(w) = self.detail.as_ref().and_then(|d| d.window) {
@@ -983,6 +1108,14 @@ impl Toki {
                 // A key pressed in the calendar: `key=cmd-t`.
                 "key" => {
                     if let (Some(w), Ok(key)) = (self.window.map(AnyWindowHandle::from), Keystroke::parse(value)) {
+                        cx.defer(move |cx| {
+                            let _ = w.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx));
+                        });
+                    }
+                }
+                // A key pressed in the details, the editor: `keyeditor=escape`.
+                "keyeditor" => {
+                    if let (Some(w), Ok(key)) = (self.detail.as_ref().and_then(|d| d.window).map(AnyWindowHandle::from), Keystroke::parse(value)) {
                         cx.defer(move |cx| {
                             let _ = w.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx));
                         });
@@ -1015,7 +1148,138 @@ impl Toki {
                         self.tick(id, !done, cx);
                     }
                 }
-                "undo" => self.undo_tick(cx),
+                "undo" => self.undo(cx),
+                "redo" => self.redo(cx),
+                // Something new on the day chosen, in the editor:
+                // `new=event`, `new=reminder`.
+                "new" => self.begin_new(value == "reminder", self.chosen, cx),
+                // The editor on the row at this place, from 0.
+                "edit" => {
+                    if let Some(key) = self.nth_row(value.parse().unwrap_or(0)) {
+                        self.begin_edit(key, cx);
+                    }
+                }
+                // The row at this place put away, as its menu does.
+                "delete" => {
+                    if let Some(key) = self.nth_row(value.parse().unwrap_or(0)) {
+                        self.ask_delete(key, cx);
+                    }
+                }
+                // The menu of the row at this place, and a line of it chosen:
+                // `rowmenu=0`, `pick=copy`.
+                "rowmenu" => {
+                    if let Some(key) = self.nth_row(value.parse().unwrap_or(0)) {
+                        self.row_menu(key, point(px(200.), px(300.)), cx);
+                    }
+                }
+                "daymenu" => self.day_menu(self.chosen, point(px(120.), px(200.)), cx),
+                "pick" => self.card_pick(value, cx),
+                // The main window: `view=week`, `goto=2026-12-24`, `mainstep=1`,
+                // `panel`, `sidebar`, `list=today`, `thing=<n>` (the details of
+                // the nth thing of the day chosen, beside its place).
+                "view" => self.main_show(match value { "week" => "week", "day" => "day", "reminders" => "reminders", _ => "month" }, cx),
+                "goto" => {
+                    let parts: Vec<i32> = value.split('-').filter_map(|p| p.parse().ok()).collect();
+                    if let [y, m, d] = parts[..] {
+                        self.main_choose(Day::new(y, m as u8, d as u8), cx);
+                    }
+                }
+                "mainstep" => self.main_step(value.parse().unwrap_or(1), cx),
+                "panel" => self.toggle_panel(cx),
+                // Something new from the main window, as its button makes it.
+                "mainnew" => self.main_new(value == "reminder", None, cx),
+                "sidebar" => self.toggle_sidebar(cx),
+                // The strip's Calendar or Reminders, as a press chooses it.
+                "mode" => self.main_mode(value == "reminders", cx),
+                // An account's group in the sidebar folded or opened
+                // (`cal:<account>`, `list:<account>`).
+                "fold" => self.toggle_fold(value, cx),
+                // A right click's menu on a sidebar's card, or on a
+                // calendar's row (`cal=<n>`) or a list's (`list=<key>`).
+                "cardmenu" => self.card_menu(if value == "lists" { "lists" } else { "calendars" }, point(px(120.), px(560.)), cx),
+                "sidemenu" => {
+                    let at = point(px(120.), px(560.));
+                    if let Some(n) = value.strip_prefix("cal=").and_then(|n| n.parse::<usize>().ok()) {
+                        if let Some(id) = self.calendars.get(n).map(|s| s.id.clone()) {
+                            self.source_menu(true, id, at, cx);
+                        }
+                    } else if let Some(key) = value.strip_prefix("list=") {
+                        self.source_menu(false, key.to_string(), at, cx);
+                    }
+                }
+                "dayandweek" => self.set_day_and_week(value != "off", cx),
+                // A calendar's (`cal=<n>`) or a list's (`list=<key>`) own:
+                // `info=` its info beside it, `choose=` it chosen as a press
+                // does, `rename=` its name made a field, `renameto=<name>`
+                // that field written and left. `newsource=calendar`, `list`
+                // or `subscribe` opens the card that makes one.
+                "info" | "choose" | "rename" => {
+                    let found = if let Some(n) = value.strip_prefix("cal=").and_then(|n| n.parse::<usize>().ok()) { self.calendars.get(n).map(|s| (true, s.id.clone())) } else { value.strip_prefix("list=").map(|k| (false, k.to_string())) };
+                    if let Some((events, id)) = found {
+                        match name {
+                            "info" => self.open_info(events, &id, None, crate::info::InfoFocus::Name, cx),
+                            "choose" if events => self.main.calendar = Some(id),
+                            "choose" => self.main.list = id,
+                            _ => self.begin_rename(events, id, cx),
+                        }
+                    }
+                }
+                "renameto" => {
+                    if let (Some(r), Some(w)) = (self.main.renaming.as_ref(), self.main.window) {
+                        let (input, text) = (r.input.clone(), value.to_string());
+                        let me = cx.entity().downgrade();
+                        cx.defer(move |cx| {
+                            let _ = w.update(cx, |_, window, cx| input.update(cx, |s, cx| s.set_value(text, window, cx)));
+                            let _ = me.update(cx, |m, cx| m.end_rename(true, cx));
+                        });
+                    }
+                }
+                "newsource" => match value {
+                    "list" => self.open_new_source(false, None, false, "main:head-lists".into(), cx),
+                    "subscribe" => self.open_new_source(true, None, true, "main:head-calendars".into(), cx),
+                    _ => self.open_new_source(true, None, false, "main:head-calendars".into(), cx),
+                },
+                "groupmenu" => self.group_menu(value.starts_with("cal"), value.split_once(':').map_or(String::new(), |(_, a)| a.to_string()), format!("main:group-{value}"), point(px(120.), px(560.)), cx),
+                // The calendars and the lists as they are now, a line each.
+                "sources" => {
+                    for s in self.calendars.iter().chain(&self.lists) {
+                        eprintln!("toki: source {:?} in {:?} color {:?} subscribed {} url {:?} sharees {:?} public {} owner {:?} chosen {}", s.title, s.account, s.color.map(|c| (c * 100.).round() / 100.), s.subscribed, s.url, s.sharees.iter().map(|p| (p.address.as_str(), p.edits)).collect::<Vec<_>>(), s.public, s.owner, self.main.calendar.as_deref() == Some(s.id.as_str()) || self.main.list == s.id);
+                    }
+                }
+                "list" => {
+                    self.main.list = value.to_string();
+                    self.main_show("reminders", cx);
+                }
+                "thing" => {
+                    let day = self.main.day;
+                    if let Some(key) = toki_core::agenda::on_day(&self.events, &self.reminders, day).get(value.parse().unwrap_or(0)).map(|i| match i {
+                        toki_core::agenda::Item::Event(e) => event_key(e),
+                        toki_core::agenda::Item::Reminder(r) => row_key(r),
+                    }) {
+                        let place = format!("main:panel-{key}");
+                        self.main_open(key, place, cx);
+                    }
+                }
+                // The editor's fields as a person fills them: `type=Lunch`
+                // names it, `save` writes it.
+                "type" | "save" | "cancel" | "allday" | "place" | "starts" | "ends" | "repeat" | "alert" | "days" | "focus" | "address" | "person" | "color" | "view-only" | "public" | "away" => {
+                    if let Some(d) = &self.detail {
+                        d.probe(name, value, cx);
+                    }
+                }
+                // What is written now, a line of it.
+                "rows" => {
+                    for e in toki_core::agenda::on_day(&self.events, &self.reminders, self.chosen) {
+                        match e {
+                            toki_core::agenda::Item::Event(e) => eprintln!("toki: event {:?} {}–{} all day {} at {:?} repeats {:?} alert {:?}", e.title, crate::sys::time_text(e.from.minute), crate::sys::time_text(e.to.minute), e.all_day, e.location, e.repeats, e.alert),
+                            toki_core::agenda::Item::Reminder(r) => eprintln!("toki: reminder {:?} due {:?} done {} priority {}", r.title, r.due, r.done, r.priority),
+                        }
+                    }
+                    for r in self.reminders.iter().filter(|r| r.due.is_none()) {
+                        eprintln!("toki: reminder {:?} with no day, done {} list {}", r.title, r.done, r.source);
+                    }
+                    eprintln!("toki: undo {} redo {}", self.undo.len(), self.redo.len());
+                }
                 "refused" => self.notice = Some((tf("The reminder could not be changed: {why}", &[("why", &"the list is read only")]).into(), Cell::default())),
                 "unasked" => (self.events_access, self.reminders_access) = (Access::Unasked, Access::Unasked),
                 // More on the day than the card may be tall.
@@ -1048,6 +1312,10 @@ impl Toki {
                     self.reminders.truncate(n);
                     self.arrange();
                 }
+                // A picture kept as the person's, as one chosen in General
+                // is; `avatar=` alone takes it away.
+                "avatar" if value.is_empty() => self.use_avatar(None, cx),
+                "avatar" => self.use_avatar(Some(std::path::PathBuf::from(value)), cx),
                 "pin" => self.pinned = true,
                 // A newer version waits: the gear's and About's dots, its
                 // button and the link to its notes.

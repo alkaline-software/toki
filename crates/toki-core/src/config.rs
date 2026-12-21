@@ -22,6 +22,14 @@ pub struct AppConfig {
     pub check_updates: bool,
     /// How much shows through the calendar, blurred: 0 for none, to 100.
     pub glass: u8,
+    /// The calendar under an item in the menu bar, beside the main window.
+    /// Off, Toki is the main window and its Dock icon.
+    pub menu_bar: bool,
+    /// The name and the picture Toki kept before the studio kept the
+    /// person once for every app (`you.rs`): handed there at launch and
+    /// emptied (`avatar.rs`, `adopt_you`).
+    pub user_name: String,
+    pub avatar: String,
 }
 
 /// How much shows through the calendar until the person says.
@@ -60,11 +68,14 @@ pub struct CalendarConfig {
     /// identifiers. What is not here is shown, so a new one is.
     pub hidden_calendars: Vec<String>,
     pub hidden_lists: Vec<String>,
+    /// The main window's day and week beside its month; until the person
+    /// says, they are there.
+    pub day_and_week: Option<bool>,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
-        Self { appearance: "system".into(), accent: "rose".into(), language: "system".into(), check_updates: true, glass: GLASS }
+        Self { appearance: "system".into(), accent: "rose".into(), language: "system".into(), check_updates: true, glass: GLASS, menu_bar: true, user_name: String::new(), avatar: String::new() }
     }
 }
 

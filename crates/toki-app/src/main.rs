@@ -9,18 +9,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod avatar;
 mod bubble;
 mod card;
 mod csd;
 mod detail;
+mod edit;
 mod faces;
 mod fonts;
 mod i18n;
+mod info;
 mod look;
 mod menu;
 mod sample;
+mod shell;
+mod tasks;
+mod views;
 mod scroll;
 mod settings;
+mod sources;
 mod sys;
 mod toki;
 mod ui_state;
@@ -38,6 +45,7 @@ actions!(toki_app, [Quit, CloseWindow, Hide, HideOthers, ShowAll, Minimize]);
 /// which gpui makes ⌘ on a Mac and Ctrl elsewhere.
 fn key_bindings() -> Vec<KeyBinding> {
     let on_card = Some(card::CONTEXT);
+    let on_main = Some(shell::CONTEXT);
     let mut keys = vec![
         KeyBinding::new("escape", Escape, on_card),
         KeyBinding::new("left", card::DayBefore, on_card),
@@ -52,9 +60,34 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-shift-p", card::TogglePin, on_card),
         KeyBinding::new("secondary-z", card::UndoTick, on_card),
         KeyBinding::new("secondary-shift-z", card::RedoTick, on_card),
+        KeyBinding::new("secondary-n", card::NewThing, on_card),
         KeyBinding::new("escape", Escape, Some(detail::CONTEXT)),
+        KeyBinding::new("secondary-enter", detail::SaveEdit, Some(detail::CONTEXT)),
+        KeyBinding::new("tab", detail::NextField, Some(detail::CONTEXT)),
+        KeyBinding::new("shift-tab", detail::PrevField, Some(detail::CONTEXT)),
+        KeyBinding::new("secondary-e", detail::EditThing, Some(detail::CONTEXT)),
+        KeyBinding::new("secondary-backspace", detail::DeleteThing, Some(detail::CONTEXT)),
         KeyBinding::new("escape", Escape, Some(settings::SETTINGS_CONTEXT)),
         KeyBinding::new("secondary-,", OpenSettings, None),
+        KeyBinding::new("secondary-1", shell::ShowCalendar, on_main),
+        KeyBinding::new("secondary-2", shell::ShowReminders, on_main),
+        KeyBinding::new("secondary-alt-1", shell::ShowDay, on_main),
+        KeyBinding::new("secondary-alt-2", shell::ShowWeek, on_main),
+        KeyBinding::new("secondary-alt-3", shell::ShowMonth, on_main),
+        KeyBinding::new("secondary-[", shell::PageBefore, on_main),
+        KeyBinding::new("secondary-]", shell::PageAfter, on_main),
+        KeyBinding::new("secondary-t", shell::GoToday, on_main),
+        KeyBinding::new("secondary-b", shell::ToggleSidebar, on_main),
+        KeyBinding::new("secondary-alt-i", shell::TogglePanel, on_main),
+        KeyBinding::new("secondary-n", card::NewThing, on_main),
+        KeyBinding::new("secondary-z", card::UndoTick, on_main),
+        KeyBinding::new("secondary-shift-z", card::RedoTick, on_main),
+        KeyBinding::new("escape", Escape, on_main),
+        KeyBinding::new("left", shell::DayBefore, on_main),
+        KeyBinding::new("right", shell::DayAfter, on_main),
+        KeyBinding::new("up", shell::WeekBefore, on_main),
+        KeyBinding::new("down", shell::WeekAfter, on_main),
+        KeyBinding::new("secondary-o", shell::OpenMain, on_card),
         KeyBinding::new("secondary-w", CloseWindow, None),
         KeyBinding::new("secondary-q", Quit, None),
     ];
@@ -65,8 +98,9 @@ fn key_bindings() -> Vec<KeyBinding> {
 }
 
 /// The menus at the screen's top, there while the settings are open and
-/// Toki is in the Dock, made again when the language changes.
-pub(crate) fn app_menus() -> Vec<Menu> {
+/// Toki is in the Dock, made again when the language changes. The day and
+/// the week are there while the setting has them.
+pub(crate) fn app_menus(day_and_week: bool) -> Vec<Menu> {
     let mac = cfg!(target_os = "macos");
     let mut app_items = vec![MenuItem::action(t("Settings…"), OpenSettings), MenuItem::separator()];
     if mac {
@@ -75,7 +109,19 @@ pub(crate) fn app_menus() -> Vec<Menu> {
     app_items.push(MenuItem::action(t("Quit Toki"), Quit));
     vec![
         Menu { name: "Toki".into(), items: app_items, disabled: false },
-        Menu { name: t("File").into(), disabled: false, items: vec![MenuItem::action(t("Close Window"), CloseWindow)] },
+        Menu { name: t("File").into(), disabled: false, items: vec![MenuItem::action(t("New Event"), card::NewThing), MenuItem::separator(), MenuItem::action(t("New Calendar"), shell::NewCalendar), MenuItem::action(t("New Calendar Subscription…"), shell::NewSubscription), MenuItem::action(t("New List"), shell::NewList), MenuItem::separator(), MenuItem::action(t("Close Window"), CloseWindow)] },
+        Menu {
+            name: t("View").into(),
+            disabled: false,
+            items: [
+                vec![MenuItem::action(t("Calendar"), shell::ShowCalendar), MenuItem::action(t("Reminders"), shell::ShowReminders), MenuItem::separator()],
+                if day_and_week { vec![MenuItem::action(t("Day"), shell::ShowDay), MenuItem::action(t("Week"), shell::ShowWeek), MenuItem::action(t("Month"), shell::ShowMonth), MenuItem::separator()] } else { vec![] },
+                vec![MenuItem::action(t("Today"), shell::GoToday), MenuItem::separator(), MenuItem::action(t("Sidebar"), shell::ToggleSidebar), MenuItem::action(t("Day panel"), shell::TogglePanel)],
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        },
         Menu { name: t("Window").into(), disabled: false, items: vec![MenuItem::action(t("Minimize"), Minimize)] },
     ]
 }
@@ -89,23 +135,41 @@ fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
 
 /// For a script: a picture of the settings when they are open, else of the
 /// calendar, once it is drawn or after `TOKI_SHOT_WAIT` milliseconds (a
-/// note gone), then quit.
+/// note gone), then quit. `TOKI_SHOT_FILM=<n>` takes so many, one every
+/// `TOKI_SHOT_EVERY` milliseconds (20 unless it says), as `<file>-00.png`
+/// and on, for a motion looked at frame by frame.
 fn shoot_later(path: std::path::PathBuf, cx: &mut App) {
-    let wait = std::env::var("TOKI_SHOT_WAIT").ok().and_then(|w| w.parse::<u64>().ok()).unwrap_or(900);
+    let number = |name: &str, or: u64| std::env::var(name).ok().and_then(|w| w.parse::<u64>().ok()).unwrap_or(or);
+    let (wait, film, every) = (number("TOKI_SHOT_WAIT", 900), number("TOKI_SHOT_FILM", 0), number("TOKI_SHOT_EVERY", 20));
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
-        cx.update(|cx| {
-            let model = toki::get(cx);
-            let m = model.read(cx);
-            let shot = match m.settings.or(m.window.map(Into::into)) {
-                Some(h) => h.update(cx, |_, w, _| sys::shoot_window(w, &path)).unwrap_or_else(|e| Err(e.to_string())),
-                None => Err("no window is open".into()),
-            };
-            if let Err(e) = shot {
-                eprintln!("toki: TOKI_SHOT: {e}");
+        let frames: Vec<std::path::PathBuf> = if film == 0 {
+            vec![path.clone()]
+        } else {
+            let stem = path.with_extension("");
+            (0..film).map(|n| std::path::PathBuf::from(format!("{}-{n:02}.png", stem.display()))).collect()
+        };
+        for (n, frame) in frames.iter().enumerate() {
+            if n > 0 {
+                cx.background_executor().timer(std::time::Duration::from_millis(every)).await;
             }
-            cx.quit();
-        });
+            cx.update(|cx| {
+                let model = toki::get(cx);
+                let m = model.read(cx);
+                // `TOKI_SHOT_OF=detail`: the details' window, the editor.
+                let of = std::env::var("TOKI_SHOT_OF").unwrap_or_default();
+                let detail = (of == "detail").then(|| m.detail.as_ref().and_then(|d| d.window).map(Into::into)).flatten();
+                let main = m.main.window.map(Into::into).filter(|_| of == "main" || std::env::var_os("TOKI_MAIN").is_some() && of != "card" && of != "detail");
+                let shot = match detail.or(main).or(m.settings).or(m.window.map(Into::into)) {
+                    Some(h) => h.update(cx, |_, w, _| sys::shoot_window(w, frame)).unwrap_or_else(|e| Err(e.to_string())),
+                    None => Err("no window is open".into()),
+                };
+                if let Err(e) = shot {
+                    eprintln!("toki: TOKI_SHOT: {e}");
+                }
+            });
+        }
+        cx.update(|cx| cx.quit());
     })
     .detach();
 }
@@ -114,6 +178,8 @@ fn shoot_later(path: std::path::PathBuf, cx: &mut App) {
 /// right click shows the menu.
 fn install_item(model: &Entity<Toki>, cx: &mut App) {
     model.read(cx).name_menu();
+    // Out of the menu bar where the person put it out; made all the same.
+    sys::set_menu_bar_shown(model.read(cx).cfg.app.menu_bar);
     let Some(mut picks) = sys::install_menu_bar() else { return };
     let m = model.clone();
     cx.spawn(async move |cx| {
@@ -139,14 +205,13 @@ fn main() {
     app.on_reopen(|cx| {
         if cx.try_global::<toki::Global_>().is_some() {
             let m = toki::get(cx);
-            m.update(cx, |m, cx| if m.settings.is_some() { m.open_settings(None, cx) } else { m.open(cx) });
+            m.update(cx, |m, cx| m.open_main(cx));
         }
     });
     app.run(move |cx: &mut App| {
         gpui_component::init(cx);
         gpui_component::tooltip::set_label(|text, window, cx| widgets::tip(text, window, cx));
         sys::install_dock_icon();
-        sys::stay_in_menu_bar();
         let cfg = Config::load();
         i18n::set(&i18n::chosen(&cfg.app.language));
         fonts::install(cx);
@@ -180,7 +245,7 @@ fn main() {
             m.update(cx, |m, cx| m.open_settings(None, cx));
         });
         cx.bind_keys(key_bindings());
-        cx.set_menus(app_menus());
+        cx.set_menus(app_menus(cfg.calendar.day_and_week.unwrap_or(true)));
 
         // A window closed by any way (its button, ⌘W, Escape).
         cx.on_window_closed(|cx, id| {
@@ -211,6 +276,8 @@ fn main() {
                 match section.as_deref() {
                     Some(s) => m.open_settings(Some(settings::section_named(s)), cx),
                     None if clicks > 0 => {}
+                    // `TOKI_MAIN=1`: the main window in the card's place.
+                    None if std::env::var_os("TOKI_MAIN").is_some() => m.open_main(cx),
                     None => m.open(cx),
                 }
             });
@@ -232,18 +299,21 @@ fn main() {
         }
 
         install_item(&model, cx);
-        // Once the bar has settled: the item in sight, and at the first
-        // launch the calendar under it.
-        let m = model.clone();
+        // The main window, as an app with one opens; opened at login, Toki
+        // starts in the menu bar alone (as Onyx does). Its first launch
+        // asks for the calendar from there.
+        if !sys::launched_at_login() {
+            model.update(cx, |m, cx| m.open_main(cx));
+        }
+        let mut ui = ui_state::UiState::load();
+        if !ui.opened {
+            ui.opened = true;
+            ui.save();
+        }
+        // Once the bar has settled: the item in sight.
         cx.spawn(async move |cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(900)).await;
             sys::heal_menu_bar();
-            let mut ui = ui_state::UiState::load();
-            if !ui.opened {
-                ui.opened = true;
-                ui.save();
-                m.update(cx, |m, cx| m.open(cx));
-            }
         })
         .detach();
     });

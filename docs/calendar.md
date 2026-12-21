@@ -26,6 +26,29 @@ Ticking was tried on December 20, 2026 on reminders made for it and deleted afte
 
 **A tick on a reminder that repeats is taken back by hand.** The system answers the tick by moving the reminder to its next day, its alarm with it and one fewer time left, and leaves a copy ticked off on the old day. Unticking the reminder then does nothing at all. So its day, start, alarms and rules are kept before the tick (`store::Was`), and ⌘Z puts them back and deletes the copy: the one thing new in its list since, of its name, ticked off and due on its old day. Where there is any doubt the copy stays, and a reminder someone has moved since is left where it is. Unticking the copy, which is the row its day shows, does the same.
 
+## Writing
+
+The editor writes through `Held::save_event`, `remove_event`, `save_reminder` and `remove_reminder` (`sys/store.rs`), from a draft (`toki_core::edit`).
+
+- **Only what changed is written** (`EventDraft::changed`). A field the editor does not show, a second alarm, a place picked on a map, people, stays as the system has it.
+- **An occurrence is found by its identifier and its start**: every time of a repeating event has the series' identifier.
+- **An event with people invited is not written**: a change or a removal would be sent to them, which is the system's app's to ask about.
+- **A reminder's time is a time to be told at**: setting or moving its day or time sets one alarm, at it, as the system's Reminders does; a day with no time has none.
+- **A moment becomes a date through the system's calendar** (`store::date`), so a day of summer time counts its own hours.
+
+Tried on December 21, 2026, by `TOKI_STORE_EDIT=1` (`docs/probing.md`) four times: an event made, changed (its name, an hour on, an alert, its place kept, its identifier the same) and put away; a weekly one, one of its times changed alone, the third and on put away, then all; a reminder made, given a time with its alarm, a priority, a note and a monthly repeat, and put away. Each made a month away, named "Toki test", found by the identifier its making gave back, and put away at the end whatever happened; a count after found none left. The first run counted the weekly event's times by identifier alone and found one fewer: the time changed alone may for a moment carry another, so it is counted by its name too.
+
+## The calendars themselves
+
+The sidebar makes, renames, colors, shares, follows and puts away calendars and lists through `Held::new_source`, `change_source`, `subscribe` and `remove_source` (`sys/store.rs`), from a `SourceChange` of only what differs (`Source::changes`), driven by `sources.rs` and the info card (`info.rs`).
+
+- **Sharing, following at an address and making a calendar public are not in the system's published interface.** EventKit has them on its own objects: a calendar's `sharingStatus` (0 not shared, 1 shared by the person, 2 shared with them), `sharees`, `addSharee:` and `removeSharee:` with `EKSharee` (`shareeWithName:emailAddress:`, an access of 1 to view and 2 to edit, a status of 1 invited, 2 accepted, 3 declined), `subcalURL` and `setSubcalURL:`, `isPublished` and `publishURLString`, `notes`; and on the store, `getSubscribedCalendarsSourceCreateIfNeededWithError:` for the account calendars followed at an address are kept in. Each is asked only where the object answers to it (`store::answers`), and what is not answered is not offered, so a later system that drops one loses the line, never the app.
+- **A list of reminders refuses the question of its sharing with an exception,** though it says it answers: `sharedOwnerName` on one ended the calendar's thread. A list is read for its name, color and account alone, and every such question is asked inside `objc2::exception::catch` (`store::read`), as every job on the store's thread is: an exception ends the job, whose asker hears nothing, and the calendar goes on.
+- **Who shares a calendar with the person is its owner only when `sharingStatus` is 2.** Every iCloud calendar has an owner's name, the person's own among them.
+- **An address is followed as the web's** (`agenda::subscription_url`): `webcal` is read as `https`, and one with no scheme is given it. A calendar followed and not named takes the last part of its address.
+
+Read on December 21, 2026 from the person's calendars as counts (`TOKI_STORE`): nine calendars, two followed with their addresses, one shared by the person with one invited, two shared with them; three lists.
+
 ## The reminders' groups
 
 `agenda::groups` puts each open reminder in one group: one-time, overdue, how often it repeats, or later. One that repeats is for the days from its due day to the one before it is due again, and is overdue only once those have passed. MiniCalendar had no group for a daily one, or one every three weeks or two months, and left it out while it was due.

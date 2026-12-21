@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::{h_flex, ActiveTheme as _, Icon, Sizable as _};
+use gpui_component::tooltip::ManagedTooltipExt as _;
+use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 /// A menu or a list coming in, and going out.
 pub const MENU_IN: Duration = Duration::from_millis(140);
@@ -28,6 +29,120 @@ pub const FOLD_ANIM: Duration = Duration::from_millis(200);
 pub const SLIDE: Duration = Duration::from_millis(220);
 /// A page's content fading and rising in.
 pub const PAGE_IN: Duration = Duration::from_millis(240);
+/// A ground under the pointer coming and going, and what a press lights.
+pub const HOVER: Duration = Duration::from_millis(180);
+
+thread_local! {
+    /// Everything that lights under the pointer, by its key: whether the
+    /// pointer is on it, since when, and how lit it stood then.
+    static HOVERS: RefCell<HashMap<SharedString, (bool, Instant, f32)>> = RefCell::default();
+}
+
+/// How lit something under the pointer stands, from 0 to 1, and whether it
+/// is on its way. It comes and goes over `HOVER` from wherever it stood, so
+/// a pointer that passes over turns back with no jump.
+pub fn lit(key: &str) -> (f32, bool) {
+    HOVERS.with(|h| h.borrow().get(key).map(|&(on, at, from)| fade_to(on, at, from)).unwrap_or((0., false)))
+}
+
+fn fade_to(on: bool, at: Instant, from: f32) -> (f32, bool) {
+    let run = (at.elapsed().as_secs_f32() / HOVER.as_secs_f32()).min(1.);
+    let to = if on { 1. } else { 0. };
+    (from + (to - from) * ease_out_cubic(run), run < 1.)
+}
+
+/// gpui's `ease_out_cubic` is private to its animations; a color's fade
+/// takes this, which leaves room to see it go.
+pub fn ease_out_cubic(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
+
+/// A layer under an element's own children that hears the pointer come and
+/// go, for `lit`: a hover's ground fades in and out with it, where gpui's
+/// `hover` style is there or not from one frame to the next. It takes no
+/// press and blocks nothing, and it has an id of its own, so an element
+/// with a tooltip, whose one hover listener is the tooltip's, has it too.
+pub fn hover_layer(key: impl Into<SharedString>) -> AnyElement {
+    let key: SharedString = key.into();
+    let moving = lit(&key).1;
+    div()
+        .id(ElementId::Name(format!("hover-{key}").into()))
+        .absolute()
+        .inset_0()
+        .on_hover(move |on, window, _| {
+            HOVERS.with(|h| {
+                let mut all = h.borrow_mut();
+                let from = all.get(&key).map_or(0., |&(was, at, from)| fade_to(was, at, from).0);
+                all.insert(key.clone(), (*on, Instant::now(), from));
+            });
+            window.refresh();
+        })
+        .when(moving, |d| d.child(next_frame()))
+        .into_any_element()
+}
+
+thread_local! {
+    /// Each thing a press turns on or off, by its key: whether it is on,
+    /// since when, and how far on it stood then.
+    static CHOSEN: RefCell<HashMap<SharedString, (bool, Instant, f32)>> = RefCell::default();
+}
+
+/// How far on something a press turns on or off stands, from 0 to 1, and
+/// whether it is on its way: its ground and its edge go from the one to
+/// the other over `HOVER`, from wherever they stood. The first sight plays
+/// nothing. Asked at every draw, with `next_frame` in what it colors while
+/// it moves; it needs no view, so a drawing helper with none has it.
+pub fn chosen(key: &str, on: bool) -> (f32, bool) {
+    CHOSEN.with(|c| {
+        let mut all = c.borrow_mut();
+        match all.get(key).copied() {
+            None => {
+                all.insert(key.to_string().into(), (on, Instant::now() - HOVER, if on { 1. } else { 0. }));
+                (if on { 1. } else { 0. }, false)
+            }
+            Some((was, at, from)) if was != on => {
+                let from = fade_to(was, at, from).0;
+                all.insert(key.to_string().into(), (on, Instant::now(), from));
+                (from, true)
+            }
+            Some((was, at, from)) => fade_to(was, at, from),
+        }
+    })
+}
+
+/// Nothing is under the pointer: a window has gone or come, and what lit in
+/// it last time is dark.
+pub fn forget_hovers(prefix: &str) {
+    HOVERS.with(|h| h.borrow_mut().retain(|k, _| !k.starts_with(prefix)));
+}
+
+/// A color part of the way to another.
+pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    // Through the colors as they cover what is under them, so a half clear
+    // one and a whole one meet with nothing darker between them.
+    let (a, b) = (from.to_rgb(), to.to_rgb());
+    let alpha = a.a + (b.a - a.a) * t;
+    if alpha <= 0. {
+        return transparent_black();
+    }
+    let along = |x: f32, y: f32| (x * a.a + (y * b.a - x * a.a) * t) / alpha;
+    Rgba { r: along(a.r, b.r), g: along(a.g, b.g), b: along(a.b, b.b), a: alpha }.into()
+}
+
+/// A floating card's two parts as it comes or goes, from `t`, 0 away and 1
+/// there: how solid its body stands, and how much of its shadow. gpui adds
+/// up the alpha of what it lays on something half clear and the system
+/// then lays the window on what is under it, so a card half there over its
+/// own shadow came out darker than both the page and the card, and turned
+/// light only at the end. The body is whole before the shadow comes, and
+/// the shadow goes before the body.
+pub fn lift(t: f32) -> (f32, f32) {
+    const BODY: f32 = 0.6;
+    ((t / BODY).min(1.), ((t - BODY) / (1. - BODY)).clamp(0., 1.))
+}
+
+/// How strong a strip's button stands where it has nothing to act on.
+const PALE: f32 = 0.4;
 
 /// What a button is, which is how its pill is drawn.
 #[derive(Clone, Copy, PartialEq)]
@@ -43,18 +158,40 @@ pub enum Press {
 /// icon alone. `off` is one that cannot be pressed now: paler, and the
 /// caller gives it no click (`.when(!off, ..)`).
 pub fn choice_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Into<SharedString>, kind: Press, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
+    pill_of(id, icon, label.into().into_any_element(), kind, off, theme)
+}
+
+/// A pill whose words change with what it does, one width for every one
+/// of them: each is laid in the same place, the widest taking the room,
+/// and each stands at its weight, so the change fades through them where
+/// they stand and moves no edge (`docs/design.md`, A press moves nothing).
+pub fn steady_pill(id: impl Into<ElementId>, icon: &'static str, labels: Vec<(SharedString, f32)>, kind: Press, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
+    pill_of(id, icon, steady_words(labels, 16.).into_any_element(), kind, off, theme)
+}
+
+/// Words that stand in one place, as many as there are, the box as wide
+/// as the widest and one line tall (`steady_pill`).
+pub fn steady_words(labels: Vec<(SharedString, f32)>, line: f32) -> Div {
+    v_flex().h(px(line)).items_center().children(labels.into_iter().map(move |(words, weight)| div().h(px(0.)).line_height(px(line)).whitespace_nowrap().opacity(weight).child(words)))
+}
+
+fn pill_of(id: impl Into<ElementId>, icon: &'static str, label: AnyElement, kind: Press, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
     let ink = match kind {
         Press::Primary => theme.primary_foreground,
         Press::Quiet => theme.foreground,
     };
-    let (ground, edge, hover) = match kind {
-        Press::Primary => (Some(theme.primary), theme.primary, theme.primary.opacity(0.85)),
+    let id: ElementId = id.into();
+    let key = format!("pill-{id}");
+    let lit = if off { 0. } else { lit(&key).0 };
+    let (ground, edge) = match kind {
+        Press::Primary => (Some(mix(theme.primary, theme.primary.opacity(0.85), lit)), theme.primary),
         // An edge of the ink, not the border's color: on a card the
         // border is the card's own shade and the pill had no outline.
-        Press::Quiet => (None, theme.foreground.opacity(0.16), theme.foreground.opacity(0.06)),
+        Press::Quiet => ((lit > 0.).then(|| theme.foreground.opacity(0.06 * lit)), theme.foreground.opacity(0.16)),
     };
     h_flex()
         .id(id)
+        .relative()
         .h(px(28.))
         .px(px(12.))
         .gap(px(6.))
@@ -66,9 +203,10 @@ pub fn choice_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Int
         .border_1()
         .border_color(edge)
         .when_some(ground, |d, bg| d.bg(bg))
+        .when(!off, |d| d.child(hover_layer(key)))
         .child(Icon::default().path(icon).with_size(px(14.)).text_color(ink))
-        .child(label.into())
-        .map(|d| if off { d.opacity(0.4) } else { d.cursor_pointer().hover(move |s| s.bg(hover)) })
+        .child(label)
+        .map(|d| if off { d.opacity(0.4) } else { d.cursor_pointer() })
 }
 
 /// `choice_pill` in the size a strip or a foot line takes.
@@ -79,9 +217,10 @@ pub fn small_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Into
 /// The app's name, as a sidebar's wordmark or About's title has it: in
 /// its own face, the regular drawn twice half a pixel apart for a weight
 /// between regular and bold, which Optima does not have.
-pub fn wordmark(name: &'static str, size: f32, color: Hsla, cx: &App) -> Div {
+pub fn wordmark(name: impl Into<SharedString>, size: f32, color: Hsla, cx: &App) -> Div {
     let family = crate::fonts::wordmark_family(cx);
-    let word = |dx: f32| div().absolute().left(px(dx)).top_0().child(name);
+    let name: SharedString = name.into();
+    let word = |dx: f32| div().absolute().left(px(dx)).top_0().right(px(-dx)).truncate().child(name.clone());
     div()
         .relative()
         .font_family(family)
@@ -89,7 +228,7 @@ pub fn wordmark(name: &'static str, size: f32, color: Hsla, cx: &App) -> Div {
         .line_height(px(size * 1.25))
         .text_color(color)
         // The first copy takes the room; the second stands over it.
-        .child(div().child(name))
+        .child(div().truncate().child(name.clone()))
         .child(word(0.5))
 }
 
@@ -262,12 +401,58 @@ pub fn page_in(id: impl Into<SharedString>, el: Div) -> AnyElement {
 /// hue and a hairline of contact, so the card lifts off the page rather
 /// than sitting in a gray halo. Nothing casts a shadow at rest.
 pub fn float_shadow(theme: &gpui_component::Theme) -> Vec<BoxShadow> {
+    float_shadow_at(theme, 1.)
+}
+
+/// `float_shadow` at so much of its strength, for a card on its way
+/// (`lift`).
+pub fn float_shadow_at(theme: &gpui_component::Theme, amount: f32) -> Vec<BoxShadow> {
     let dark = theme.mode.is_dark();
     let ink = if dark { black() } else { theme.foreground };
     vec![
-        BoxShadow { color: ink.opacity(if dark { 0.45 } else { 0.08 }), offset: point(px(0.), px(12.)), blur_radius: px(32.), spread_radius: px(-8.), inset: false },
-        BoxShadow { color: ink.opacity(if dark { 0.3 } else { 0.05 }), offset: point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.), inset: false },
+        BoxShadow { color: ink.opacity(if dark { 0.45 } else { 0.08 } * amount), offset: point(px(0.), px(12.)), blur_radius: px(32.), spread_radius: px(-8.), inset: false },
+        BoxShadow { color: ink.opacity(if dark { 0.3 } else { 0.05 } * amount), offset: point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.), inset: false },
     ]
+}
+
+/// The dot on the gear while a newer version waits, at its top right, so
+/// it is seen with the settings shut: `moving` from `Motion::presence`.
+pub fn waiting_dot(on: bool, moving: Option<(bool, u32)>, color: Hsla) -> Option<AnyElement> {
+    (on || moving.is_some()).then(|| {
+        let dot = div().absolute().top(px(3.)).right(px(3.)).size(px(7.)).rounded_full().bg(color);
+        match moving {
+            Some((coming, n)) => dot.with_animation(ElementId::NamedInteger("gear-dot".into(), n as u64), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { t } else { 1. - t })).into_any_element(),
+            None => dot.into_any_element(),
+        }
+    })
+}
+
+/// A rounded box's corners kept round over what is drawn in it. gpui
+/// clips a box's content to its rectangle and never to its rounded corners
+/// (`ContentMask` is a rectangle), so whatever reaches a corner (a strip
+/// along an edge, a row's ground, a fade, a line) is drawn square over the
+/// curve: a sharp corner. Laid as the last child of a box with
+/// `overflow_hidden`, it paints a ring in `ground`, the color around the
+/// box, whose inside edge is the box's own rounded edge; clipped to the
+/// box, only the four corners' outsides show. `ground` is the color as it
+/// is seen there, opaque: a thinned shade paints only a tint, and what
+/// reached the corner shows through. `edge` is the box's 1-point
+/// border, drawn again over what reached it.
+pub fn round_corners(radius: Pixels, ground: Hsla, edge: Option<Hsla>) -> AnyElement {
+    let b = if edge.is_some() { px(1.) } else { px(0.) };
+    let w = radius * 2.;
+    let mut ring = div().absolute().top(-w).left(-w).right(-w).bottom(-w).rounded(radius + w).border_color(ground);
+    let width: AbsoluteLength = w.into();
+    ring.style().border_widths = EdgesRefinement { top: Some(width), right: Some(width), bottom: Some(width), left: Some(width) };
+    div()
+        .absolute()
+        .top(-b)
+        .left(-b)
+        .right(-b)
+        .bottom(-b)
+        .child(ring)
+        .children(edge.map(|c| div().absolute().inset_0().rounded(radius).border_1().border_color(c)))
+        .into_any_element()
 }
 
 /// A fade at a scroller's top or foot, there while there is more that way.
@@ -356,6 +541,53 @@ impl Motion {
         let (coming, _) = self.presence(id, on, cx)?;
         let t = self.progress(id);
         Some(if coming { t } else { 1. - t })
+    }
+
+    /// A button at an end of the card's strip, which shows something and
+    /// puts it away: an icon alone, gray and washed under the pointer, in
+    /// the ink while it is `on`, with a short line of the accent under it
+    /// that grows out from its middle and shrinks back. It is there on
+    /// every page. Not `live`, it has nothing to act on in this one: pale
+    /// in its place and deaf, fading between the two.
+    #[allow(clippy::too_many_arguments)]
+    pub fn strip_button<V: 'static>(&self, id: &'static str, icon: &'static str, words: &'static str, on: bool, live: bool, press: fn(&mut V, &mut Window, &mut Context<V>), cx: &mut Context<V>) -> AnyElement {
+        const SIDE: f32 = 28.;
+        const MARK: f32 = 14.;
+        let theme = cx.theme().clone();
+        let lit_by = if live { lit(&format!("strip-{id}")).0 } else { 0. };
+        let (ink, wash) = (theme.foreground, theme.foreground.opacity(0.07 * lit_by));
+        let fading = self.amount(&format!("{id}-live"), live, cx);
+        let drawing = self.amount(&format!("{id}-on"), on && live, cx);
+        let at = |moving: Option<f32>, there: bool| moving.unwrap_or(if there { 1. } else { 0. });
+        let line = MARK * at(drawing, on && live);
+        h_flex()
+            .id(id)
+            .relative()
+            .size(px(SIDE))
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .bg(wash)
+            .text_color(if on && live { ink } else { mix(theme.muted_foreground.opacity(PALE + (1. - PALE) * at(fading, live)), ink, lit_by) })
+            // Pale too, a press on it is no press on the strip, which
+            // moves the window.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_move(|ev, _, cx| {
+                if ev.pressed_button == Some(MouseButton::Left) {
+                    cx.stop_propagation();
+                }
+            })
+            .when(live, |d| {
+                d.cursor_pointer().child(hover_layer(format!("strip-{id}"))).managed_tooltip(move |window, cx| tip(words, window, cx)).on_click(cx.listener(move |this, _, window, cx| {
+                    swallow_click(window, cx);
+                    press(this, window, cx);
+                }))
+            })
+            .child(Icon::default().path(icon).with_size(px(15.)))
+            .when(line > 0., |d| d.child(div().absolute().bottom(px(1.)).left(px((SIDE - line) / 2.)).w(px(line)).h(px(2.)).rounded(px(1.)).bg(theme.primary)))
+            .when(fading.is_some() || drawing.is_some(), |d| d.child(next_frame()))
+            .into_any_element()
     }
 
     /// A switch, for what is on or off: the track fills with the accent
@@ -490,6 +722,8 @@ impl Motion {
             let sliding = e.2.is_some_and(|at| at.elapsed() < SLIDE + Duration::from_millis(80));
             (if sliding { e.0 } else { e.1 }, e.1)
         };
+        // How far the change has run, for the words the plate leaves.
+        let run = self.choices.borrow().get(control).and_then(|e| e.2).map_or(1., |at| (at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.));
         let (b_from, b_to) = {
             let b = self.segments.borrow();
             (b.get(&format!("{control}-{from}")).copied(), b.get(&format!("{control}-{to}")).copied())
@@ -530,8 +764,13 @@ impl Motion {
             .children(options.into_iter().map(|(key, icon, label)| {
                 let active = key == current;
                 let on = on.clone();
+                let hover = format!("seg-{control}-{key}");
+                // The words the plate is leaving go quiet as it goes.
+                let left = !active && key == from && run < 1.;
+                let ink = if active { theme.foreground } else { mix(theme.muted_foreground, theme.foreground, lit(&hover).0.max(if left { 1. - ease_out_cubic(run) } else { 0. })) };
                 h_flex()
                     .id(SharedString::from(format!("{control}-{key}")))
+                    .relative()
                     .h(seg_h)
                     .px(seg_px)
                     .gap(px(5.))
@@ -541,12 +780,9 @@ impl Motion {
                     .text_size(seg_text)
                     .when(fill, |d| d.flex_1().justify_center())
                     .when(active && !measured, |d| d.bg(plate_bg).shadow_sm())
-                    // A hover that changes the text's color is set in every
-                    // state, never under a `when`: gpui hears the pointer
-                    // leave only while a hover style is set, and a segment
-                    // came back to rest lit.
-                    .text_color(if active { theme.foreground } else { theme.muted_foreground })
-                    .hover(|s| s.text_color(theme.foreground))
+                    .text_color(ink)
+                    .child(hover_layer(hover))
+                    .when(left, |d| d.child(next_frame()))
                     .when(active, |d| d.font_weight(FontWeight::MEDIUM))
                     .on_click(cx.listener(move |this, _, window, cx| on(this, key, window, cx)))
                     .when(!icon.is_empty(), |d| d.child(Icon::default().path(icon).with_size(seg_text + px(1.5))))

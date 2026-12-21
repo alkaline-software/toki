@@ -152,6 +152,10 @@ pub enum Shape {
     ShortYear,
     /// 9:00 AM
     Time,
+    /// Sunday
+    Weekday,
+    /// Sun
+    WeekdayShort,
 }
 
 /// A day written in the window's language (`sys/dates.rs`).
@@ -334,6 +338,14 @@ pub fn menu_bar_frame() -> Option<(f32, f32, f32, f32)> {
     None
 }
 
+/// The item in the menu bar, or out of it, kept.
+#[cfg(target_os = "macos")]
+pub fn set_menu_bar_shown(shown: bool) {
+    status_item::set_shown(shown);
+}
+#[cfg(not(target_os = "macos"))]
+pub fn set_menu_bar_shown(_shown: bool) {}
+
 /// The item put back in sight when a menu bar manager left it off the
 /// screen.
 #[cfg(target_os = "macos")]
@@ -416,26 +428,206 @@ pub fn set_window_alpha(window: &gpui::Window, alpha: f32) {
 #[cfg(not(target_os = "macos"))]
 pub fn set_window_alpha(_window: &gpui::Window, _alpha: f32) {}
 
-/// No Dock icon and no menu at the screen's top: an app of the menu bar.
-/// gpui makes every app a regular one as it starts, over the bundle's
-/// `LSUIElement`, so this is said again after it. Elsewhere nothing.
-pub fn stay_in_menu_bar() {
-    in_dock(false);
-}
+/// Where gpui puts the traffic lights' row on the main window: the close
+/// button's top left, from the window's top left (`main.rs`).
+pub const LIGHTS_ROW: (f32, f32) = (17., 20.);
 
-/// In the Dock and the app switcher while the settings are open, as any
-/// app with a window is, so the window is found again once another app
-/// covers it; back to the menu bar alone when it closes.
+/// The main window's traffic lights between gpui's row (`k` 1) and a
+/// column at the rail's head about `mid` (`k` 0), as the sidebar folds
+/// (`Shell::render_rail`). gpui puts them back in its row at a resize,
+/// a change of key window or of appearance and more, so each button and
+/// their container are watched, and moved again whenever anything moves
+/// them.
 #[cfg(target_os = "macos")]
-pub fn in_dock(on: bool) {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let policy = if on { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
-    NSApplication::sharedApplication(mtm).setActivationPolicy(policy);
+pub fn fold_lights(window: &gpui::Window, k: f32, mid: f32) {
+    let Some(native) = ns_view(window).and_then(|v| v.window()) else { return };
+    lights::FOLD.set((k, mid));
+    lights::watch(&native);
+    lights::place(&native);
 }
 #[cfg(not(target_os = "macos"))]
-pub fn in_dock(_on: bool) {}
+pub fn fold_lights(_: &gpui::Window, _: f32, _: f32) {}
+
+#[cfg(target_os = "macos")]
+mod lights {
+    use std::cell::{Cell, RefCell};
+    use std::ptr::NonNull;
+
+    use objc2::rc::{Retained, Weak};
+    use objc2::runtime::ProtocolObject;
+    use objc2::Message as _;
+    use objc2_app_kit::{NSButton, NSView, NSViewFrameDidChangeNotification, NSWindow, NSWindowButton, NSWindowStyleMask};
+    use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect, NSSize};
+
+    thread_local! {
+        pub(super) static FOLD: Cell<(f32, f32)> = const { Cell::new((1., 0.)) };
+        /// The distance from one button to the next in the system's row,
+        /// read while they stand in it.
+        static PITCH: Cell<Option<f64>> = const { Cell::new(None) };
+        /// Set while the lights are being moved here, so the moves they
+        /// post are not answered.
+        static MOVING: Cell<bool> = const { Cell::new(false) };
+        static WATCHING: RefCell<(usize, Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>)> = const { RefCell::new((0, Vec::new())) };
+    }
+
+    fn buttons(native: &NSWindow) -> Option<[Retained<NSButton>; 3]> {
+        Some([
+            native.standardWindowButton(NSWindowButton::CloseButton)?,
+            native.standardWindowButton(NSWindowButton::MiniaturizeButton)?,
+            native.standardWindowButton(NSWindowButton::ZoomButton)?,
+        ])
+    }
+
+    /// The view the buttons stand in, and the title bar's container
+    /// around it, which gpui sizes to the row.
+    fn holders(close: &NSButton) -> (Option<Retained<NSView>>, Option<Retained<NSView>>) {
+        // SAFETY: the button is the window's own, from
+        // `standardWindowButton`, and each view is returned retained.
+        let view = unsafe { close.superview() };
+        let container = view.as_ref().and_then(|v| unsafe { v.superview() });
+        (view, container)
+    }
+
+    /// Each button and their container post their moves to `place`.
+    /// AppKit can make the buttons anew, and new ones are watched then.
+    pub(super) fn watch(native: &NSWindow) {
+        let Some(b) = buttons(native) else { return };
+        let key = Retained::as_ptr(&b[0]) as usize;
+        if WATCHING.with_borrow(|w| w.0 == key) {
+            return;
+        }
+        let center = NSNotificationCenter::defaultCenter();
+        WATCHING.with_borrow_mut(|w| {
+            for old in w.1.drain(..) {
+                unsafe { center.removeObserver(AsRef::<objc2::runtime::AnyObject>::as_ref(&*old)) };
+            }
+        });
+        let weak = Weak::from_retained(&native.retain());
+        let block = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+            if let Some(native) = weak.load() {
+                place(&native);
+            }
+        });
+        let container = holders(&b[0]).1;
+        let views: Vec<Retained<NSView>> = b.iter().map(|b| Retained::into_super(Retained::into_super(b.clone()))).chain(container).collect();
+        let tokens = views
+            .iter()
+            .map(|v| {
+                v.setPostsFrameChangedNotifications(true);
+                unsafe { center.addObserverForName_object_queue_usingBlock(Some(NSViewFrameDidChangeNotification), Some(v), None, &block) }
+            })
+            .collect();
+        WATCHING.set((key, tokens));
+    }
+
+    /// The buttons where the fold puts them. In full screen they are the
+    /// system's, as gpui leaves them.
+    pub(super) fn place(native: &NSWindow) {
+        if MOVING.get() || native.styleMask().contains(NSWindowStyleMask::FullScreen) {
+            return;
+        }
+        let Some(b) = buttons(native) else { return };
+        let (Some(view), Some(container)) = holders(&b[0]) else { return };
+        let (close, mini) = (b[0].frame(), b[1].frame());
+        if (close.origin.y - mini.origin.y).abs() < 0.01 && mini.origin.x > close.origin.x {
+            PITCH.set(Some(mini.origin.x - close.origin.x));
+        }
+        let Some(pitch) = PITCH.get() else { return };
+        let (k, mid) = FOLD.get();
+        let (k, mid) = (k as f64, mid as f64);
+        let (row_x, row_y) = (super::LIGHTS_ROW.0 as f64, super::LIGHTS_ROW.1 as f64);
+        let (w, h) = (close.size.width, close.size.height);
+        let col_x = mid - w / 2.;
+        // Each button's left and its top under the window's top.
+        let at = |i: f64| (col_x + (row_x + pitch * i - col_x) * k, row_y + pitch * i * (1. - k));
+        // The container holds the buttons, which take a click only
+        // inside it: as tall as the column. It stays the window's width,
+        // as gpui leaves it: on some systems it draws the window's rim
+        // and corner at its own edge, which narrower stood as a notch
+        // and a line on the rail. A click on the card under it passes
+        // through to the window, as it does under gpui's own row.
+        let window = native.frame().size;
+        let height = at(2.).1 + h + row_y;
+        MOVING.set(true);
+        let mut moved = false;
+        let mut frame: NSRect = container.frame();
+        if (frame.size.height - height).abs() > 0.01 || (frame.origin.y - (window.height - height)).abs() > 0.01 || (frame.size.width - window.width).abs() > 0.01 || frame.origin.x.abs() > 0.01 {
+            frame.size = NSSize::new(window.width, height);
+            frame.origin.x = 0.;
+            frame.origin.y = window.height - height;
+            container.setFrame(frame);
+            moved = true;
+        }
+        let (flipped, inside) = (view.isFlipped(), view.bounds().size.height);
+        for (i, button) in b.iter().enumerate() {
+            let (x, y) = at(i as f64);
+            let origin = NSPoint::new(x, if flipped { y } else { inside - y - h });
+            let now = button.frame().origin;
+            if (now.x - origin.x).abs() > 0.01 || (now.y - origin.y).abs() > 0.01 {
+                button.setFrameOrigin(origin);
+                button.updateTrackingAreas();
+                moved = true;
+            }
+        }
+        if moved {
+            container.updateTrackingAreas();
+        }
+        MOVING.set(false);
+    }
+}
+
+/// Whether the system opened Toki at login: its launch event says so
+/// while it is still the current one. Such a launch starts in the menu
+/// bar, with no window (as Onyx's does).
+#[cfg(target_os = "macos")]
+pub fn launched_at_login() -> bool {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    const fn four(code: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*code)
+    }
+    unsafe {
+        let manager: *mut AnyObject = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+        if manager.is_null() {
+            return false;
+        }
+        let event: *mut AnyObject = msg_send![manager, currentAppleEvent];
+        if event.is_null() {
+            return false;
+        }
+        let prop: *mut AnyObject = msg_send![event, paramDescriptorForKeyword: four(b"prdt")];
+        if prop.is_null() {
+            return false;
+        }
+        let value: u32 = msg_send![prop, enumCodeValue];
+        value == four(b"lgit")
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn launched_at_login() -> bool {
+    false
+}
+
+/// The first of the account's names, for the sidebar's foot until the
+/// person gives one; the account's short name when it has no full one.
+#[cfg(target_os = "macos")]
+pub fn user_first_name() -> String {
+    let full = objc2_foundation::NSFullUserName().to_string();
+    let name = full.split_whitespace().next().map(str::to_string).filter(|s| !s.is_empty()).unwrap_or_else(|| objc2_foundation::NSUserName().to_string());
+    capitalized(&name)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn user_first_name() -> String {
+    capitalized(&std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default())
+}
+
+fn capitalized(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
 
 /// Whether the app is in a bundle. A bare executable is nobody's app, and
 /// the system ends one that asks for the calendar with no words for its
@@ -649,3 +841,42 @@ pub fn keep_on_top(window: &gpui::Window) {
 #[cfg(not(target_os = "macos"))]
 pub fn keep_on_top(_window: &gpui::Window) {}
 
+
+/// The system's panel of colors, opened on `start`: each color chosen in it
+/// is told to `changed`, until the panel is opened again for another.
+#[cfg(target_os = "macos")]
+pub fn pick_color(start: [f32; 3], changed: impl Fn([f32; 3]) + 'static) {
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSColor, NSColorPanel, NSColorPanelColorDidChangeNotification, NSColorSpace};
+    use objc2_foundation::{NSNotification, NSNotificationCenter};
+    thread_local! {
+        static HEARD: std::cell::RefCell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { std::cell::RefCell::new(None) };
+    }
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let panel = NSColorPanel::sharedColorPanel(mtm);
+    let center = NSNotificationCenter::defaultCenter();
+    HEARD.with(|h| {
+        if let Some(old) = h.borrow_mut().take() {
+            unsafe { center.removeObserver(old.as_ref()) };
+        }
+    });
+    panel.setShowsAlpha(false);
+    let [r, g, b] = start;
+    panel.setColor(&NSColor::colorWithSRGBRed_green_blue_alpha(r.into(), g.into(), b.into(), 1.));
+    let seen = panel.clone();
+    let told = RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+        if let Some(c) = seen.color().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) {
+            changed([c.redComponent() as f32, c.greenComponent() as f32, c.blueComponent() as f32]);
+        }
+    });
+    let heard = unsafe { center.addObserverForName_object_queue_usingBlock(Some(NSColorPanelColorDidChangeNotification), Some(&panel), None, &told) };
+    HEARD.with(|h| *h.borrow_mut() = Some(heard));
+    NSApplication::sharedApplication(mtm).activate();
+    panel.makeKeyAndOrderFront(None);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn pick_color(_start: [f32; 3], _changed: impl Fn([f32; 3]) + 'static) {}

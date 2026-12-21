@@ -18,6 +18,8 @@ icu_calendar = "2"
 # A fetched face's pack: its sum, and the zip it is (`faces.rs`).
 sha2 = "0.10"
 zip = { version = "8", default-features = false, features = ["deflate"] }
+# The person's picture, cut square and made small (`you.rs`).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
 
 [target.'cfg(windows)'.dependencies]
 # The installer and updater on Windows; pinned to the version release.yml's vpk uses.

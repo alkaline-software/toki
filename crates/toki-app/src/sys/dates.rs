@@ -73,6 +73,8 @@ fn formatter(shape: Shape) -> Retained<NSDateFormatter> {
         Shape::ShortYear => "yyMMMd",
         Shape::Time if to_24() => "Hmm",
         Shape::Time => "hmm",
+        Shape::Weekday => "EEEE",
+        Shape::WeekdayShort => "EEE",
     }));
     KEPT.with_borrow_mut(|k| k.formatters.insert(shape, f.clone()));
     f

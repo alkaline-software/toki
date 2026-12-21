@@ -52,6 +52,9 @@ const CLOSED: [&[u8]; 2] = [include_bytes!("../../assets/icons/menubar-1x.png"),
 const OPEN: [&[u8]; 2] = [include_bytes!("../../assets/icons/menubar-open-1x.png"), include_bytes!("../../assets/icons/menubar-open.png")];
 
 thread_local! {
+    /// Whether the item is in the menu bar: the person may have it out
+    /// (Settings, General), and it is then kept, hidden.
+    static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The item, kept for the app's life, and whether the calendar is open.
     static ITEM: RefCell<Option<Retained<NSStatusItem>>> = const { RefCell::new(None) };
     static OPEN_NOW: RefCell<bool> = const { RefCell::new(false) };
@@ -227,9 +230,20 @@ pub fn install() -> Option<UnboundedReceiver<ItemPick>> {
     PICKS.set(tx).ok()?;
     let target: Retained<MenuTarget> = unsafe { msg_send![MenuTarget::alloc(mtm), init] };
     let status = make(mtm, &target);
+    status.setVisible(SHOWN.get());
     ITEM.with(|i| *i.borrow_mut() = Some(status));
     TARGET.with(|t| *t.borrow_mut() = Some(target));
     Some(rx)
+}
+
+/// The item in the menu bar or out of it. It is made once and kept.
+pub fn set_shown(shown: bool) {
+    SHOWN.set(shown);
+    ITEM.with(|i| {
+        if let Some(status) = i.borrow().as_ref() {
+            status.setVisible(shown);
+        }
+    });
 }
 
 /// The item's picture for the calendar open or not (`mark`);
@@ -295,7 +309,8 @@ pub fn frame() -> Option<(f32, f32, f32, f32)> {
 /// new one there.
 pub fn heal() {
     let Some(mtm) = MainThreadMarker::new() else { return };
-    if frame().is_some() {
+    // Out of the menu bar by the person's choice: nothing to heal.
+    if !SHOWN.get() || frame().is_some() {
         return;
     }
     let Some(target) = TARGET.with(|t| t.borrow().clone()) else { return };

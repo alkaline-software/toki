@@ -26,7 +26,7 @@ use crate::fonts::{cjk_native, ready, Families, Slot, AUTO, CJK, CUSTOM, SANS, S
 use crate::i18n::{t, tf};
 use crate::settings::{group, line};
 use crate::toki::Toki;
-use crate::widgets::{choice_pill, swallow_click, tip, Press};
+use crate::widgets::{chosen, choice_pill, hover_layer, lit, mix, next_frame, swallow_click, tip, Press};
 
 const TILE_H: f32 = 58.;
 const TILE_GAP: f32 = 8.;
@@ -111,10 +111,14 @@ impl Toki {
                 .rounded(px(10.))
                 .border_1()
                 .cursor_pointer()
-                .bg(tile_ground)
-                .border_color(if active { theme.primary } else { theme.border })
-                .when(active, |d| d.bg(theme.primary.opacity(0.08)))
-                .when(!active, |d| d.hover(|s| s.border_color(theme.muted_foreground)))
+                .map(|d| {
+                    // The chosen one's edge and wash come and go with it.
+                    let (on, moving) = chosen(&format!("set-face-on-{key}"), active);
+                    d.bg(mix(tile_ground, theme.primary.opacity(0.08), on))
+                        .border_color(mix(mix(theme.border, theme.muted_foreground, lit(&format!("set-face-{key}")).0), theme.primary, on))
+                        .child(hover_layer(format!("set-face-{key}")))
+                        .when(moving, |d| d.child(next_frame()))
+                })
                 .child(div().whitespace_nowrap().overflow_hidden().text_size(px(sample_px)).line_height(px(28.)).font_family(if here { family } else { window_face.clone() }).when(!here, |d| d.text_color(quiet)).child(sample))
                 .child(div().truncate().text_size(px(11.5)).text_color(if active { theme.foreground } else { quiet }).child(name))
                 .children(mark)
@@ -360,7 +364,7 @@ impl Toki {
         let moving = self.motion.amount(&clear_key, !none, cx);
         let clear = (!none || moving.is_some()).then(|| {
             let over = if theme.mode.is_dark() { theme.foreground.opacity(0.12) } else { theme.muted };
-            let ink = theme.foreground;
+            let x_lit = crate::widgets::lit(&format!("set-{clear_key}-x")).0;
             div()
                 .id(SharedString::from(format!("{clear_key}-x")))
                 .absolute()
@@ -372,8 +376,9 @@ impl Toki {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .text_color(quiet)
-                .hover(move |s| s.bg(over).text_color(ink))
+                .bg(over.opacity(over.a * x_lit))
+                .text_color(mix(quiet, theme.foreground, x_lit))
+                .child(hover_layer(format!("set-{clear_key}-x")))
                 .managed_tooltip(|window, cx| tip(t("Clear"), window, cx))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -399,10 +404,13 @@ impl Toki {
             .rounded(px(10.))
             .border_1()
             .cursor_pointer()
-            .bg(ground)
-            .border_color(if lit { theme.primary } else { theme.border })
-            .when(lit, |d| d.bg(theme.primary.opacity(0.08)))
-            .when(!lit, |d| d.hover(move |s| s.border_color(quiet)))
+            .map(|d| {
+                let (on, moving) = chosen(&format!("set-face-custom-on-{slot:?}"), lit);
+                d.bg(mix(ground, theme.primary.opacity(0.08), on))
+                    .border_color(mix(mix(theme.border, quiet, crate::widgets::lit(&format!("set-face-custom-{slot:?}")).0), theme.primary, on))
+                    .child(hover_layer(format!("set-face-custom-{slot:?}")))
+                    .when(moving, |d| d.child(next_frame()))
+            })
             .child(div().whitespace_nowrap().overflow_hidden().text_size(px(sample_px)).line_height(px(28.)).font_family(face).when(none, |d| d.text_color(quiet)).child(sample))
             .child(h_flex().gap(px(2.)).items_center().child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(if active { theme.foreground } else { quiet }).child(name)).child(mark))
             .when(!none, |d| {
@@ -601,8 +609,10 @@ impl Toki {
                         let family = rows[ix].clone();
                         let on = family == chosen;
                         let over = if dark { theme.foreground.opacity(0.06) } else { theme.muted };
+                        let hover = format!("set-font-row-{ix}");
                         h_flex()
                             .id(("font-row", ix))
+                            .relative()
                             .h(px(FONT_ROW_H))
                             .flex_shrink_0()
                             .px(px(10.))
@@ -612,7 +622,8 @@ impl Toki {
                             .cursor_pointer()
                             .text_size(px(13.))
                             .when(ix == at, |d| d.bg(if dark { theme.foreground.opacity(0.11) } else { theme.list_hover }))
-                            .when(ix != at, |d| d.hover(move |s| s.bg(over)))
+                            .when(ix != at, |d| d.bg(over.opacity(over.a * lit(&hover).0)))
+                            .child(hover_layer(hover))
                             .child(div().flex_1().min_w_0().truncate().child(families.shown(&family)))
                             .when(on, |d| d.child(Icon::new(gpui_component::IconName::Check).with_size(px(12.)).text_color(theme.primary)))
                             .on_click(cx.listener(move |this, _, window, cx| {

@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn every_phrase_asked_for_is_in_the_table() {
         let table = table();
-        let sources = [include_str!("main.rs"), include_str!("card.rs"), include_str!("detail.rs"), include_str!("faces.rs"), include_str!("toki.rs"), include_str!("settings.rs"), include_str!("widgets.rs"), include_str!("menu.rs"), include_str!("look.rs"), include_str!("sys.rs")];
+        let sources = [include_str!("main.rs"), include_str!("card.rs"), include_str!("detail.rs"), include_str!("edit.rs"), include_str!("avatar.rs"), include_str!("faces.rs"), include_str!("toki.rs"), include_str!("settings.rs"), include_str!("shell.rs"), include_str!("views.rs"), include_str!("tasks.rs"), include_str!("widgets.rs"), include_str!("menu.rs"), include_str!("look.rs"), include_str!("sys.rs"), include_str!("info.rs"), include_str!("sources.rs")];
         let mut asked: Vec<String> = Vec::new();
         for src in sources {
             asked_in(src, &mut asked);
