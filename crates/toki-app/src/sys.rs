@@ -137,8 +137,10 @@ mod status_item;
 
 // -- the clock and dates ------------------------------------------------------------
 
-/// How a day or a time is written.
+/// How a day or a time is written. The times are written by the system's
+/// formatters on a Mac alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub enum Shape {
     /// December 2026
     Month,
@@ -309,6 +311,7 @@ thread_local! {
 }
 
 /// The system's answer to `what` about `key`, asked once until forgotten.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn kept<T: Clone + 'static>(what: &'static str, key: &str, ask: impl FnOnce() -> T) -> T {
     if let Some(v) = ANSWERS.with_borrow(|a| a.get(&(what, key.to_string())).and_then(|v| v.downcast_ref::<T>()).cloned()) {
         return v;
@@ -466,6 +469,10 @@ pub(crate) fn mac_zone() -> Option<String> {
         let to = to.to_string_lossy();
         to.split_once("zoneinfo/").map(|(_, z)| z.to_string())
     })
+}
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn mac_zone() -> Option<String> {
+    None
 }
 
 /// How far a zone (or the Mac's, with none) is ahead of UTC now, in

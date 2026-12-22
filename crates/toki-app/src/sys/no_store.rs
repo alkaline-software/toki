@@ -3,6 +3,7 @@
 
 use futures::channel::oneshot;
 use toki_core::agenda::{Access, Event, Reminder, Source};
+use toki_core::edit::{EventDraft, ReminderDraft};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -61,6 +62,26 @@ impl Held {
     }
 
     pub fn unskip(&self, _id: &str) -> Result<(), String> {
+        Err("not on this system".into())
+    }
+
+    pub fn defaults(&self) -> (Option<String>, Option<String>) {
+        (None, None)
+    }
+
+    pub fn save_event(&self, _at: Option<(String, f64)>, _was: Option<EventDraft>, _draft: EventDraft, _future: bool) -> Result<(String, f64), String> {
+        Err("not on this system".into())
+    }
+
+    pub fn remove_event(&self, _id: &str, _start: f64, _future: bool) -> Result<(), String> {
+        Err("not on this system".into())
+    }
+
+    pub fn save_reminder(&self, _id: Option<String>, _was: Option<ReminderDraft>, _draft: ReminderDraft) -> Result<String, String> {
+        Err("not on this system".into())
+    }
+
+    pub fn remove_reminder(&self, _id: &str) -> Result<(), String> {
         Err("not on this system".into())
     }
 }
