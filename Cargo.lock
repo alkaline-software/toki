@@ -6834,7 +6834,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "toki-app"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -6869,7 +6869,7 @@ dependencies = [
 
 [[package]]
 name = "toki-core"
-version = "1.7.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",

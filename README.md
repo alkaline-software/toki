@@ -1,22 +1,23 @@
-<p align="center"><img src=".github/readme.gif" alt="A press on Toki's icon in the menu bar opens the month under it. A day is chosen and shows what it holds, an event opens its details beside it, and on the Reminders tab a reminder is ticked off." width="100%"></p>
+<p align="center"><img src=".github/readme.gif" alt="In Toki's window a day of the month is chosen and the panel beside it shows the day, an event's details open, the day's weather unfolds into its hours, and the page turns to the year. Then a press on Toki's icon in the menu bar opens the month under it, its Reminders tab is chosen and a reminder is ticked off." width="100%"></p>
 
 # Toki 時
 
-*A calendar in your menu bar.*
+*Your calendar, and the month in your menu bar.*
 
 [Download](https://github.com/alkaline-software/toki/releases/latest) · [Changelog](CHANGELOG.md)
 
-Toki shows your events, your reminders, and the Chinese calendar's dates. Its name is Japanese for time.
+Toki shows your events, your reminders, and the Chinese calendar's dates, in a window of its own and under an icon in the menu bar. Its name is Japanese for time.
 
-Click the icon and the month opens under it. Each day has its lunar date, solar term or festival, and a dot for every calendar with something on it. Under the month is what the chosen day holds. The other tab has every open reminder, grouped by how often it repeats.
+The window has the day, the week, the month and the year, with the sidebar's small month and your calendars at the left and a panel at the right with the day's weather and what it holds. The menu bar's icon opens the month from any app, with the chosen day's events under it and every open reminder on its other tab.
 
-- **Events:** press one for its details, beside the calendar. Links, phone numbers and addresses in them open in the browser, the Phone app and Google Maps.
-- **Reminders:** tick one off in either tab. ⌘Z takes it back.
-- **Getting around:** scroll over the month, or use the arrow keys. ⌘T returns to today.
-- **Pin:** keep the window open while you work in another app.
-- **Settings:** which calendars and lists are shown, the day a week starts on, lunar dates, appearance, fonts, how much shows through the glass, language. Right-click the icon, or press ⌘,.
+- **Events:** press one for its details. Links, phone numbers and addresses in them open in the browser, the Phone app and Google Maps. Make, change and delete events, with their time zone, repeats and alerts, and undo with ⌘Z.
+- **Reminders:** tick one off in place, skip one occurrence of a repeating one, or make a new one.
+- **Calendars:** show or hide them, make, rename and recolor them, share them, and subscribe to public ones.
+- **Weather:** the day's forecast and its hours beside the calendar, the weather of the past year, and the year's temperatures by month.
+- **Getting around:** the scroll wheel, ⌘[ and ⌘] turn a page, ⌘T returns to today.
+- **Settings:** the calendars and lists shown, the day a week starts on, lunar dates, units, appearance, fonts, language, and whether the menu bar icon is there.
 
-Toki reads the calendars and reminders your Mac already has, so there is no account to add. It asks for both the first time, and Settings, General shows what you allowed. What is in them stays on your Mac.
+Toki reads the calendars and reminders your Mac already has, so there is no account to add. It asks for both the first time, and Settings, General shows what you allowed. What is in them stays on your Mac. For the weather, Toki sends the location of your time zone's city to MET Norway and NASA POWER, and nothing else.
 
 ## Build it
 

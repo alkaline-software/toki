@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.0.0
+
+Toki now has a window of its own, beside the month in the menu bar.
+
+1. **The window.** The day, the week, the month and the year, with a sidebar of the small month and your calendars, and a panel beside each page with what it holds.
+2. **Editing.** Make, change and delete events and reminders, with repeats, up to three alerts, and undo with ⌘Z.
+3. **Time zones.** Show the calendar in another time zone, give an event a zone of its own, or let it float with you.
+4. **Calendars.** Show, hide, reorder, rename, recolor, share and subscribe to calendars, from the sidebar or Settings.
+5. **Weather.** The day's forecast and its hours, the past year's weather, and this year's temperatures by month.
+6. **Search.** Find events and reminders by their name, place or notes.
+7. **The menu bar.** The month there opens the window, makes new events and reminders, and can be turned off in Settings.
+8. **Settings.** Units, a choice of second calendar, and your name and picture, shared with Alkaline's other apps.
+
+**Fixes**
+
+- Smoother drawing of the year and of busy days.
+- The smallest window keeps every page readable.
+
 ## v1.7.0
 
 MiniCalendar is now Toki, rebuilt from the ground up.
