@@ -18,12 +18,13 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, Size, Theme};
 
-use toki_core::agenda::{Event, Every, Moment, Reminder};
+use toki_core::agenda::{Due, Event, Every, Moment, Reminder};
 use toki_core::day::{grid, month_from, Day};
-use toki_core::edit::{parse_time, EventDraft, ReminderDraft};
+use toki_core::edit::{parse_time, EventDraft, EventZone, ReminderDraft};
 
 use crate::card::{group_name, seen};
 use crate::detail::Detail;
@@ -53,7 +54,7 @@ impl Target {
         matches!(self, Target::NewEvent | Target::NewReminder)
     }
 
-    fn repeats(&self) -> bool {
+    pub(crate) fn repeats(&self) -> bool {
         matches!(self, Target::Event { repeats: true, .. })
     }
 }
@@ -68,6 +69,9 @@ pub(crate) enum Draft {
 /// Something written, which ⌘Z takes back and ⌘⇧Z does again.
 pub(crate) enum Op {
     Tick(String, bool),
+    /// A time of a repeating reminder put away, the reminder moved on to
+    /// its next: taken back by its due again, which made-up days keep here.
+    Skip(String, Option<Due>),
     /// Made: taken back by putting it away.
     Made { at: Target, draft: Draft },
     /// Changed from `before` to `after`: taken back by writing `before`.
@@ -84,7 +88,7 @@ enum Job {
 
 /// Which way a write goes on the undo stacks.
 #[derive(Clone, Copy, PartialEq)]
-enum Way {
+pub(crate) enum Way {
     /// The person did it: it may be taken back, and what was undone is gone.
     Done,
     Undone,
@@ -138,9 +142,8 @@ impl Toki {
                 entries.push(choice("edit", "icons/pencil-simple.svg", t("Edit")));
             }
             entries.push(choice("copy", "icons/copy.svg", t("Copy")));
-            entries.extend([Entry::Rule, choice("open", "icons/external-link.svg", t("Open in Calendar"))]);
             if mine {
-                entries.extend([Entry::Rule, choice("delete", "icons/trash.svg", t("Delete Event"))]);
+                entries.extend([Entry::Rule, danger("delete", "icons/trash.svg", t("Delete Event"))]);
             }
         } else if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
             let mine = self.source(&r.source).is_none_or(|s| s.writable);
@@ -159,9 +162,8 @@ impl Toki {
                     entries.push(choice("due-tomorrow", "icons/arrow-forward-up.svg", t("Due Tomorrow")));
                 }
             }
-            entries.extend([Entry::Rule, choice("open", "icons/external-link.svg", t("Open in Reminders"))]);
             if mine {
-                entries.extend([Entry::Rule, choice("delete", "icons/trash.svg", t("Delete Reminder"))]);
+                entries.extend([Entry::Rule, danger("delete", "icons/trash.svg", t("Delete Reminder"))]);
             }
         } else {
             return;
@@ -179,6 +181,30 @@ impl Toki {
         self.menu_on = Some(on);
         self.menu_place = place;
         self.menus.show("card", at, entries);
+        if let Some(m) = self.menus.open.as_mut() {
+            m.what = "main";
+        }
+        cx.notify();
+    }
+
+    /// Both sections, over the switch at the sidebar's foot, the one shown
+    /// ticked; a press on the switch while they show puts them away.
+    pub(crate) fn show_sections(&mut self, cx: &mut Context<Self>) {
+        if self.menus.open.is_some() && matches!(self.menu_on, Some(MenuOn::Sections)) {
+            self.menus.close(cx);
+            self.menu_on = None;
+            cx.notify();
+            return;
+        }
+        let Some(over) = self.main.places.borrow().get("main:section-switch").copied() else { return };
+        let shown = self.section();
+        let entries = ["calendars", "reminders"].into_iter().map(|s| {
+            let (icon, label) = crate::shell::section_look(s);
+            Entry::Choice { id: s.into(), icon, label: t(label).into(), picture: false, chosen: s == shown }
+        }).collect();
+        self.menu_on = Some(MenuOn::Sections);
+        self.menu_place = None;
+        self.menus.show_over("card", over, entries);
         if let Some(m) = self.menus.open.as_mut() {
             m.what = "main";
         }
@@ -256,7 +282,7 @@ impl Toki {
             if events && s.can_share && s.owner.is_none() && s.mine() {
                 entries.push(choice("sharing", "icons/users.svg", t("Sharing Settings…")));
                 if !s.sharees.is_empty() || s.public {
-                    entries.push(choice("stop-sharing", "icons/user-x.svg", t("Stop Sharing…")));
+                    entries.push(danger("stop-sharing", "icons/user-x.svg", t("Stop Sharing…")));
                 }
             }
             rule(&mut entries);
@@ -280,9 +306,9 @@ impl Toki {
         if let Some(s) = &source {
             rule(&mut entries);
             if s.subscribed && s.mine() {
-                entries.push(choice("unsubscribe", "icons/trash.svg", t("Unsubscribe")));
+                entries.push(danger("unsubscribe", "icons/trash.svg", t("Unsubscribe")));
             } else if s.writable && s.mine() && s.owner.is_none() {
-                entries.push(choice("delete-source", "icons/trash.svg", t("Delete")));
+                entries.push(danger("delete-source", "icons/trash.svg", t("Delete")));
             }
             if s.mine() {
                 rule(&mut entries);
@@ -310,6 +336,10 @@ impl Toki {
     fn pick_on(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(on) = self.menu_on.take() else { return };
         match (on, id) {
+            (MenuOn::Sections, which) => self.go_section(which, cx),
+            (MenuOn::Zone, "system") => self.set_zone(None, cx),
+            (MenuOn::Zone, "more") => self.show_zones_all(cx),
+            (MenuOn::Zone, zone) => self.set_zone(Some(zone.to_string()), cx),
             (MenuOn::Day(day), "new-event") if self.main_anchor.is_some() => self.main_new(false, Some(day), cx),
             (MenuOn::Day(day), "new-reminder") if self.main_anchor.is_some() => self.main_new(true, Some(day), cx),
             (MenuOn::Day(day), "new-event") => self.begin_new(false, day, cx),
@@ -326,7 +356,6 @@ impl Toki {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }
-            (MenuOn::Row(key), "open") => self.open_elsewhere(&key),
             (MenuOn::Row(key), "delete") => self.ask_delete(key, cx),
             (MenuOn::Row(key), "tick" | "untick") => {
                 if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
@@ -417,10 +446,8 @@ impl Toki {
     /// those are shown.
     fn date_words(&self, day: Day) -> String {
         let mut words = day_text(Shape::Long, day);
-        if self.lunar() {
-            if let Some(l) = toki_core::almanac::Lunar::of(day) {
-                words = format!("{words} {}", crate::toki::almanac_text(&l.full()));
-            }
+        if let Some(other) = crate::second::full(self.second(), day) {
+            words = format!("{words} {other}");
         }
         words
     }
@@ -444,15 +471,6 @@ impl Toki {
         Some([Some(crate::card::named(r.title.clone())), due].into_iter().flatten().collect::<Vec<_>>().join("\n"))
     }
 
-    /// The system's own app, on the row's event or reminder.
-    fn open_elsewhere(&self, key: &str) {
-        if let Some(e) = self.events.iter().find(|e| event_key(e) == key) {
-            crate::sys::open(&format!("ical://ekevent/{}?method=show&options=more", url_part(&e.id)));
-        } else if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
-            crate::sys::open(&format!("x-apple-reminderkit://REMCDReminder/{}", url_part(&r.id)));
-        }
-    }
-
     // -- the editor ------------------------------------------------------------------------
 
     /// Something new on `day`, in the editor beside its square or, for a
@@ -473,12 +491,22 @@ impl Toki {
 
     /// The editor on a row's event or reminder, beside the row.
     pub(crate) fn begin_edit(&mut self, key: String, cx: &mut Context<Self>) {
+        if let Some((target, was, draft)) = self.edit_of(&key) {
+            self.open_editor(key, target, was, draft, cx);
+        }
+    }
+
+    /// What the editor holds for a row's event or reminder: where it
+    /// writes, what it was, and the draft.
+    pub(crate) fn edit_of(&self, key: &str) -> Option<(Target, Option<Draft>, Draft)> {
         if let Some(e) = self.events.iter().find(|e| event_key(e) == key && !e.fixed) {
-            let d = EventDraft::of(e);
-            self.open_editor(key, Target::of_event(e), Some(Draft::Event(d.clone())), Draft::Event(d), cx);
-        } else if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
-            let d = ReminderDraft::of(r);
-            self.open_editor(key, Target::Reminder { id: r.id.clone() }, Some(Draft::Reminder(d.clone())), Draft::Reminder(d), cx);
+            let d = crate::sys::event_draft(e);
+            Some((Target::of_event(e), Some(Draft::Event(d.clone())), Draft::Event(d)))
+        } else {
+            self.reminders.iter().find(|r| row_key(r) == key).map(|r| {
+                let d = ReminderDraft::of(r);
+                (Target::Reminder { id: r.id.clone() }, Some(Draft::Reminder(d.clone())), Draft::Reminder(d))
+            })
         }
     }
 
@@ -490,12 +518,76 @@ impl Toki {
                 self.open_asking(key, cx);
                 return;
             }
-            let (at, draft) = (Target::of_event(e), Draft::Event(EventDraft::of(e)));
+            let (at, draft) = (Target::of_event(e), Draft::Event(crate::sys::event_draft(e)));
             self.remove(at, draft, false, cx);
         } else if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
+            if r.repeats.is_some() && r.due.is_some() && !r.done {
+                self.open_asking(key, cx);
+                return;
+            }
             let (at, draft) = (Target::Reminder { id: r.id.clone() }, Draft::Reminder(ReminderDraft::of(r)));
             self.remove(at, draft, false, cx);
         }
+    }
+
+    /// This time of a repeating reminder put away, as the system's
+    /// Reminders does: the reminder moved on to its next time. With `back`,
+    /// the time skipped brought back (`back` holds its due for made-up
+    /// days, which have no store to keep it).
+    pub(crate) fn skip(&mut self, id: String, back: Option<Option<Due>>, way: Way, cx: &mut Context<Self>) {
+        let Some(r) = self.reminders.iter().find(|r| r.id == id).cloned() else { return };
+        self.writing = true;
+        let was = r.due;
+        let asked: Task<Result<(), String>> = match self.store.clone() {
+            Some(store) => {
+                let (id, undoing) = (id.clone(), back.is_some());
+                let rx = store.ask(move |held| if undoing { held.unskip(&id) } else { held.skip(&id) });
+                cx.background_spawn(async move { rx.await.unwrap_or_else(|_| Err("the calendar went away".into())) })
+            }
+            None => {
+                let due = match back {
+                    Some(due) => due,
+                    None => r.due.zip(r.repeats).map(|(d, (every, n))| d.next(every, n)),
+                };
+                let mut now = self.reminders.clone();
+                now.iter_mut().filter(|x| x.id == id).for_each(|x| x.due = due);
+                self.reminders = now;
+                Task::ready(Ok(()))
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let said = asked.await;
+            let _ = this.update(cx, |this, cx| {
+                this.writing = false;
+                match said {
+                    Err(why) => {
+                        this.notice_quiet = false;
+                        this.notice = Some((tf("It could not be written: {why}", &[("why", &why)]).into(), Cell::default()));
+                    }
+                    Ok(()) => {
+                        let op = Op::Skip(id, was);
+                        match way {
+                            Way::Done => {
+                                this.redo.clear();
+                                this.undo.push(op);
+                                this.notice = Some((t("Deleted. ⌘Z brings it back.").into(), Cell::default()));
+                                this.notice_quiet = true;
+                            }
+                            Way::Undone => this.redo.push(op),
+                            Way::Redone => this.undo.push(op),
+                        }
+                    }
+                }
+                if this.store.is_some() {
+                    this.read(true, cx);
+                } else {
+                    this.arrange();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     // -- writing ---------------------------------------------------------------------------
@@ -522,6 +614,7 @@ impl Toki {
                 self.redo.push(Op::Tick(id.clone(), done));
                 self.complete(id, !done, cx);
             }
+            Some(Op::Skip(id, was)) => self.skip(id, Some(was), Way::Undone, cx),
             Some(Op::Made { at, draft }) => {
                 self.forget_row(&at);
                 self.gone_draft = Some(draft);
@@ -546,6 +639,7 @@ impl Toki {
                 self.undo.push(Op::Tick(id.clone(), done));
                 self.complete(id, done, cx);
             }
+            Some(Op::Skip(id, _)) => self.skip(id, None, Way::Redone, cx),
             Some(Op::Made { draft, .. }) => {
                 let at = if matches!(draft, Draft::Event(_)) { Target::NewEvent } else { Target::NewReminder };
                 self.run(Job::Save { at, was: None, draft }, false, Way::Redone, cx);
@@ -685,7 +779,12 @@ impl Toki {
         let _ = future;
         match job {
             Job::Save { at, draft: Draft::Event(d), .. } => {
-                let (start, end) = (seconds(d.from, d.all_day), seconds(if d.all_day { toki_core::edit::later(Moment { day: d.to.day, minute: 0 }, 1440) } else { d.to }, d.all_day));
+                let (start, end) = (seconds(d.from, d.all_day, &d.zone), seconds(if d.all_day { toki_core::edit::later(Moment { day: d.to.day, minute: 0 }, 1440) } else { d.to }, d.all_day, &d.zone));
+                let zone = match &d.zone {
+                    toki_core::edit::EventZone::In(z) => Some(z.clone()),
+                    toki_core::edit::EventZone::Shown => Some(crate::sys::shown_zone()),
+                    toki_core::edit::EventZone::Floating => None,
+                };
                 let id = match &at {
                     Target::Event { id, start, .. } => {
                         self.events.retain(|e| !(e.id == *id && e.start == *start));
@@ -696,7 +795,7 @@ impl Toki {
                         format!("made-{}", self.made)
                     }
                 };
-                let e = Event { id: id.clone(), source: d.calendar.clone(), title: d.title.clone(), location: Some(d.location.clone()).filter(|l| !l.is_empty()), notes: Some(d.notes.clone()).filter(|n| !n.is_empty()), url: None, all_day: d.all_day, start, end, from: crate::sys::moment(start), to: crate::sys::moment(end), repeats: d.repeat, canceled: false, on_map: false, alert: d.alert, fixed: false };
+                let e = Event { id: id.clone(), source: d.calendar.clone(), title: d.title.clone(), location: Some(d.location.clone()).filter(|l| !l.is_empty()), notes: Some(d.notes.clone()).filter(|n| !n.is_empty()), url: Some(d.url.clone()).filter(|u| !u.is_empty()), all_day: d.all_day, start, end, from: crate::sys::moment(start), to: crate::sys::moment(end), repeats: d.repeat, canceled: false, on_map: false, alerts: d.alerts.clone(), fixed: false, zone, invite: None, people: Vec::new(), meeting: None };
                 self.events.push(e);
                 self.events.sort_by(|a, b| b.all_day.cmp(&a.all_day).then(a.start.total_cmp(&b.start)));
                 Ok(Some(Target::Event { id, start, repeats: d.repeat.is_some() }))
@@ -709,7 +808,7 @@ impl Toki {
                         format!("made-{}", self.made)
                     }
                 };
-                let r = Reminder { id: id.clone(), source: d.list.clone(), title: d.title.clone(), notes: Some(d.notes.clone()).filter(|n| !n.is_empty()), url: None, priority: d.priority, due: d.due, repeats: d.repeat, done: false };
+                let r = Reminder { id: id.clone(), source: d.list.clone(), title: d.title.clone(), notes: Some(d.notes.clone()).filter(|n| !n.is_empty()), url: Some(d.url.clone()).filter(|u| !u.is_empty()), priority: d.priority, due: d.due, repeats: d.repeat, alert: d.alert, done: false };
                 let mut now = self.reminders.clone();
                 match now.iter_mut().find(|x| x.id == id) {
                     Some(x) => *x = Reminder { done: x.done, ..r },
@@ -736,10 +835,10 @@ fn id_is_tick(key: &str, reminders: &[Reminder]) -> bool {
     reminders.iter().find(|r| row_key(r) == key).is_some_and(|r| !r.done)
 }
 
-/// A moment on the person's clock in seconds since 1970; a day that lasts
-/// all of it from its first moment.
-fn seconds(m: Moment, all_day: bool) -> f64 {
-    crate::sys::begins(m.day) + if all_day { 0. } else { f64::from(m.minute) * 60. }
+/// A moment of a draft in seconds since 1970, on the clocks of its zone; a
+/// day that lasts all of it from its first moment.
+fn seconds(m: Moment, all_day: bool, zone: &toki_core::edit::EventZone) -> f64 {
+    if all_day { crate::sys::begins(m.day) } else { crate::sys::draft_seconds(m, zone) }
 }
 
 /// What the details' window draws from the calendar's state, taken once a
@@ -748,6 +847,10 @@ pub(crate) struct Sources {
     pub calendars: Vec<toki_core::agenda::Source>,
     pub lists: Vec<toki_core::agenda::Source>,
     pub today: Day,
+    /// The zones chosen last, for the short list of an event's zones.
+    pub zones: Vec<String>,
+    /// The second calendar, where it is shown.
+    pub second: Option<crate::second::Second>,
 }
 
 impl Sources {
@@ -782,6 +885,77 @@ pub(crate) enum MenuOn {
     Card(&'static str),
     /// An account's name over its calendars (`true`) or its lists.
     Group(bool, String),
+    /// The switch at the sidebar's foot: the calendar or the reminders.
+    Sections,
+    /// The time zone the calendar is in.
+    Zone,
+}
+
+/// The zones an event's hours may be in, few: the one the calendar is
+/// shown in, its own and those chosen last, two besides, and More…, which
+/// opens the whole table (`zone_table`).
+fn zone_entries(current: &EventZone, recent: &[String]) -> Vec<Entry> {
+    let shown = crate::sys::shown_zone();
+    let lead = |z: &str| SharedString::from(crate::sys::offset_text(crate::sys::zone_offset(Some(z))));
+    let is_shown = matches!(current, EventZone::Shown) || matches!(current, EventZone::In(z) if *z == shown);
+    let mut entries = vec![Entry::Lead { id: "shown".into(), lead: lead(&shown), label: zone_words(&shown).0.into(), note: zone_words(&shown).1.into(), chosen: is_shown }];
+    let own = match current {
+        EventZone::In(z) => Some(z.clone()),
+        _ => None,
+    };
+    let mut others: Vec<String> = Vec::new();
+    for z in own.iter().chain(recent) {
+        if *z != shown && !others.contains(z) {
+            others.push(z.clone());
+        }
+    }
+    others.truncate(2);
+    entries.extend(others.into_iter().map(|z| Entry::Lead { lead: lead(&z), label: zone_words(&z).0.into(), note: zone_words(&z).1.into(), chosen: !is_shown && matches!(current, EventZone::In(c) if *c == z), id: z.into() }));
+    entries.push(Entry::Rule);
+    entries.push(Entry::Choice { id: "more".into(), icon: "icons/globe.svg", label: t("More…").into(), picture: false, chosen: false });
+    entries
+}
+
+/// The whole table of zones, from More…: the one the calendar is shown in
+/// at the top, then the world's, a city each, from the farthest behind UTC
+/// to the farthest ahead.
+fn zone_table(current: &EventZone) -> Vec<Entry> {
+    let shown = crate::sys::shown_zone();
+    let lead = |z: &str| SharedString::from(crate::sys::offset_text(crate::sys::zone_offset(Some(z))));
+    let is_shown = matches!(current, EventZone::Shown) || matches!(current, EventZone::In(z) if *z == shown);
+    let mut entries = vec![Entry::Lead { id: "shown".into(), lead: lead(&shown), label: zone_words(&shown).0.into(), note: zone_words(&shown).1.into(), chosen: is_shown }, Entry::Rule];
+    let mut names: Vec<String> = crate::sys::ZONES.iter().map(|z| z.to_string()).filter(|z| *z != shown).collect();
+    if let EventZone::In(z) = current {
+        if !names.contains(z) && *z != shown {
+            names.push(z.clone());
+        }
+    }
+    names.sort_by_key(|z| crate::sys::zone_offset(Some(z)));
+    entries.extend(names.into_iter().map(|z| Entry::Lead { lead: lead(&z), label: zone_words(&z).0.into(), note: zone_words(&z).1.into(), chosen: !is_shown && matches!(current, EventZone::In(c) if *c == z), id: z.into() }));
+    entries
+}
+
+/// A zone's line in a menu: its city, then its name beside it; a zone with
+/// no city (GMT, an offset alone) by its name alone.
+pub(crate) fn zone_words(z: &str) -> (String, String) {
+    match crate::sys::zone_city(Some(z)) {
+        city if city.is_empty() => (crate::sys::zone_name(Some(z)), String::new()),
+        city => (city, crate::sys::zone_name(Some(z))),
+    }
+}
+
+/// An event's zone as its field reads: the city and how far it is from
+/// UTC, or a zone with no city (GMT, an offset alone) by its name; floating,
+/// the one the calendar is shown in, quiet beside its switch.
+fn zone_label(zone: &EventZone) -> String {
+    let named = |z: &str| match crate::sys::zone_city(Some(z)) {
+        city if city.is_empty() => crate::sys::zone_name(Some(z)),
+        city => format!("{city} · {}", crate::sys::offset_text(crate::sys::zone_offset(Some(z)))),
+    };
+    match zone {
+        EventZone::Floating | EventZone::Shown => named(&crate::sys::shown_zone()),
+        EventZone::In(z) => named(z),
+    }
 }
 
 /// A line between two groups of a menu, where the group before has any.
@@ -795,18 +969,37 @@ fn choice(id: &'static str, icon: &'static str, label: &'static str) -> Entry {
     Entry::Choice { id: id.into(), icon, label: label.into(), picture: false, chosen: false }
 }
 
-/// An identifier as a part of an address.
-fn url_part(id: &str) -> String {
-    id.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~') { c.to_string() } else { c.to_string().bytes().map(|b| format!("%{b:02X}")).collect() }).collect()
+/// A choice that cannot be taken back, in red.
+fn danger(id: &'static str, icon: &'static str, label: &'static str) -> Entry {
+    Entry::Danger { id: id.into(), icon, label: label.into() }
+}
+
+/// The calendars (or the lists) an event (or a reminder) may be moved to,
+/// by their account, each under its name, as the sidebar has them and the
+/// system's Calendar does (`toki_core::agenda::in_order`); `chosen` ticked.
+pub(crate) fn source_entries(toki: &Sources, event: bool, chosen: &str, theme: &Theme) -> Vec<Entry> {
+    let sources: Vec<&toki_core::agenda::Source> = (if event { &toki.calendars } else { &toki.lists }).iter().filter(|s| s.writable).collect();
+    let several = sources.iter().any(|s| s.account != sources[0].account);
+    let mut entries: Vec<Entry> = Vec::new();
+    for (n, s) in sources.iter().enumerate() {
+        if several && (n == 0 || sources[n - 1].account != s.account) {
+            if n > 0 {
+                entries.push(Entry::Rule);
+            }
+            entries.push(Entry::Head(if s.account.is_empty() { t(if event { "Calendars" } else { "Lists" }).into() } else { s.account.clone().into() }));
+        }
+        entries.push(Entry::Dot { id: s.id.clone().into(), color: seen(color(s), theme), label: s.title.clone().into(), chosen: s.id == chosen });
+    }
+    entries
 }
 
 // -- the editor's window ---------------------------------------------------------------------
 
-/// The column the names of the editor's lines stand in.
-const LABEL_W: f32 = 68.;
-const LINE_H: f32 = 34.;
-const FIELD_H: f32 = 26.;
-const TIME_W: f32 = 86.;
+/// The card an alert of one's own is asked in: its width, and its height
+/// without the line for the time on the day.
+const CUSTOM_W: f32 = 300.;
+const CUSTOM_H: f32 = 108.;
+
 /// A day of the list of days the date fields drop.
 const CELL_W: f32 = 30.;
 const CELL_H: f32 = 28.;
@@ -819,6 +1012,8 @@ pub(crate) enum Field {
     From,
     To,
     Due,
+    /// The time of day an all-day event's own alert sounds at.
+    Alert,
 }
 
 /// The list of days a date field drops: which, the month it shows, where
@@ -831,6 +1026,169 @@ pub(crate) struct Picking {
     born: Rc<Cell<Option<Instant>>>,
 }
 
+actions!(toki_clock, [ClockUp, ClockDown]);
+
+/// The context round each of a time's two fields, where Up and Down step
+/// it (bound over the field's own Up and Down, `main.rs`).
+pub(crate) const CLOCK: &str = "Clock";
+
+/// A time's two fields, the hour on a clock of 12 and the minute, each
+/// taking digits alone.
+#[derive(Clone)]
+pub(crate) struct Clock {
+    hour: Entity<InputState>,
+    minute: Entity<InputState>,
+}
+
+impl Clock {
+    fn new(minute: Option<u16>, window: &mut Window, cx: &mut Context<Detail>) -> Self {
+        let digits = |placeholder: &'static str, value: String, window: &mut Window, cx: &mut Context<Detail>| cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).validate(|t, _| t.len() <= 2 && t.chars().all(|c| c.is_ascii_digit())).default_value(value));
+        let (h, m) = clock_words(minute);
+        Self { hour: digits("--", h, window, cx), minute: digits("--", m, window, cx) }
+    }
+}
+
+/// A time's two fields heard: the hour goes on to the minute once it can
+/// only be whole (two digits, or one no hour of two begins with); one digit
+/// alone is read after a moment; leaving, or Return, reads it.
+fn watch_clock(clock: &Clock, field: Field, window: &mut Window, cx: &mut Context<Detail>) {
+    // The hour goes on to the minute once it can only be whole: two
+    // digits, or one that no hour of two begins with.
+    let minute = clock.minute.clone();
+    cx.subscribe_in(&clock.hour, window, move |this: &mut Detail, input, ev: &InputEvent, window, cx| match ev {
+        InputEvent::Change => {
+            let text = input.read(cx).value().to_string();
+            if text.len() == 2 || text.parse::<u16>().is_ok_and(|h| h >= 2) {
+                this.take_time(field, false, window, cx);
+                let focus = minute.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+                minute.update(cx, |s, cx| s.select_all(window, cx));
+            } else if text.len() == 1 {
+                this.take_after_a_while(field, false, input.clone(), text, window, cx);
+            }
+        }
+        InputEvent::Blur => this.take_time(field, false, window, cx),
+        InputEvent::PressEnter { .. } => {
+            this.take_time(field, false, window, cx);
+            this.enter_in_clock(field, window, cx);
+        }
+        _ => {}
+    })
+    .detach();
+    cx.subscribe_in(&clock.minute, window, move |this: &mut Detail, input, ev: &InputEvent, window, cx| match ev {
+        InputEvent::Change => {
+            let text = input.read(cx).value().to_string();
+            if text.len() == 2 {
+                this.take_time(field, true, window, cx);
+                input.update(cx, |s, cx| s.select_all(window, cx));
+            } else if text.len() == 1 {
+                this.take_after_a_while(field, true, input.clone(), text, window, cx);
+            }
+        }
+        InputEvent::Blur => this.take_time(field, true, window, cx),
+        InputEvent::PressEnter { .. } => {
+            this.take_time(field, true, window, cx);
+            this.enter_in_clock(field, window, cx);
+        }
+        _ => {}
+    })
+    .detach();
+}
+
+/// A time's words in its two fields: 3 and 05; nothing, without a time.
+pub(crate) fn clock_words(minute: Option<u16>) -> (String, String) {
+    minute.map_or((String::new(), String::new()), |m| (((m / 60 % 24 + 11) % 12 + 1).to_string(), format!("{:02}", m % 60)))
+}
+
+/// The hour typed read against the time it had: 1 to 12 in the half of
+/// the day it was in, 13 to 23 and 0 on a clock of 24.
+fn typed_hour(text: &str, was: Option<u16>) -> Option<u16> {
+    let h: u16 = text.parse().ok()?;
+    let pm = was.is_some_and(|m| m >= 720);
+    let h24 = match h {
+        0 => 0,
+        1..=12 => h % 12 + if pm { 12 } else { 0 },
+        13..=23 => h,
+        _ => return None,
+    };
+    Some(h24 * 60 + was.map_or(0, |m| m % 60))
+}
+
+/// The minute typed, 0 to 59, in the hour the time had.
+fn typed_minute(text: &str, was: Option<u16>) -> Option<u16> {
+    let m: u16 = text.parse().ok().filter(|m| *m < 60)?;
+    Some(was.map_or(toki_core::edit::FIRST_HOUR / 60 * 60, |w| w / 60 * 60) + m)
+}
+
+/// The units an alert of its own is counted in.
+#[derive(Clone, Copy, PartialEq)]
+enum Unit {
+    Minutes,
+    Hours,
+    Days,
+    Weeks,
+}
+
+impl Unit {
+    fn minutes(self) -> i32 {
+        match self {
+            Unit::Minutes => 1,
+            Unit::Hours => 60,
+            Unit::Days => 1440,
+            Unit::Weeks => 10080,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Unit::Minutes => "minutes",
+            Unit::Hours => "hours",
+            Unit::Days => "days",
+            Unit::Weeks => "weeks",
+        }
+    }
+}
+
+/// An alert of the person's own, from Custom… at the foot of the alerts:
+/// so many minutes, hours, days or weeks before, and for one all day the
+/// time on that day, in a small card over the line it sets.
+#[derive(Clone)]
+pub(crate) struct Custom {
+    slot: &'static str,
+    amount: Entity<InputState>,
+    unit: Unit,
+    all_day: bool,
+    at: u16,
+    clock: Clock,
+    place: Point<Pixels>,
+    above: bool,
+    born: Rc<Cell<Option<Instant>>>,
+}
+
+/// An alert of its own as the card asks it: how many, of what, and for
+/// one all day the time on that day.
+fn custom_parts(alert: Option<i32>, all_day: bool) -> (i32, Unit, u16) {
+    match (alert, all_day) {
+        (None, true) => (1, Unit::Days, 540),
+        (Some(m), true) => {
+            let days = if m <= 0 { 0 } else { (m + 1439) / 1440 };
+            let at = (days * 1440 - m) as u16;
+            if days > 0 && days % 7 == 0 { (days / 7, Unit::Weeks, at) } else { (days, Unit::Days, at) }
+        }
+        (None, false) => (15, Unit::Minutes, 540),
+        (Some(m), false) => {
+            let m = m.max(0);
+            let unit = [Unit::Weeks, Unit::Days, Unit::Hours].into_iter().find(|u| m > 0 && m % u.minutes() == 0).unwrap_or(Unit::Minutes);
+            (m / unit.minutes(), unit, 540)
+        }
+    }
+}
+
+/// The minutes before its start an alert of its own stands at.
+fn custom_alert(n: i32, unit: Unit, all_day: bool, at: u16) -> i32 {
+    if all_day { n * unit.minutes() - i32::from(at) } else { n * unit.minutes() }
+}
+
 pub(crate) struct Editor {
     pub target: Target,
     pub was: Option<Draft>,
@@ -838,10 +1196,15 @@ pub(crate) struct Editor {
     title: Entity<InputState>,
     place: Entity<InputState>,
     notes: Entity<TextareaState>,
-    from_time: Entity<InputState>,
-    to_time: Entity<InputState>,
+    link: Entity<InputState>,
+    from_time: Clock,
+    to_time: Clock,
     /// A repeating event's change for every time after this one too.
     pub future: bool,
+    /// Something new as the other kind, as it was before the last switch
+    /// from it: switched back, what only it has (a place, a list) is there
+    /// again.
+    other: Option<Draft>,
     picking: Option<Picking>,
     picking_gone: Option<(Picking, Instant)>,
     pub(crate) menus: Menus,
@@ -849,13 +1212,21 @@ pub(crate) struct Editor {
     /// Written or put away already: a key heard twice (⌘↩ by the field
     /// and by the window) writes once.
     done: bool,
+    /// A line for one more alert, asked by its plus and not chosen yet.
+    adding_alert: bool,
+    /// Its place's and its link's fields, asked for by their marks while
+    /// they are still empty.
+    place_open: bool,
+    link_open: bool,
+    custom: Option<Custom>,
+    custom_gone: Option<(Custom, Instant)>,
 }
 
 impl Editor {
     pub(crate) fn new(target: Target, was: Option<Draft>, draft: Draft, window: &mut Window, cx: &mut Context<Detail>) -> Self {
-        let (title, place, notes) = match &draft {
-            Draft::Event(d) => (d.title.clone(), d.location.clone(), d.notes.clone()),
-            Draft::Reminder(d) => (d.title.clone(), String::new(), d.notes.clone()),
+        let (title, place, notes, url) = match &draft {
+            Draft::Event(d) => (d.title.clone(), d.location.clone(), d.notes.clone(), d.url.clone()),
+            Draft::Reminder(d) => (d.title.clone(), String::new(), d.notes.clone(), d.url.clone()),
         };
         let (from, to) = match &draft {
             Draft::Event(d) => (d.from.minute, d.to.minute),
@@ -865,9 +1236,11 @@ impl Editor {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(named).default_value(title));
         let place = cx.new(|cx| InputState::new(window, cx).placeholder(t("Add a place")).default_value(place));
         let notes = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).placeholder(t("Add notes")).default_value(notes));
-        let from_time = cx.new(|cx| InputState::new(window, cx).default_value(time_text(from)));
-        let to_time = cx.new(|cx| InputState::new(window, cx).default_value(time_text(to)));
-        for input in [&title, &place] {
+        let link = cx.new(|cx| InputState::new(window, cx).placeholder(t("Add a link")).default_value(url));
+        let untimed = matches!(&draft, Draft::Reminder(d) if d.due.is_none_or(|d| d.time.is_none()));
+        let from_time = Clock::new((!untimed).then_some(from), window, cx);
+        let to_time = Clock::new(Some(to), window, cx);
+        for input in [&title, &place, &link] {
             cx.subscribe_in(input, window, |this: &mut Detail, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => this.take_words(cx),
                 InputEvent::PressEnter { .. } => this.save(window, cx),
@@ -881,24 +1254,46 @@ impl Editor {
             _ => {}
         })
         .detach();
-        for (input, field) in [(&from_time, Field::From), (&to_time, Field::To)] {
-            cx.subscribe_in(input, window, move |this: &mut Detail, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Blur => this.take_time(field, window, cx),
-                InputEvent::PressEnter { .. } => {
-                    this.take_time(field, window, cx);
-                    this.save(window, cx);
-                }
-                _ => {}
-            })
-            .detach();
+        for (clock, field) in [(&from_time, Field::From), (&to_time, Field::To)] {
+            watch_clock(clock, field, window, cx);
         }
-        Self { target, was, draft, title, place, notes, from_time, to_time, future: false, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false }
+        Self { target, was, draft, title, place, notes, link, from_time, to_time, future: false, other: None, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false, adding_alert: false, place_open: false, link_open: false, custom: None, custom_gone: None }
     }
 
     pub(crate) fn focus_title(&self, window: &mut Window, cx: &mut App) {
         let focus = self.title.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        self.title.update(cx, |s, cx| s.select_all(window, cx));
+    }
+
+    /// The keyboard in the field `which` names (`place`, `notes`, `link`),
+    /// at its end, or `title`, all of the name chosen; else, for something
+    /// new, in its empty name. Something
+    /// that is there opens with no field taken and nothing chosen: the
+    /// person may only look, or change another part.
+    pub(crate) fn focus_field(&self, which: Option<&str>, window: &mut Window, cx: &mut App) {
+        if which.is_none() && !self.target.is_new() {
+            return;
+        }
+        match which {
+            // From its name pressed in the details: all of it chosen.
+            Some("title") => {
+                self.focus_title(window, cx);
+                self.title.update(cx, |s, cx| s.select_all(window, cx));
+            }
+            Some("place") if matches!(self.draft, Draft::Event(_)) => {
+                let focus = self.place.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            Some("notes") => {
+                let focus = self.notes.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            Some("link") => {
+                let focus = self.link.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            _ => self.focus_title(window, cx),
+        }
     }
 }
 
@@ -906,55 +1301,263 @@ impl Detail {
     /// The words of the editor's fields into its draft, as they are typed.
     fn take_words(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.editor.as_mut() else { return };
-        let (title, place, notes) = (e.title.read(cx).value().to_string(), e.place.read(cx).value().to_string(), e.notes.read(cx).value().to_string());
+        let (title, place, notes, url) = (e.title.read(cx).value().to_string(), e.place.read(cx).value().to_string(), e.notes.read(cx).value().to_string(), e.link.read(cx).value().to_string());
         match &mut e.draft {
             Draft::Event(d) => {
-                (d.title, d.location, d.notes) = (title, place, notes);
+                (d.title, d.location, d.notes, d.url) = (title, place, notes, url);
             }
             Draft::Reminder(d) => {
-                (d.title, d.notes) = (title, notes);
+                (d.title, d.notes, d.url) = (title, notes, url);
             }
         }
         cx.notify();
     }
 
-    /// A time field read as it is left: a time it understands is taken and
-    /// written back as the system writes it, and anything else goes back to
-    /// the time it had.
-    fn take_time(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+    /// Something new made the other kind: what both have kept, and what only
+    /// the other has as it was before the last switch from it.
+    fn switch_kind(&mut self, reminder: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.as_ref().is_none_or(|e| !e.target.is_new() || matches!(e.draft, Draft::Reminder(_)) == reminder) {
+            return;
+        }
+        self.take_words(cx);
+        self.take_focused_time(window, cx);
+        let Some(toki) = self.toki.upgrade() else { return };
+        let (calendar, list, day) = {
+            let m = toki.read(cx);
+            let first = |sources: &[toki_core::agenda::Source], default: Option<String>| default.filter(|d| sources.iter().any(|s| s.id == *d && s.writable)).or_else(|| sources.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
+            (first(&m.calendars, m.defaults.0.clone()), first(&m.lists, m.defaults.1.clone()), m.chosen)
+        };
+        self.shut_days(cx);
         let Some(e) = self.editor.as_mut() else { return };
-        let input = if field == Field::To { e.to_time.clone() } else { e.from_time.clone() };
-        let typed = parse_time(&input.read(cx).value());
-        match &mut e.draft {
-            Draft::Event(d) => {
-                if let Some(m) = typed {
-                    if field == Field::To {
-                        d.move_end(Moment { day: d.to.day, minute: m });
-                    } else {
-                        d.move_start(Moment { day: d.from.day, minute: m });
-                    }
-                }
-            }
-            Draft::Reminder(d) => {
-                if typed.is_some() && d.due.is_some() {
-                    d.set_time(typed);
-                }
-            }
+        e.menus.close(cx);
+        let other = e.other.take();
+        let next = match (&e.draft, &other) {
+            (Draft::Event(d), other) => Draft::Reminder(toki_core::edit::as_reminder(d, list, other.as_ref().and_then(|o| if let Draft::Reminder(r) = o { Some(r) } else { None }))),
+            (Draft::Reminder(d), other) => Draft::Event(toki_core::edit::as_event(d, calendar, other.as_ref().and_then(|o| if let Draft::Event(e) = o { Some(e) } else { None }), day, crate::sys::moment(crate::sys::now()))),
+        };
+        e.other = Some(std::mem::replace(&mut e.draft, next));
+        e.target = if reminder { Target::NewReminder } else { Target::NewEvent };
+        let place = match &e.draft {
+            Draft::Event(d) => Some(d.location.clone()),
+            Draft::Reminder(_) => None,
+        };
+        let (title, place_input) = (e.title.clone(), e.place.clone());
+        title.update(cx, |s, cx| s.set_placeholder(if reminder { t("New Reminder") } else { t("New Event") }, window, cx));
+        if let Some(place) = place {
+            place_input.update(cx, |s, cx| s.set_value(place, window, cx));
         }
         self.show_times(window, cx);
+    }
+
+    /// One digit typed and nothing after it for a moment: read as it is,
+    /// a minute of 5 shown as 05, as the system's fields do.
+    fn take_after_a_while(&mut self, field: Field, minute: bool, input: Entity<InputState>, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(900)).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if *input.read(cx).value() == *text && input.read(cx).focus_handle(cx).is_focused(window) {
+                    this.take_time(field, minute, window, cx);
+                    input.update(cx, |s, cx| s.select_all(window, cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Up or Down in a time's field: its hour an hour on or back, its
+    /// minute to the next five or the last, round the day.
+    fn step_time(&mut self, field: Field, minute: bool, up: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_time(field, minute, window, cx);
+        let m = self.time_of(field).unwrap_or(toki_core::edit::FIRST_HOUR) as i32;
+        let to = match (minute, up) {
+            (false, true) => m + 60,
+            (false, false) => m - 60,
+            (true, true) => m - m % 5 + 5,
+            (true, false) if m % 5 != 0 => m - m % 5,
+            (true, false) => m - 5,
+        };
+        // A minute stays in its hour, as the hour stays in its day.
+        let to = if minute { m / 60 * 60 + (to - m / 60 * 60).rem_euclid(60) } else { to.rem_euclid(1440) };
+        self.set_time(field, to as u16, cx);
+        self.show_times(window, cx);
+        if let Some(clock) = self.clock_of(field) {
+            let input = if minute { clock.minute } else { clock.hour };
+            input.update(cx, |s, cx| s.select_all(window, cx));
+        }
+    }
+
+    /// The other half of the day for a time: AM for PM, PM for AM.
+    fn turn_half(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_focused_time(window, cx);
+        let Some(m) = self.time_of(field) else { return };
+        self.set_time(field, (m + 720) % 1440, cx);
+        self.show_times(window, cx);
+    }
+
+    fn clock_of(&self, field: Field) -> Option<Clock> {
+        let e = self.editor.as_ref()?;
+        Some(match field {
+            Field::To => e.to_time.clone(),
+            Field::Alert => e.custom.as_ref()?.clock.clone(),
+            _ => e.from_time.clone(),
+        })
+    }
+
+    /// Return in a time's field: the editor saved, or an alert of one's
+    /// own set.
+    fn enter_in_clock(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if field == Field::Alert {
+            self.custom_done(window, cx);
+        } else {
+            self.save(window, cx);
+        }
+    }
+
+    /// Custom… chosen in a line's alerts: the card that asks for one's own,
+    /// over that line, inside the editor.
+    fn open_custom(&mut self, slot: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let window_h = self.placed_h();
+        let Some(e) = self.editor.as_ref() else { return };
+        let (alert, all_day) = match &e.draft {
+            Draft::Event(d) => (["alert0", "alert1", "alert2"].iter().position(|w| *w == slot).and_then(|i| d.alerts.get(i).copied()), d.all_day),
+            Draft::Reminder(d) => (d.alert, false),
+        };
+        let Some(b) = e.anchors.borrow().get(slot).copied() else { return };
+        let (n, unit, at) = custom_parts(alert, all_day);
+        let amount = cx.new(|cx| InputState::new(window, cx).validate(|t, _| t.len() <= 3 && t.chars().all(|c| c.is_ascii_digit())).default_value(n.to_string()));
+        cx.subscribe_in(&amount, window, |this: &mut Detail, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                this.custom_done(window, cx);
+            }
+        })
+        .detach();
+        let clock = Clock::new(Some(at), window, cx);
+        watch_clock(&clock, Field::Alert, window, cx);
+        // Under the line where the card has room, else over it.
+        let tall = if all_day { CUSTOM_H + 44. } else { CUSTOM_H };
+        let below = window_h - 8. - f32::from(b.bottom()) - 4.;
+        let above = tall > below;
+        // Its right edge no further than the content's, where the
+        // calendar's chip ends.
+        let right = e.anchors.borrow().get("calendar").map_or(b.right() + px(CUSTOM_W), |c| c.right());
+        let left = b.origin.x.min(right - px(CUSTOM_W)).max(px(crate::bubble::SHADE + 8.));
+        let place = if above { point(left, b.top() - px(4.)) } else { point(left, b.bottom() + px(4.)) };
+        let focus = amount.read(cx).focus_handle(cx);
+        if let Some(e) = self.editor.as_mut() {
+            e.menus.close(cx);
+            e.custom = Some(Custom { slot, amount: amount.clone(), unit, all_day, at, clock, place, above, born: Rc::default() });
+        }
+        window.focus(&focus, cx);
+        amount.update(cx, |s, cx| s.select_all(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn shut_custom(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.editor.as_mut() else { return };
+        if let Some(c) = e.custom.take() {
+            e.custom_gone = Some((c, Instant::now()));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(crate::widgets::MENU_OUT + Duration::from_millis(20)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn editor_has_custom(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| e.custom.is_some())
+    }
+
+    /// The card's alert set on its line.
+    fn custom_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_focused_time(window, cx);
+        let Some(c) = self.editor.as_ref().and_then(|e| e.custom.clone()) else { return };
+        let n: i32 = c.amount.read(cx).value().parse().unwrap_or(0);
+        let m = custom_alert(n, c.unit, c.all_day, c.at);
+        self.shut_custom(cx);
+        self.editor_pick(c.slot, m.to_string().into(), cx);
+    }
+
+    /// The time whose field has the keyboard, read as it is left.
+    fn take_focused_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for field in [Field::From, Field::To, Field::Alert] {
+            let Some(clock) = self.clock_of(field) else { continue };
+            let (hour, minute) = (clock.hour.read(cx).focus_handle(cx).is_focused(window), clock.minute.read(cx).focus_handle(cx).is_focused(window));
+            if hour || minute {
+                self.take_time(field, minute, window, cx);
+            }
+        }
+    }
+
+    /// The minute of the day a time field holds now, from the draft.
+    fn time_of(&self, field: Field) -> Option<u16> {
+        if field == Field::Alert {
+            return self.editor.as_ref()?.custom.as_ref().map(|c| c.at);
+        }
+        match &self.editor.as_ref()?.draft {
+            Draft::Event(d) if field == Field::To => Some(d.to.minute),
+            Draft::Event(d) => Some(d.from.minute),
+            Draft::Reminder(d) => d.due.and_then(|d| d.minute()),
+        }
+    }
+
+    /// A time field read as it is left: an hour or a minute it understands
+    /// is taken, and the fields are written again from the draft, so
+    /// anything else goes back to what it had. A reminder's two fields
+    /// left empty take its time away.
+    fn take_time(&mut self, field: Field, minute: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let was = self.time_of(field);
+        let Some(clock) = self.clock_of(field) else { return };
+        let Some(e) = self.editor.as_ref() else { return };
+        let (h, m) = (clock.hour.read(cx).value().to_string(), clock.minute.read(cx).value().to_string());
+        if field != Field::Alert && matches!(e.draft, Draft::Reminder(_)) && h.is_empty() && m.is_empty() {
+            self.edit(|d| if let Draft::Reminder(d) = d { if d.due.is_some() { d.set_time(None) } }, cx);
+        } else if let Some(to) = if minute { typed_minute(&m, was) } else { typed_hour(&h, was) } {
+            self.set_time(field, to, cx);
+        }
+        self.show_times(window, cx);
+    }
+
+    /// A time set: an event's start moving its end with it, its end alone,
+    /// or a reminder's time on its day.
+    fn set_time(&mut self, field: Field, minute: u16, cx: &mut Context<Self>) {
+        let minute = minute % 1440;
+        if field == Field::Alert {
+            if let Some(c) = self.editor.as_mut().and_then(|e| e.custom.as_mut()) {
+                c.at = minute;
+            }
+            cx.notify();
+            return;
+        }
+        self.edit(
+            |draft| match draft {
+                Draft::Event(d) if field == Field::To => d.move_end(Moment { day: d.to.day, minute }),
+                Draft::Event(d) => d.move_start(Moment { day: d.from.day, minute }),
+                Draft::Reminder(d) => {
+                    if d.due.is_some() {
+                        d.set_time(Some(minute));
+                    }
+                }
+            },
+            cx,
+        );
     }
 
     /// The time fields written again from the draft.
     fn show_times(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(e) = self.editor.as_ref() else { return };
         let (from, to) = match &e.draft {
-            Draft::Event(d) => (d.from.minute, d.to.minute),
-            Draft::Reminder(d) => (d.due.and_then(|d| d.minute()).unwrap_or(toki_core::edit::FIRST_HOUR), 0),
+            Draft::Event(d) => (Some(d.from.minute), Some(d.to.minute)),
+            Draft::Reminder(d) => (d.due.and_then(|d| d.minute()), None),
         };
-        for (input, m) in [(e.from_time.clone(), from), (e.to_time.clone(), to)] {
-            let text = time_text(m);
-            if input.read(cx).value() != text {
-                input.update(cx, |s, cx| s.set_value(text, window, cx));
+        let custom = e.custom.as_ref().map(|c| (c.clock.clone(), Some(c.at)));
+        for (clock, m) in [(e.from_time.clone(), from), (e.to_time.clone(), to)].into_iter().chain(custom) {
+            let (h, mm) = clock_words(m);
+            for (input, text) in [(clock.hour, h), (clock.minute, mm)] {
+                if input.read(cx).value() != text {
+                    input.update(cx, |s, cx| s.set_value(text, window, cx));
+                }
             }
         }
         cx.notify();
@@ -966,12 +1569,7 @@ impl Detail {
             return;
         }
         self.take_words(cx);
-        for field in [Field::From, Field::To] {
-            let focused = self.editor.as_ref().is_some_and(|e| (if field == Field::To { &e.to_time } else { &e.from_time }).read(cx).focus_handle(cx).is_focused(window));
-            if focused {
-                self.take_time(field, window, cx);
-            }
-        }
+        self.take_focused_time(window, cx);
         let Some(e) = self.editor.as_ref() else { return };
         let mut draft = e.draft.clone();
         // Nothing typed for a name: the name a new one is shown with.
@@ -1034,7 +1632,48 @@ impl Detail {
             (Draft::Reminder(d), "calendar") => d.list = id,
             (Draft::Event(d), "repeat") => d.repeat = repeat_of(&id, d.repeat),
             (Draft::Reminder(d), "repeat") => d.repeat = repeat_of(&id, d.repeat),
-            (Draft::Event(d), "alert") => d.alert = id.parse().ok(),
+            // An event's alerts, a line each: none takes the line away,
+            // and one it has on another line is left as it is.
+            (Draft::Event(d), "alert0" | "alert1" | "alert2") => {
+                let at = usize::from(what.as_bytes()[5] - b'0');
+                let chosen: Option<i32> = id.parse().ok();
+                match chosen {
+                    None if at < d.alerts.len() => {
+                        d.alerts.remove(at);
+                    }
+                    Some(m) if !d.alerts.iter().enumerate().any(|(i, a)| *a == m && i != at) => {
+                        if at < d.alerts.len() {
+                            d.alerts[at] = m;
+                        } else if d.alerts.len() < toki_core::edit::MOST_ALERTS {
+                            d.alerts.push(m);
+                        }
+                    }
+                    _ => {}
+                }
+                e.adding_alert = false;
+            }
+            // Another zone keeps the hours as typed, on its clocks: a
+            // ticket's time is read where the ticket is for.
+            (Draft::Event(_), "zone" | "zone-all") if id == "more" => {
+                let current = match &e.draft {
+                    Draft::Event(d) => d.zone.clone(),
+                    Draft::Reminder(_) => EventZone::Shown,
+                };
+                self.drop_list("zone-all", zone_table(&current), cx);
+                return;
+            }
+            (Draft::Event(d), "zone" | "zone-all") => {
+                d.zone = match id.as_str() {
+                    "shown" => EventZone::Shown,
+                    z if z == crate::sys::shown_zone() => EventZone::Shown,
+                    z => EventZone::In(z.to_string()),
+                };
+                if let (EventZone::In(z), Some(toki)) = (&d.zone, self.toki.upgrade()) {
+                    let z = z.clone();
+                    toki.update(cx, |m, cx| m.remember_zone(z, cx));
+                }
+            }
+            (Draft::Reminder(d), "alert") => d.alert = id.parse().ok(),
             (Draft::Reminder(d), "priority") => d.priority = id.parse().unwrap_or(0),
             _ => {}
         }
@@ -1044,11 +1683,45 @@ impl Detail {
     /// A list dropped from under a field, or put away by a second press.
     fn drop_list(&mut self, what: &'static str, entries: Vec<Entry>, cx: &mut Context<Self>) {
         self.shut_days(cx);
+        let window_h = self.placed_h();
         let Some(e) = self.editor.as_mut() else { return };
         if e.menus.open.as_ref().is_some_and(|m| m.what == what) {
             e.menus.close(cx);
-        } else if let Some(b) = e.anchors.borrow().get(what).copied() {
+        } else if let Some(b) = e.anchors.borrow().get(if what == "zone-all" { "zone" } else { what }).copied() {
+            let tall = crate::menu::height_of(&entries);
             e.menus.show_under(what, b, entries);
+            // Inside the editor's card: under the control where it has the
+            // room, else over it, else on the side with more, scrolling.
+            let (top, foot) = (crate::bubble::SHADE + 8., window_h - 8.);
+            let (below, above) = (foot - f32::from(b.bottom()) - 4., f32::from(b.top()) - 4. - top);
+            if let Some(m) = e.menus.open.as_mut() {
+                if tall > below {
+                    let up = tall <= above || above > below;
+                    if up {
+                        m.at = point(b.origin.x, b.top() - px(4.));
+                        m.above = true;
+                        m.least = None;
+                    }
+                    let room = if up { above } else { below };
+                    if tall > room {
+                        m.most = Some(px(room - 10.));
+                    }
+                }
+            }
+            // The whole table of zones is long: a short list under a
+            // scrollbar, the one chosen in its middle.
+            if what == "zone-all" {
+                if let Some(m) = e.menus.open.as_mut() {
+                    // As far down as the window reaches, under the zone
+                    // pinned on top and its rule.
+                    let most = (window_h - f32::from(b.bottom()) - 72.).clamp(120., 230.);
+                    m.most = Some(px(most));
+                    m.pinned = true;
+                    let at = m.entries.iter().position(|e| matches!(e, Entry::Lead { chosen: true, .. })).unwrap_or(0);
+                    let y = ((at as f32 - 2.) * 32. - most / 2. + 16.).max(0.);
+                    m.scroll.set_offset(point(px(0.), px(-y)));
+                }
+            }
         }
         cx.notify();
     }
@@ -1077,6 +1750,7 @@ impl Detail {
             Field::From => "from-day",
             Field::To => "to-day",
             Field::Due => "due-day",
+            Field::Alert => return,
         };
         let Some(b) = e.anchors.borrow().get(key).copied() else { return };
         let day = match (&e.draft, field) {
@@ -1120,23 +1794,48 @@ impl Detail {
                 set(&title, value, window, cx);
                 self.take_words(cx);
             }
+            "link" => {
+                let link = e.link.clone();
+                set(&link, value, window, cx);
+                self.take_words(cx);
+            }
             "place" => {
                 let place = e.place.clone();
                 set(&place, value, window, cx);
                 self.take_words(cx);
             }
             "starts" | "ends" => {
-                let (input, field) = if name == "ends" { (e.to_time.clone(), Field::To) } else { (e.from_time.clone(), Field::From) };
-                set(&input, value, window, cx);
-                self.take_time(field, window, cx);
+                if let Some(m) = parse_time(value) {
+                    self.set_time(if name == "ends" { Field::To } else { Field::From }, m, cx);
+                }
+                self.show_times(window, cx);
             }
             "allday" => self.edit(|d| if let Draft::Event(d) = d { d.all_day = !d.all_day }, cx),
             "repeat" => self.editor_pick("repeat", value.to_string().into(), cx),
-            "alert" => self.editor_pick("alert", value.to_string().into(), cx),
+            "alert" => self.editor_pick(if matches!(e.draft, Draft::Event(_)) { "alert0" } else { "alert" }, value.to_string().into(), cx),
+            // One more alert's line, from its plus.
+            "alertmore" => {
+                if let Some(e) = self.editor.as_mut() {
+                    e.adding_alert = true;
+                }
+                cx.notify();
+            }
+            "alert1" | "alert2" => self.editor_pick(if name == "alert1" { "alert1" } else { "alert2" }, value.to_string().into(), cx),
+            "evzone" => self.editor_pick("zone", value.to_string().into(), cx),
+            "zonelist" => {
+                if let Draft::Event(d) = &e.draft {
+                    let recent = self.toki.upgrade().map(|m| m.read(cx).cfg.calendar.recent_zones.clone()).unwrap_or_default();
+                    let zones = if value == "all" { zone_table(&d.zone) } else { zone_entries(&d.zone, &recent) };
+                    self.drop_list(if value == "all" { "zone-all" } else { "zone" }, zones, cx);
+                }
+            }
+            "floating" => self.edit(|d| if let Draft::Event(d) = d { d.zone = if d.zone == EventZone::Floating { EventZone::Shown } else { EventZone::Floating } }, cx),
             "days" => self.drop_days(if matches!(e.draft, Draft::Reminder(_)) { Field::Due } else { Field::From }, cx),
             "focus" => eprintln!("toki: field {:?} has the keyboard", self.focused_field(window, cx)),
             "save" => self.save(window, cx),
             "cancel" => self.cancel(cx),
+            "kind" => self.switch_kind(value == "reminder", window, cx),
+            "draft" => eprintln!("toki: draft {:?}", e.draft),
             _ => {}
         }
     }
@@ -1146,10 +1845,10 @@ impl Detail {
     fn fields(&self) -> Vec<FocusHandleOf> {
         let Some(e) = self.editor.as_ref() else { return Vec::new() };
         match &e.draft {
-            Draft::Event(d) if d.all_day => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone())],
-            Draft::Event(_) => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.from_time.clone()), FocusHandleOf::Input(e.to_time.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone())],
-            Draft::Reminder(d) if d.due.is_some_and(|d| d.time.is_some()) => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.from_time.clone()), FocusHandleOf::Area(e.notes.clone())],
-            Draft::Reminder(_) => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Area(e.notes.clone())],
+            Draft::Event(d) if d.all_day => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
+            Draft::Event(_) => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.from_time.hour.clone()), FocusHandleOf::Input(e.from_time.minute.clone()), FocusHandleOf::Input(e.to_time.hour.clone()), FocusHandleOf::Input(e.to_time.minute.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
+            Draft::Reminder(d) if d.due.is_some() => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.from_time.hour.clone()), FocusHandleOf::Input(e.from_time.minute.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
+            Draft::Reminder(_) => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
         }
     }
 
@@ -1192,69 +1891,127 @@ impl Detail {
     pub(crate) fn editor_content(&mut self, toki: &Sources, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let Some(e) = self.editor.as_ref() else { return div() };
         let event = matches!(e.draft, Draft::Event(_));
-        let line = |name: &'static str, control: AnyElement| h_flex().h(px(LINE_H)).items_center().gap(px(10.)).child(div().w(px(LABEL_W)).flex_shrink_0().text_size(px(12.5)).text_color(theme.muted_foreground).truncate().child(words(t(name)))).child(h_flex().flex_1().min_w_0().items_center().gap(px(6.)).child(control));
         let anchors = e.anchors.clone();
-        let pill = |id: &'static str, mark: Option<AnyElement>, label: String, off: bool| -> Stateful<Div> {
-            let key = format!("detail-{id}");
-            let lit = if off { 0. } else { lit(&key).0 };
-            h_flex()
-                .id(id)
-                .relative()
-                .h(px(FIELD_H))
-                .min_w_0()
-                .px(px(9.))
-                .gap(px(6.))
-                .items_center()
-                .rounded(px(7.))
-                .border_1()
-                .border_color(theme.foreground.opacity(0.16))
-                .bg(theme.foreground.opacity(0.06 * lit))
-                .text_size(px(12.5))
-                .child(anchor(&anchors, id))
-                .when(!off, |d| d.cursor_pointer().child(hover_layer(key)))
-                .when(off, |d| d.opacity(0.4))
-                .children(mark)
-                .child(div().min_w_0().truncate().child(words(label)))
-                .child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(12.)).text_color(theme.muted_foreground))
-        };
-        let field = |input: &Entity<InputState>, off: bool, w: Option<f32>| -> Div {
-            div()
-                .h(px(FIELD_H))
-                .map(|d| match w {
-                    Some(w) => d.w(px(w)).flex_shrink_0(),
-                    None => d.flex_1().min_w_0(),
-                })
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .rounded(px(7.))
-                .border_1()
-                .border_color(theme.foreground.opacity(0.16))
-                .text_size(px(12.5))
-                .when(off, |d| d.opacity(0.4))
-                .child(Input::new(input).appearance(false).bordered(false).px_0().with_size(Size::Small).disabled(off))
-        };
         let dot = |id: &str| toki.source(id).map(|s| div().size(px(8.)).flex_shrink_0().rounded_full().bg(seen(color(s), theme)).into_any_element());
-        let title = div().pb(px(6.)).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(Input::new(&e.title).appearance(false).bordered(false).px_0().with_size(Size::Large));
-        let mut lines: Vec<AnyElement> = Vec::new();
+        // Something new is either kind, a switch away from the other, with
+        // what both have kept (`toki_core::edit::as_event`, `as_reminder`).
+        let kinds = e.target.is_new().then(|| {
+            let current = if event { "event" } else { "reminder" };
+            div().child(self.motion.segmented("kind", vec![("event", "icons/calendar.svg", t("Event").into()), ("reminder", "icons/circle-check.svg", t("Reminder").into())], current, true, Rc::new(|this: &mut Detail, key, window, cx| this.switch_kind(key == "reminder", window, cx)), cx))
+        });
         let source_id = match &e.draft {
             Draft::Event(d) => d.calendar.clone(),
             Draft::Reminder(d) => d.list.clone(),
         };
         let sources: Vec<toki_core::agenda::Source> = (if event { &toki.calendars } else { &toki.lists }).iter().filter(|s| s.writable).cloned().collect();
-        let source_name = toki.source(&source_id).map(|s| s.title.clone()).unwrap_or_default();
-        let entries: Vec<Entry> = sources.iter().map(|s| Entry::Dot { id: s.id.clone().into(), color: seen(color(s), theme), label: s.title.clone().into(), chosen: s.id == source_id }).collect();
-        lines.push(
-            line(
-                if event { phrase("Calendar") } else { phrase("List") },
-                pill("calendar", dot(&source_id), source_name, sources.len() < 2 && !e.target.is_new())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.drop_list("calendar", entries.clone(), cx);
-                    }))
-                    .into_any_element(),
-            )
-            .into_any_element(),
-        );
+        let source = toki.source(&source_id);
+        let ink = source.map_or(theme.muted_foreground, |s| seen(color(s), theme));
+        let entries = source_entries(toki, event, &source_id, theme);
+        let light = !theme.mode.is_dark();
+        let tile_bg: Hsla = if light { gpui::white().into() } else { theme.foreground.opacity(0.09) };
+        // The head: a bar in its calendar's color, its name typed, its
+        // calendar on a chip at the right that drops the others.
+        let chip = {
+            let id = "calendar";
+            let key = format!("detail-{id}");
+            let off = sources.len() < 2 && !e.target.is_new();
+            let on = if off { 0. } else { lit(&key).0 };
+            h_flex()
+                .id(id)
+                .relative()
+                .flex_shrink_0()
+                .max_w(px(150.))
+                .h(px(26.))
+                .px(px(10.))
+                .gap(px(6.))
+                .items_center()
+                .rounded_full()
+                .bg(theme.foreground.opacity(0.07 + 0.05 * on))
+                .text_size(px(12.5))
+                .child(anchor(&anchors, id))
+                .when(!off, |d| d.cursor_pointer().child(hover_layer(key)))
+                .children(dot(&source_id))
+                .child(div().min_w_0().truncate().child(words(source.map(|s| s.title.clone()).unwrap_or_default())))
+                .when(!off, |d| d.child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(11.)).text_color(theme.muted_foreground)))
+                .when(!off, |d| d.on_click(cx.listener(move |this, _, _, cx| this.drop_list("calendar", entries.clone(), cx))))
+        };
+        let head = h_flex()
+            .gap(px(10.))
+            .items_center()
+            .child(div().w(px(4.)).h(px(26.)).flex_shrink_0().rounded_full().bg(ink))
+            .child(div().flex_1().min_w_0().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(Input::new(&e.title).appearance(false).bordered(false).px_0().with_size(Size::Large)))
+            .child(chip);
+        // A press that drops something, quiet until lit.
+        let pressed = |id: &'static str, off: bool| -> Stateful<Div> {
+            let key = format!("detail-{id}");
+            let on = if off { 0. } else { lit(&key).0 };
+            h_flex().id(id).relative().items_center().rounded(px(6.)).bg(theme.foreground.opacity(0.07 * on)).child(anchor(&anchors, id)).when(!off, |d| d.cursor_pointer().child(hover_layer(key))).when(off, |d| d.opacity(0.4))
+        };
+        // A time typed large on a tile of its own, its hour and its minute
+        // apart, each stepped by Up and Down, its half of the day under
+        // them, pressed for the other.
+        let (am, pm) = crate::sys::day_halves();
+        let hour = |clock: &Clock, field: Field, time: Option<u16>, off: bool, cx: &mut Context<Self>| -> AnyElement {
+            let id = if field == Field::To { "to-time" } else { "from-time" };
+            // The hour as wide as its digits, so a time of one stands in the
+            // middle as one of two does. The minute is centered: a field
+            // keeps room for its caret past words set left (ten points) and
+            // scrolled them under the colon as it took the keyboard.
+            let one = clock.hour.read(cx).value().len() == 1;
+            let digits = |input: &Entity<InputState>, minute: bool, w: f32, cx: &mut Context<Self>| {
+                div()
+                    .key_context(CLOCK)
+                    .on_action(cx.listener(move |this, _: &ClockUp, window, cx| this.step_time(field, minute, true, window, cx)))
+                    .on_action(cx.listener(move |this, _: &ClockDown, window, cx| this.step_time(field, minute, false, window, cx)))
+                    .child(Input::new(input).appearance(false).bordered(false).px_0().w(px(w)).h(px(26.)).text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::BOLD).text_align(if minute { TextAlign::Center } else { TextAlign::Right }).disabled(off))
+            };
+            let half_key = format!("detail-{id}-half");
+            let half = time.map(|m| if m >= 720 { pm.clone() } else { am.clone() });
+            v_flex()
+                .id(id)
+                .w(px(76.))
+                .flex_shrink_0()
+                .h(px(50.))
+                .items_center()
+                .justify_center()
+                .rounded(px(9.))
+                .bg(tile_bg)
+                .border_1()
+                .border_color(theme.foreground.opacity(0.09))
+                .child(anchor(&anchors, id))
+                .when(off, |d| d.opacity(0.4))
+                .child(h_flex().items_center().child(digits(&clock.hour, false, if one { 16. } else { 29. }, cx)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).pb(px(2.)).mr(px(-2.)).child(":")).child(digits(&clock.minute, true, 29., cx)))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{id}-half")))
+                        .relative()
+                        .h(px(16.))
+                        .px(px(6.))
+                        .rounded(px(5.))
+                        .text_size(px(11.))
+                        .line_height(px(16.))
+                        .text_color(theme.muted_foreground)
+                        .bg(theme.foreground.opacity(0.07 * lit(&half_key).0))
+                        .when(!off && half.is_some(), |d| d.cursor_pointer().child(hover_layer(half_key)).on_click(cx.listener(move |this, _, window, cx| {
+                            swallow_click(window, cx);
+                            this.turn_half(field, window, cx);
+                        })))
+                        .child(words(half.unwrap_or_default())),
+                )
+                .into_any_element()
+        };
+        // On, a mark and its value on the accent's wash; off, its mark
+        // alone, pressed to set it.
+        let set = |id: &'static str, icon: &'static str, value: String| -> Stateful<Div> {
+            let key = format!("detail-{id}");
+            let on = lit(&key).0;
+            h_flex().id(id).relative().h(px(30.)).px(px(10.)).gap(px(6.)).items_center().rounded(px(9.)).cursor_pointer().bg(theme.primary.opacity(0.11 + 0.06 * on)).text_size(px(13.)).text_color(theme.foreground).child(anchor(&anchors, id)).child(hover_layer(key)).child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.primary)).child(div().whitespace_nowrap().child(words(value)))
+        };
+        let unset = |id: &'static str, icon: &'static str, name: &'static str| -> Stateful<Div> {
+            let key = format!("detail-{id}");
+            let on = lit(&key).0;
+            div().id(id).relative().size(px(30.)).flex().items_center().justify_center().rounded(px(9.)).cursor_pointer().border_1().border_color(theme.foreground.opacity(0.13)).bg(theme.foreground.opacity(0.06 * on)).child(anchor(&anchors, id)).child(hover_layer(key)).child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.muted_foreground)).managed_tooltip(move |window, cx| crate::widgets::tip(t(name), window, cx))
+        };
         let repeat_entries = |current: Option<(Every, u32)>| -> Vec<Entry> {
             let mut all: Vec<(String, String)> = vec![("never".into(), t("Never").into()), ("day".into(), t("Daily").into()), ("week".into(), t("Weekly").into()), ("month".into(), t("Monthly").into()), ("year".into(), t("Yearly").into())];
             if let Some((every, n)) = current.filter(|(_, n)| *n > 1) {
@@ -1263,61 +2020,189 @@ impl Detail {
             let chosen = repeat_key(current);
             all.into_iter().map(|(id, label)| Entry::Choice { chosen: id == chosen, id: id.into(), icon: "icons/refresh.svg", label: label.into(), picture: false }).collect()
         };
+        let mut tray: Vec<AnyElement> = Vec::new();
+        let card: AnyElement;
         match &e.draft {
             Draft::Event(d) => {
                 let all_day = d.all_day;
-                lines.push(line(phrase("All day"), self.motion.switch("all-day", all_day, Rc::new(|this: &mut Detail, on, _, cx| this.edit(|d| if let Draft::Event(d) = d { d.all_day = on }, cx)), cx)).into_any_element());
-                for (name, f, day, input) in [(phrase("Starts"), Field::From, d.from.day, &e.from_time), (phrase("Ends"), Field::To, d.to.day, &e.to_time)] {
-                    let key = if f == Field::To { "to-day" } else { "from-day" };
-                    let date = pill(key, None, day_text(if day.year == toki.today.year { Shape::Short } else { Shape::ShortYear }, day), false).flex_1().on_click(cx.listener(move |this, _, _, cx| this.drop_days(f, cx)));
-                    lines.push(line(name, h_flex().flex_1().min_w_0().gap(px(6.)).child(date).child(field(input, all_day, Some(TIME_W))).into_any_element()).into_any_element());
-                }
+                let floating = d.zone == EventZone::Floating;
+                // The day it starts on a calendar's page, a press dropping
+                // the days; its hours beside it, how long, the day it ends
+                // (pressed for another), how it is kept, and its zone.
+                let page = pressed("from-day", false).rounded(px(12.)).child(leaf(d.from.day, ink, toki.second, toki.today, tile_bg, theme)).on_click(cx.listener(|this, _, _, cx| this.drop_days(Field::From, cx)));
+                let hours = if all_day {
+                    div().h(px(36.)).flex().items_center().text_size(px(22.)).font_weight(FontWeight::BOLD).child(words(t("All day"))).into_any_element()
+                } else {
+                    h_flex().gap(px(8.)).items_center().child(hour(&e.from_time, Field::From, Some(d.from.minute), false, cx)).child(Icon::default().path("icons/arrow-right.svg").with_size(px(15.)).text_color(theme.primary)).child(hour(&e.to_time, Field::To, Some(d.to.minute), false, cx)).into_any_element()
+                };
+                let lasting = if all_day {
+                    let n = d.to.day.number() - d.from.day.number() + 1;
+                    (n > 0).then(|| crate::sys::lasting_text(f64::from(n) * 86400.)).flatten()
+                } else {
+                    let m = toki_core::edit::minutes_between(d.from, d.to);
+                    (m > 0).then(|| crate::sys::lasting_text(m as f64 * 60.)).flatten()
+                };
+                let to_day = format!("{} {}", day_text(if d.to.day.year == toki.today.year { Shape::Short } else { Shape::ShortYear }, d.to.day), day_text(Shape::WeekdayShort, d.to.day));
+                let ends = pressed("to-day", false).px(px(5.)).h(px(22.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(words(crate::i18n::tf("until {day}", &[("day", &to_day)]))).on_click(cx.listener(|this, _, _, cx| this.drop_days(Field::To, cx)));
+                let current = if all_day { "all-day" } else if floating { "floating" } else { "timed" };
+                let kept = self.motion.segmented("timing", vec![("timed", "", t("Timed").into()), ("all-day", "", t("All day").into()), ("floating", "", t("Floating").into())], current, true, Rc::new(|this: &mut Detail, key, _, cx| {
+                    this.edit(|d| if let Draft::Event(d) = d {
+                        d.all_day = key == "all-day";
+                        if key == "floating" {
+                            d.zone = EventZone::Floating;
+                        } else if d.zone == EventZone::Floating {
+                            d.zone = EventZone::Shown;
+                        }
+                    }, cx);
+                }), cx);
+                let zones = zone_entries(&d.zone, &toki.zones);
+                let fixed = all_day || floating;
+                let zone = pressed("zone", fixed).px(px(5.)).h(px(24.)).gap(px(6.)).text_size(px(12.5)).child(Icon::default().path("icons/globe.svg").with_size(px(13.)).text_color(theme.muted_foreground)).child(div().min_w_0().truncate().child(words(zone_label(&d.zone)))).child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(11.)).text_color(theme.muted_foreground)).when(!fixed, |p| p.on_click(cx.listener(move |this, _, _, cx| this.drop_list("zone", zones.clone(), cx))));
+                card = h_flex()
+                    .p(px(12.))
+                    .gap(px(14.))
+                    .items_start()
+                    .rounded(px(14.))
+                    .bg(theme.foreground.opacity(0.06))
+                    .child(page)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .child(hours)
+                            .child(h_flex().gap(px(6.)).items_center().flex_wrap().children(lasting.map(|l| div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme.primary).child(words(l)))).child(ends))
+                            .child(div().pt(px(2.)).child(kept))
+                            .child(h_flex().ml(px(-5.)).child(zone)),
+                    )
+                    .into_any_element();
+                // What else it has, on its marks: how it comes back, its
+                // alerts (up to three), its place and its link.
                 let repeats = repeat_entries(d.repeat);
-                lines.push(line(phrase("Repeat"), pill("repeat", None, repeat_name(d.repeat), false).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element()).into_any_element());
-                let alerts = alert_entries(d.alert, all_day);
-                lines.push(line(phrase("Alert"), pill("alert", None, alert_name(d.alert, all_day), false).on_click(cx.listener(move |this, _, _, cx| this.drop_list("alert", alerts.clone(), cx))).into_any_element()).into_any_element());
-                lines.push(line(phrase("Place"), field(&e.place, false, None).into_any_element()).into_any_element());
+                tray.push(match d.repeat {
+                    Some(_) => set("repeat", "icons/refresh.svg", repeat_name(d.repeat)).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
+                    None => unset("repeat", "icons/refresh.svg", phrase("Repeat")).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
+                });
+                for (at, a) in d.alerts.iter().enumerate().take(toki_core::edit::MOST_ALERTS) {
+                    let what: &'static str = ["alert0", "alert1", "alert2"][at];
+                    let alerts = alert_entries(Some(*a), all_day, false);
+                    tray.push(set(what, "icons/bell.svg", alert_name(Some(*a), all_day)).on_click(cx.listener(move |this, _, _, cx| this.drop_list(what, alerts.clone(), cx))).into_any_element());
+                }
+                if d.alerts.len() < toki_core::edit::MOST_ALERTS {
+                    let what: &'static str = ["alert0", "alert1", "alert2"][d.alerts.len()];
+                    let alerts = alert_entries(None, all_day, false);
+                    tray.push(unset(what, "icons/bell.svg", phrase("Add Alert")).on_click(cx.listener(move |this, _, _, cx| this.drop_list(what, alerts.clone(), cx))).into_any_element());
+                }
+                if d.location.trim().is_empty() && !e.place_open {
+                    tray.push(unset("place-mark", "icons/map-pin.svg", phrase("Place")).on_click(cx.listener(|this, _, window, cx| this.open_field("place", window, cx))).into_any_element());
+                }
             }
             Draft::Reminder(d) => {
                 let dated = d.due.is_some();
                 let timed = d.due.is_some_and(|d| d.time.is_some());
                 let today = toki.today;
-                let date = pill("due-day", None, d.due.map_or_else(|| day_text(Shape::Medium, today), |d| day_text(Shape::Medium, d.on())), !dated).flex_1().when(dated, |p| p.on_click(cx.listener(|this, _, _, cx| this.drop_days(Field::Due, cx))));
+                let day = d.due.map_or(today, |d| d.on());
+                let page = pressed("due-day", !dated).rounded(px(12.)).child(leaf(day, ink, toki.second, today, tile_bg, theme)).when(dated, |p| p.on_click(cx.listener(|this, _, _, cx| this.drop_days(Field::Due, cx))));
                 let turn_date = self.motion.switch("dated", dated, Rc::new(move |this: &mut Detail, on, window, cx| {
                     this.edit(|d| if let Draft::Reminder(d) = d { d.set_day(on.then_some(today)) }, cx);
                     this.show_times(window, cx);
                 }), cx);
-                lines.push(line(phrase("Date"), h_flex().flex_1().min_w_0().gap(px(8.)).child(turn_date).child(date).into_any_element()).into_any_element());
-                let turn_time = self.motion.switch("timed", timed, Rc::new(move |this: &mut Detail, on, window, cx| {
-                    this.edit(|d| if let Draft::Reminder(d) = d { d.set_time(on.then_some(toki_core::edit::FIRST_HOUR)) }, cx);
-                    this.show_times(window, cx);
-                }), cx);
-                let turn_time = div().when(!dated, |d| d.opacity(0.4)).child(turn_time);
-                lines.push(line(phrase("Time"), h_flex().flex_1().min_w_0().gap(px(8.)).child(turn_time).child(field(&e.from_time, !timed, Some(TIME_W))).into_any_element()).into_any_element());
+                card = h_flex()
+                    .p(px(12.))
+                    .gap(px(14.))
+                    .items_start()
+                    .rounded(px(14.))
+                    .bg(theme.foreground.opacity(0.06))
+                    .child(page)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(8.))
+                            .child(h_flex().gap(px(8.)).items_center().child(Icon::default().path("icons/clock.svg").with_size(px(15.)).text_color(theme.muted_foreground)).child(hour(&e.from_time, Field::Due, d.due.and_then(|d| d.minute()), !dated, cx)))
+                            .child(h_flex().gap(px(8.)).items_center().text_size(px(12.5)).text_color(theme.muted_foreground).child(turn_date).child(words(t(phrase("Date"))))),
+                    )
+                    .into_any_element();
                 let repeats = repeat_entries(d.repeat);
-                lines.push(line(phrase("Repeat"), pill("repeat", None, repeat_name(d.repeat), !dated).when(dated, |p| p.on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx)))).into_any_element()).into_any_element());
+                if dated {
+                    tray.push(match d.repeat {
+                        Some(_) => set("repeat", "icons/refresh.svg", repeat_name(d.repeat)).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
+                        None => unset("repeat", "icons/refresh.svg", phrase("Repeat")).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
+                    });
+                }
+                if timed {
+                    let alerts = alert_entries(d.alert, false, true);
+                    tray.push(match d.alert {
+                        Some(_) => set("alert", "icons/bell.svg", due_alert_name(d.alert)).on_click(cx.listener(move |this, _, _, cx| this.drop_list("alert", alerts.clone(), cx))).into_any_element(),
+                        None => unset("alert", "icons/bell.svg", phrase("Alert")).on_click(cx.listener(move |this, _, _, cx| this.drop_list("alert", alerts.clone(), cx))).into_any_element(),
+                    });
+                }
                 let priorities = priority_entries(d.priority);
-                lines.push(line(phrase("Priority"), pill("priority", None, priority_name(d.priority).to_string(), false).on_click(cx.listener(move |this, _, _, cx| this.drop_list("priority", priorities.clone(), cx))).into_any_element()).into_any_element());
+                tray.push(if d.priority > 0 {
+                    set("priority", "icons/flag.svg", priority_name(d.priority).to_string()).on_click(cx.listener(move |this, _, _, cx| this.drop_list("priority", priorities.clone(), cx))).into_any_element()
+                } else {
+                    unset("priority", "icons/flag.svg", phrase("Priority")).on_click(cx.listener(move |this, _, _, cx| this.drop_list("priority", priorities.clone(), cx))).into_any_element()
+                });
             }
         }
+        let url_empty = match &e.draft {
+            Draft::Event(d) => d.url.trim().is_empty(),
+            Draft::Reminder(d) => d.url.trim().is_empty(),
+        };
+        if url_empty && !e.link_open {
+            tray.push(unset("link-mark", "icons/link.svg", phrase("Link")).on_click(cx.listener(|this, _, window, cx| this.open_field("link", window, cx))).into_any_element());
+        }
+        // Its place and its link, typed, once it has them or they are
+        // asked for; its notes under them.
+        let field = |icon: &'static str, input: &Entity<InputState>| h_flex().h(px(34.)).px(px(12.)).gap(px(8.)).items_center().child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.muted_foreground)).child(div().flex_1().min_w_0().text_size(px(13.)).child(Input::new(input).appearance(false).bordered(false).px_0().with_size(Size::Small))).into_any_element();
+        let mut fields: Vec<AnyElement> = Vec::new();
+        if let Draft::Event(d) = &e.draft {
+            if !d.location.trim().is_empty() || e.place_open {
+                fields.push(field("icons/map-pin.svg", &e.place));
+            }
+        }
+        if !url_empty || e.link_open {
+            fields.push(field("icons/link.svg", &e.link));
+        }
+        fields.push(div().px(px(12.)).py(px(6.)).min_h(px(58.)).text_size(px(13.)).child(Textarea::new(&e.notes).appearance(false).bordered(false)).into_any_element());
+        let ground = if light { gpui::white().opacity(0.75) } else { theme.foreground.opacity(0.06) };
+        let fields = v_flex().rounded(px(12.)).bg(ground).overflow_hidden().children(fields.into_iter().enumerate().map(|(n, f)| div().when(n > 0, |d| d.border_t_1().border_color(theme.foreground.opacity(0.07))).child(f)));
         // A repeating event: this time alone, or it and every one after.
-        if e.target.repeats() {
+        let span = e.target.repeats().then(|| {
             let current = if e.future { "future" } else { "this" };
-            let span = self.motion.segmented("span", vec![("this", "", t("This Event").into()), ("future", "", t("All Future Events").into())], current, true, Rc::new(|this: &mut Detail, key, _, cx| {
+            h_flex().gap(px(10.)).items_center().child(div().flex_shrink_0().text_size(px(12.5)).text_color(theme.muted_foreground).child(words(t(phrase("Changes"))))).child(div().flex_1().min_w_0().child(self.motion.segmented("span", vec![("this", "", t("This Event").into()), ("future", "", t("All Future Events").into())], current, true, Rc::new(|this: &mut Detail, key, _, cx| {
                 if let Some(e) = this.editor.as_mut() {
                     e.future = key == "future";
                 }
                 cx.notify();
-            }), cx);
-            lines.push(line(phrase("Changes"), span).into_any_element());
+            }), cx)))
+        });
+        v_flex().px(px(16.)).pt(px(16.)).pb(px(6.)).gap(px(10.)).children(kinds).child(head).child(card).child(h_flex().flex_wrap().gap(px(6.)).items_center().children(tray)).children(span).child(fields)
+    }
+
+    /// A field asked for by its mark: shown, the keyboard in it.
+    fn open_field(&mut self, which: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.editor.as_mut() else { return };
+        match which {
+            "place" => e.place_open = true,
+            _ => e.link_open = true,
         }
-        let notes = div().mt(px(6.)).px(px(8.)).py(px(5.)).rounded(px(7.)).border_1().border_color(theme.foreground.opacity(0.16)).text_size(px(12.5)).child(Textarea::new(&e.notes).appearance(false).bordered(false));
+        e.focus_field(Some(which), window, cx);
+        cx.notify();
+    }
+
+    /// The editor's foot, under what scrolls, always in view: Cancel and
+    /// Save.
+    pub(crate) fn editor_foot(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let Some(e) = self.editor.as_ref() else { return div() };
         let fits = match &e.draft {
             Draft::Event(d) => d.fits(),
             Draft::Reminder(_) => true,
         };
-        let foot = h_flex()
-            .mt(px(14.))
+        h_flex()
+            .h(px(EDITOR_FOOT_H))
+            .flex_shrink_0()
+            .px(px(16.))
             .gap(px(8.))
             .items_center()
             .child(div().flex_1())
@@ -1330,8 +2215,7 @@ impl Detail {
                     swallow_click(window, cx);
                     this.save(window, cx);
                 }))
-            }));
-        v_flex().p(px(16.)).child(title).child(div().h(px(1.)).mb(px(4.)).bg(crate::card::line(theme))).children(lines).child(notes).child(foot)
+            }))
     }
 
     /// The editor's lists over its window: the one dropped from a field,
@@ -1339,7 +2223,13 @@ impl Detail {
     pub(crate) fn editor_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(e) = self.editor.as_ref() else { return Vec::new() };
         let mut out = Vec::new();
-        let pick = Rc::new(|this: &mut Detail, what: &'static str, id: SharedString, _: &mut Window, cx: &mut Context<Detail>| this.editor_pick(what, id, cx));
+        let pick = Rc::new(|this: &mut Detail, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Detail>| {
+            if id == "custom" {
+                this.open_custom(what, window, cx);
+            } else {
+                this.editor_pick(what, id, cx);
+            }
+        });
         let close = Rc::new(|this: &mut Detail, cx: &mut Context<Detail>| {
             if let Some(e) = this.editor.as_mut() {
                 e.menus.close(cx);
@@ -1367,9 +2257,93 @@ impl Detail {
                 this.shut_days(cx);
                 cx.notify();
             });
-            out.push(crate::menu::float(body, p.at, &p.born, going, close, cx));
+            out.push(crate::menu::float(body, p.at, false, &p.born, going, close, cx));
+        }
+        let Some(e) = self.editor.as_ref() else { return out };
+        let drawn = match (e.custom.clone(), e.custom_gone.clone()) {
+            (Some(c), _) => Some((c, None)),
+            (None, Some((c, at))) if at.elapsed() < crate::widgets::MENU_OUT => Some((c, Some(at.elapsed()))),
+            _ => None,
+        };
+        if let Some((c, going)) = drawn {
+            let body = self.custom_card(&c, going.is_none(), cx);
+            let close = Rc::new(|this: &mut Detail, cx: &mut Context<Detail>| this.shut_custom(cx));
+            out.push(crate::menu::float(body, c.place, c.above, &c.born, going, close, cx));
         }
         out
+    }
+
+    /// The card that asks for an alert of one's own: how many and of what,
+    /// before; for one all day, the time on that day; Cancel and Done.
+    fn custom_card(&mut self, c: &Custom, live: bool, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let units: Vec<Unit> = if c.all_day { vec![Unit::Days, Unit::Weeks] } else { vec![Unit::Minutes, Unit::Hours, Unit::Days, Unit::Weeks] };
+        let options = units.iter().map(|u| (u.key(), "", SharedString::from(match u {
+            Unit::Minutes => t("Minutes"),
+            Unit::Hours => t("Hours"),
+            Unit::Days => t("Days"),
+            Unit::Weeks => t("Weeks"),
+        }))).collect();
+        let segments = self.motion.segmented("custom-unit", options, c.unit.key(), true, Rc::new(|this: &mut Detail, key, _, cx| {
+            if let Some(c) = this.editor.as_mut().and_then(|e| e.custom.as_mut()) {
+                c.unit = match key { "minutes" => Unit::Minutes, "hours" => Unit::Hours, "weeks" => Unit::Weeks, _ => Unit::Days };
+            }
+            cx.notify();
+        }), cx);
+        let field = |input: &Entity<InputState>, w: f32, align: TextAlign| div().w(px(w)).h(px(30.)).flex().items_center().justify_center().rounded(px(8.)).border_1().border_color(theme.foreground.opacity(0.14)).bg(theme.background).child(Input::new(input).appearance(false).bordered(false).px_0().w(px(w - 8.)).h(px(28.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_align(align));
+        let amount = h_flex().gap(px(8.)).items_center().child(field(&c.amount, 52., TextAlign::Center)).child(div().flex_1().min_w_0().child(segments)).child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(words(t("before"))));
+        let (am, pm) = crate::sys::day_halves();
+        let at = c.all_day.then(|| {
+            let clock = c.clock.clone();
+            // Both fields centered: a field leaves room for its caret past
+            // the words only when centered, so its digits never move.
+            let step = |input: &Entity<InputState>, minute: bool, w: f32, cx: &mut Context<Self>| {
+                div()
+                    .key_context(CLOCK)
+                    .on_action(cx.listener(move |this, _: &ClockUp, window, cx| this.step_time(Field::Alert, minute, true, window, cx)))
+                    .on_action(cx.listener(move |this, _: &ClockDown, window, cx| this.step_time(Field::Alert, minute, false, window, cx)))
+                    .child(field(input, w, TextAlign::Center))
+            };
+            let key = "detail-custom-half";
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(div().text_size(px(13.)).text_color(theme.muted_foreground).mr(px(2.)).child(words(t("At"))))
+                .child(step(&clock.hour, false, 40., cx))
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(":"))
+                .child(step(&clock.minute, true, 40., cx))
+                .child(
+                    div()
+                        .id("custom-half")
+                        .relative()
+                        .h(px(30.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .bg(theme.foreground.opacity(0.06 + 0.05 * lit(key).0))
+                        .child(hover_layer(key))
+                        .child(words(if c.at >= 720 { pm.clone() } else { am.clone() }))
+                        .when(live, |d| d.on_click(cx.listener(|this, _, window, cx| {
+                            swallow_click(window, cx);
+                            this.turn_half(Field::Alert, window, cx);
+                        }))),
+                )
+        });
+        let foot = h_flex()
+            .justify_end()
+            .gap(px(8.))
+            .child(choice_pill("custom-cancel", "icons/close.svg", t("Cancel"), Press::Quiet, false, &theme).when(live, |p| p.on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.shut_custom(cx);
+            }))))
+            .child(choice_pill("custom-done", "icons/check.svg", t("Done"), Press::Primary, false, &theme).when(live, |p| p.on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.custom_done(window, cx);
+            }))));
+        v_flex().w(px(CUSTOM_W)).p(px(12.)).gap(px(12.)).child(amount).children(at).child(foot)
     }
 }
 
@@ -1465,18 +2439,32 @@ fn repeat_name(r: Option<(Every, u32)>) -> String {
     }
 }
 
+/// The editor's foot, under what scrolls.
+pub(crate) const EDITOR_FOOT_H: f32 = 54.;
+
+
 /// The alerts the editor offers, in minutes before an event: for one all
 /// day, nine on its day and nine on the day before.
-const ALERTS: [i32; 7] = [0, 5, 10, 15, 30, 60, 1440];
-const ALL_DAY_ALERTS: [i32; 2] = [-540, 900];
+const ALERTS: [i32; 10] = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
+/// An all-day event's, in minutes before its day begins: at 9 AM on the
+/// day, then on the day before, two days before and a week before.
+const ALL_DAY_ALERTS: [i32; 4] = [-540, 900, 2340, 9540];
 
-fn alert_entries(current: Option<i32>, all_day: bool) -> Vec<Entry> {
+fn alert_entries(current: Option<i32>, all_day: bool, due: bool) -> Vec<Entry> {
     let mut all: Vec<Option<i32>> = vec![None];
     all.extend(if all_day { ALL_DAY_ALERTS.to_vec() } else { ALERTS.to_vec() }.into_iter().map(Some));
     if current.is_some() && !all.contains(&current) {
         all.push(current);
     }
-    all.into_iter().map(|a| Entry::Choice { id: a.map_or("none".into(), |m| m.to_string()).into(), icon: "icons/bell.svg", label: alert_name(a, all_day).into(), picture: false, chosen: a == current }).collect()
+    let mut entries: Vec<Entry> = all.into_iter().map(|a| Entry::Choice { id: a.map_or("none".into(), |m| m.to_string()).into(), icon: "icons/bell.svg", label: if due { due_alert_name(a) } else { alert_name(a, all_day) }.into(), picture: false, chosen: a == current }).collect();
+    entries.push(Entry::Rule);
+    entries.push(Entry::Choice { id: "custom".into(), icon: "icons/settings.svg", label: t("Custom…").into(), picture: false, chosen: false });
+    entries
+}
+
+/// A reminder's alert in words: at its time is when it is due.
+pub(crate) fn due_alert_name(alert: Option<i32>) -> String {
+    if alert == Some(0) { t("When it is due").into() } else { alert_name(alert, false) }
 }
 
 /// An alert in words.
@@ -1485,14 +2473,24 @@ pub(crate) fn alert_name(alert: Option<i32>, all_day: bool) -> String {
     if all_day && m <= 0 {
         return tf("On the day at {time}", &[("time", &time_text((-m) as u16))]);
     }
-    if all_day && m < 1440 {
-        return tf("The day before at {time}", &[("time", &time_text((1440 - m) as u16))]);
+    if all_day {
+        // So many days before, at the time it is on that day.
+        let days = (m + 1439) / 1440;
+        let time = time_text((days * 1440 - m) as u16);
+        return match days {
+            1 => tf("The day before at {time}", &[("time", &time)]),
+            7 => tf("1 week before at {time}", &[("time", &time)]),
+            n if n % 7 == 0 => tf("{n} weeks before at {time}", &[("n", &(n / 7)), ("time", &time)]),
+            n => tf("{n} days before at {time}", &[("n", &n), ("time", &time)]),
+        };
     }
     match m {
         0 => t("At the time").into(),
         m if m < 0 => tf("{n} minutes after", &[("n", &-m)]),
         60 => t("1 hour before").into(),
         1440 => t("1 day before").into(),
+        10080 => t("1 week before").into(),
+        m if m % 10080 == 0 => tf("{n} weeks before", &[("n", &(m / 10080))]),
         m if m % 1440 == 0 => tf("{n} days before", &[("n", &(m / 1440))]),
         m if m % 60 == 0 => tf("{n} hours before", &[("n", &(m / 60))]),
         m => tf("{n} minutes before", &[("n", &m)]),
@@ -1512,3 +2510,86 @@ fn priority_name(p: u8) -> &'static str {
     }
 }
 
+
+/// A day on a calendar's page: its month on a band in its calendar's
+/// color, its number large, its weekday, and its festival, term or lunar
+/// day where those are shown.
+pub(crate) fn leaf(day: Day, ink: Hsla, second: Option<crate::second::Second>, today: Day, ground: Hsla, theme: &Theme) -> Div {
+    let month = if day.year == today.year { day_text(Shape::MonthName, day) } else { day_text(Shape::Month, day) };
+    let word = crate::views::day_word(second, day);
+    let band_ink: Hsla = if ink.l > 0.62 { gpui::black().opacity(0.8) } else { gpui::white().into() };
+    v_flex()
+        .w(px(LEAF_W))
+        .flex_shrink_0()
+        .items_center()
+        .rounded(px(LEAF_R))
+        .bg(ground)
+        .border_1()
+        .border_color(theme.foreground.opacity(0.1))
+        .child(div().w_full().py(px(3.)).bg(ink).rounded_t(px(LEAF_R - 1.)).text_center().text_size(px(11.5)).text_color(band_ink).truncate().child(words(month)))
+        .child(div().pt(px(4.)).text_size(px(36.)).line_height(px(42.)).font_weight(FontWeight::BOLD).child(day.day.to_string()))
+        .child(div().text_size(px(12.)).text_color(theme.muted_foreground).child(words(day_text(Shape::WeekdayShort, day))))
+        .child(div().h(px(18.)).pb(px(4.)).text_size(px(11.)).truncate().children(word.map(|(w, marked)| div().text_color(if marked { theme.primary } else { theme.muted_foreground }).child(words(w)))))
+        .child(div().h(px(4.)))
+}
+
+/// How wide a calendar's page is, and its corners. Its band is rounded at
+/// the page's corners itself, by the radius less the border: gpui clips to
+/// a rectangle, and a band left square stood past the page's curve.
+pub(crate) const LEAF_W: f32 = 84.;
+const LEAF_R: f32 = 12.;
+
+#[cfg(test)]
+mod tests {
+    use super::{clock_words, custom_alert, custom_parts, typed_hour, typed_minute, Unit};
+
+    #[test]
+    fn a_typed_hour_keeps_its_half_of_the_day() {
+        // 10:30 AM and 10:30 PM, an hour of 1 to 12 typed over each.
+        assert_eq!(typed_hour("3", Some(630)), Some(3 * 60 + 30));
+        assert_eq!(typed_hour("3", Some(1350)), Some(15 * 60 + 30));
+        assert_eq!(typed_hour("12", Some(630)), Some(30));
+        assert_eq!(typed_hour("12", Some(1350)), Some(12 * 60 + 30));
+        // On a clock of 24, the half follows.
+        assert_eq!(typed_hour("15", Some(630)), Some(15 * 60 + 30));
+        assert_eq!(typed_hour("0", Some(1350)), Some(30));
+        assert_eq!(typed_hour("24", Some(630)), None);
+        assert_eq!(typed_hour("", Some(630)), None);
+        assert_eq!(typed_hour("9", None), Some(9 * 60));
+    }
+
+    #[test]
+    fn a_typed_minute_stays_in_its_hour() {
+        assert_eq!(typed_minute("45", Some(15 * 60 + 5)), Some(15 * 60 + 45));
+        assert_eq!(typed_minute("5", Some(600)), Some(605));
+        assert_eq!(typed_minute("60", Some(600)), None);
+        assert_eq!(typed_minute("", Some(600)), None);
+    }
+
+    #[test]
+    fn a_time_is_written_on_a_clock_of_12() {
+        assert_eq!(clock_words(Some(0)), ("12".into(), "00".into()));
+        assert_eq!(clock_words(Some(9 * 60 + 5)), ("9".into(), "05".into()));
+        assert_eq!(clock_words(Some(12 * 60 + 30)), ("12".into(), "30".into()));
+        assert_eq!(clock_words(Some(23 * 60 + 59)), ("11".into(), "59".into()));
+        assert_eq!(clock_words(None), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn an_alert_of_ones_own_comes_back_as_it_was_asked() {
+        // An event at its time: two hours, three days, two weeks before.
+        for m in [120, 4320, 20160, 45] {
+            let (n, unit, at) = custom_parts(Some(m), false);
+            assert_eq!(custom_alert(n, unit, false, at), m);
+        }
+        assert!(matches!(custom_parts(Some(20160), false), (2, Unit::Weeks, _)));
+        // One all day: on the day at 9, three days before at 8:30, two
+        // weeks before at 9.
+        for m in [-540, 3 * 1440 - 510, 14 * 1440 - 540] {
+            let (n, unit, at) = custom_parts(Some(m), true);
+            assert_eq!(custom_alert(n, unit, true, at), m);
+        }
+        assert!(matches!(custom_parts(Some(14 * 1440 - 540), true), (2, Unit::Weeks, 540)));
+        assert!(matches!(custom_parts(None, true), (1, Unit::Days, 540)));
+    }
+}

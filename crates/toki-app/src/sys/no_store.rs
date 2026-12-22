@@ -40,6 +40,10 @@ impl Held {
         Vec::new()
     }
 
+    pub fn search(&self, _words: &[String], _start: f64, _end: f64, _hidden: &[String]) -> Vec<Event> {
+        Vec::new()
+    }
+
     pub fn events(&self, _start: f64, _end: f64, _hidden: &[String]) -> Vec<Event> {
         Vec::new()
     }
@@ -49,6 +53,14 @@ impl Held {
     }
 
     pub fn complete(&self, _id: &str, _done: bool) -> Result<(), String> {
+        Err("not on this system".into())
+    }
+
+    pub fn skip(&self, _id: &str) -> Result<(), String> {
+        Err("not on this system".into())
+    }
+
+    pub fn unskip(&self, _id: &str) -> Result<(), String> {
         Err("not on this system".into())
     }
 }

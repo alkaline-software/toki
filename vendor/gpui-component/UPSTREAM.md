@@ -351,6 +351,10 @@ upstream revision finds them.
 
 68. `crates/ui/src/tooltip.rs` (`render_tooltip`, `lifted`, `Tooltip::render`) and `crates/base/src/tooltip.rs` (`TooltipTransition::Leave`, `TooltipOverlay::let_go`, `LEAVE_DURATION`): a tooltip's shadow is laid under its card by the renderer, and on the way in the card is solid before the shadow comes; it goes by fading where it stood over 120 ms, its shadow first, where upstream's went from one frame to the next. gpui adds up the alpha of what it lays on something half clear, so in a window that lets what is under it through, a card half there over its own shadow came out darker than the page and turned light only at its end. Marked `(Studio addition.)`.
 
+69. `crates/base/src/tooltip.rs` (`keep_tooltips_in`, `TooltipPositioner::margin`): a window may keep its tooltips further in from its edges than the four points upstream keeps, for a card drawn inside clear room for its shadow, whose tooltips stood out past the card in that room.
+
+70. `crates/ui/src/tooltip.rs` (`hide_tooltips`): an application may put away the tooltip a window shows, and call off one coming, as a list or a card opens over its trigger; the trigger, under the pointer still and drawn again, could bring its tooltip over what had opened. Marked `(Studio addition.)`.
+
 ## Updating
 
 Check out the new upstream revision, copy the four crates over these, re-apply

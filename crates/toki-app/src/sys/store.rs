@@ -18,10 +18,10 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{msg_send, sel, AllocAnyThread as _, Message as _};
 use objc2_app_kit::{NSColor, NSColorSpace};
-use objc2_event_kit::{EKAlarm, EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEvent, EKEventStatus, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceFrequency, EKRecurrenceRule, EKReminder, EKSpan};
-use objc2_foundation::{NSArray, NSCalendar, NSCopying as _, NSDate, NSDateComponentUndefined, NSDateComponents, NSError, NSNotification, NSNotificationCenter, NSString};
-use toki_core::agenda::{Access, Answer, Due, Event, Every, Moment, Reminder, Sharee, Source, SourceChange};
-use toki_core::edit::{Changed, EventDraft, ReminderDraft};
+use objc2_event_kit::{EKAlarm, EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEvent, EKEventStatus, EKParticipant, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceFrequency, EKRecurrenceRule, EKReminder, EKSpan};
+use objc2_foundation::{NSArray, NSCalendar, NSCopying as _, NSDate, NSDateComponentUndefined, NSDateComponents, NSError, NSNotification, NSNotificationCenter, NSString, NSTimeZone};
+use toki_core::agenda::{Access, Answer, Due, Event, Every, Invite, Moment, Person, Reminder, Reply, Sharee, Source, SourceChange};
+use toki_core::edit::{Changed, EventDraft, EventZone, ReminderDraft};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -52,7 +52,7 @@ impl Store {
         std::thread::Builder::new()
             .name("calendar".into())
             .spawn(move || {
-                let held = Held(unsafe { EKEventStore::init(EKEventStore::alloc()) }, RefCell::default(), RefCell::default());
+                let held = Held(unsafe { EKEventStore::init(EKEventStore::alloc()) }, RefCell::default(), RefCell::default(), RefCell::default());
                 let told = RcBlock::new(move |_: NonNull<NSNotification>| changed());
                 // Kept to the thread's end, which is the app's.
                 let _observer = unsafe { NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(EKEventStoreChangedNotification), Some(&held.0), None, &told) };
@@ -113,9 +113,10 @@ pub fn access(kind: Kind) -> Access {
 }
 
 /// The store, on its own thread; each repeating reminder ticked off since
-/// the app began as it was, by its identifier; and, for a copy put away
-/// (`Was`), the reminder it was of, which ⌘Z may still ask for by it.
-pub struct Held(Retained<EKEventStore>, RefCell<HashMap<String, Was>>, RefCell<HashMap<String, String>>);
+/// the app began as it was, by its identifier; for a copy put away
+/// (`Was`), the reminder it was of, which ⌘Z may still ask for by it; and
+/// each repeating reminder whose time was skipped (`skip`), as it was.
+pub struct Held(Retained<EKEventStore>, RefCell<HashMap<String, Was>>, RefCell<HashMap<String, String>>, RefCell<HashMap<String, Was>>);
 
 /// A repeating reminder before its tick. The system answers one by moving
 /// the reminder on to its next day, its alarms with it, and leaving a copy
@@ -171,13 +172,27 @@ impl Held {
                     repeats: repeats(&e),
                     canceled: e.status() == EKEventStatus::Canceled,
                     on_map: on_map(&e),
-                    alert: alert(&e),
+                    alerts: alerts(&e),
                     fixed: e.calendar().is_none_or(|c| !c.allowsContentModifications()) || e.hasAttendees(),
+                    zone: e.timeZone().map(|z| z.name().to_string()),
+                    invite: invite(&e),
+                    people: people(&e),
+                    meeting: None,
                 }
             })
             .collect();
+        // Its meeting found here, on the store's thread, once.
+        for e in &mut events {
+            e.meeting = e.find_meeting();
+        }
         events.sort_by(|a, b| b.all_day.cmp(&a.all_day).then(a.start.total_cmp(&b.start)));
         events
+    }
+
+    /// The events between two times, in every calendar shown, whose name,
+    /// place or notes hold every one of `words`, case aside.
+    pub fn search(&self, words: &[String], start: f64, end: f64, hidden: &[String]) -> Vec<Event> {
+        self.events(start, end, hidden).into_iter().filter(|e| toki_core::agenda::matches(&[Some(e.title.as_str()), e.location.as_deref(), e.notes.as_deref()], words)).collect()
     }
 
     /// Every reminder not ticked off, with a day or without, and those
@@ -224,19 +239,7 @@ impl Held {
         let id = of.as_deref().unwrap_or(id);
         let r = self.reminder(id)?;
         if done && unsafe { r.hasRecurrenceRules() && !r.isCompleted() } {
-            let mut was = unsafe {
-                Was {
-                    due: r.dueDateComponents().map(|c| c.copy()),
-                    start: r.startDateComponents().map(|c| c.copy()),
-                    alarms: r.alarms().map(|all| NSArray::from_retained_slice(&all.iter().map(|a| msg_send![&a, copy]).collect::<Vec<_>>())),
-                    rules: r.recurrenceRules().map(|all| NSArray::from_retained_slice(&all.iter().map(|a| msg_send![&a, copy]).collect::<Vec<_>>())),
-                    moved: None,
-                    known: self.beside(&r, |_| true),
-                }
-            };
-            unsafe { r.setCompleted(true) };
-            self.save(&r)?;
-            was.moved = unsafe { r.dueDateComponents() }.and_then(|c| due(&c));
+            let was = self.tick_series(&r)?;
             self.1.borrow_mut().insert(id.into(), was);
             return Ok(());
         }
@@ -252,6 +255,64 @@ impl Held {
             }
         }
         unsafe { r.setCompleted(done) };
+        self.save(&r)
+    }
+
+    /// A repeating reminder ticked: the system moves it on to its next time
+    /// and leaves a copy ticked off on the day it was due. What it was is
+    /// kept, to put it back.
+    fn tick_series(&self, r: &EKReminder) -> Result<Was, String> {
+        let mut was = unsafe {
+            Was {
+                due: r.dueDateComponents().map(|c| c.copy()),
+                start: r.startDateComponents().map(|c| c.copy()),
+                alarms: r.alarms().map(|all| NSArray::from_retained_slice(&all.iter().map(|a| msg_send![&a, copy]).collect::<Vec<_>>())),
+                rules: r.recurrenceRules().map(|all| NSArray::from_retained_slice(&all.iter().map(|a| msg_send![&a, copy]).collect::<Vec<_>>())),
+                moved: None,
+                known: self.beside(r, |_| true),
+            }
+        };
+        unsafe { r.setCompleted(true) };
+        self.save(r)?;
+        was.moved = unsafe { r.dueDateComponents() }.and_then(|c| due(&c));
+        Ok(was)
+    }
+
+    /// This time of a repeating reminder put away, as the system's
+    /// Reminders has it: the reminder moved on to its next time, the copy
+    /// a tick would leave put away with it. What it was is kept for
+    /// `unskip`.
+    pub fn skip(&self, id: &str) -> Result<(), String> {
+        let r = self.reminder(id)?;
+        if unsafe { !r.hasRecurrenceRules() || r.isCompleted() } {
+            return Err("the reminder does not repeat".into());
+        }
+        let was = self.tick_series(&r)?;
+        let of = r.retain();
+        let copies: Vec<String> = self.beside(&r, { let was_due = was.due.as_ref().and_then(|c| due(c)); let known = was.known.clone(); move |c| {
+            let cid = unsafe { c.calendarItemIdentifier() }.to_string();
+            let on = unsafe { c.dueDateComponents() }.and_then(|d| due(&d));
+            (unsafe { c.isCompleted() }) && on.is_some() && on == was_due && title(&of) == title(c) && source_id(&of) == source_id(c) && cid != unsafe { of.calendarItemIdentifier() }.to_string() && !known.contains(&cid)
+        } }).into_iter().collect();
+        if let [copy] = &copies[..] {
+            if let Ok(copy) = self.reminder(copy) {
+                unsafe { self.0.removeReminder_commit_error(&copy, true) }.map_err(|e| e.localizedDescription().to_string())?;
+            }
+        }
+        self.3.borrow_mut().insert(id.into(), was);
+        Ok(())
+    }
+
+    /// A skipped time back: the reminder due again when it was.
+    pub fn unskip(&self, id: &str) -> Result<(), String> {
+        let was = self.3.borrow_mut().remove(id).ok_or("nothing to take back")?;
+        let r = self.reminder(id)?;
+        unsafe {
+            r.setDueDateComponents(was.due.as_deref());
+            r.setStartDateComponents(was.start.as_deref());
+            r.setAlarms(was.alarms.as_deref());
+            r.setRecurrenceRules(was.rules.as_deref());
+        }
         self.save(&r)
     }
 
@@ -325,8 +386,20 @@ impl Held {
             }
             if changed.when {
                 e.setAllDay(draft.all_day);
+                // Its zone first, then its times on that zone's clocks: one
+                // floating has none, and its hours are the shown zone's.
+                if !draft.all_day {
+                    match &draft.zone {
+                        EventZone::In(z) => e.setTimeZone(NSTimeZone::timeZoneWithName(&NSString::from_str(z)).as_deref()),
+                        EventZone::Shown => e.setTimeZone(Some(&NSTimeZone::defaultTimeZone())),
+                        EventZone::Floating => e.setTimeZone(None),
+                    }
+                }
                 let (from, to) = if draft.all_day { (Moment { day: draft.from.day, minute: 0 }, Moment { day: draft.to.day, minute: 0 }) } else { (draft.from, draft.to) };
-                let (from, to) = (date(from)?, date(to)?);
+                let (from, to) = match (&draft.zone, draft.all_day) {
+                    (EventZone::In(z), false) => (NSDate::dateWithTimeIntervalSince1970(super::seconds_in(from, z)), NSDate::dateWithTimeIntervalSince1970(super::seconds_in(to, z))),
+                    _ => (date(from)?, date(to)?),
+                };
                 e.setStartDate(Some(&from));
                 e.setEndDate(Some(&to));
             }
@@ -338,19 +411,24 @@ impl Held {
                 let notes = NSString::from_str(&draft.notes);
                 e.setNotes((!draft.notes.trim().is_empty()).then_some(&*notes));
             }
+            if changed.url {
+                e.setURL(link(&draft.url)?.as_deref());
+            }
             if changed.repeat {
                 e.setRecurrenceRules(draft.repeat.map(|r| NSArray::from_retained_slice(&[rule(r)])).as_deref());
             }
             if changed.alert {
-                // The first alarm counted from the start is the one the
-                // editor shows; the others stay.
+                // The first alarms counted from the start are the ones the
+                // editor shows, up to three; the rest, and those at a
+                // moment, stay.
                 let mut alarms: Vec<Retained<EKAlarm>> = e.alarms().map(|a| a.to_vec()).unwrap_or_default();
-                let first = alarms.iter().position(|a| a.absoluteDate().is_none());
-                if let Some(at) = first {
+                let relative: Vec<usize> = alarms.iter().enumerate().filter(|(_, a)| a.absoluteDate().is_none()).map(|(i, _)| i).take(toki_core::edit::MOST_ALERTS).collect();
+                let first = relative.first().copied().unwrap_or(0);
+                for at in relative.into_iter().rev() {
                     alarms.remove(at);
                 }
-                if let Some(before) = draft.alert {
-                    alarms.insert(first.unwrap_or(0), EKAlarm::alarmWithRelativeOffset(-60. * f64::from(before)));
+                for (n, before) in draft.alerts.iter().enumerate() {
+                    alarms.insert(first + n, EKAlarm::alarmWithRelativeOffset(-60. * f64::from(*before)));
                 }
                 e.setAlarms(Some(&NSArray::from_retained_slice(&alarms)));
             }
@@ -387,14 +465,20 @@ impl Held {
             if changed.when {
                 let c = draft.due.map(components);
                 r.setDueDateComponents(c.as_deref());
-                // A time is a time to be told at, as the system's Reminders
-                // has it: one alarm, at it.
-                let alarm = draft.due.filter(|d| d.time.is_some()).and_then(|d| date(Moment { day: d.on(), minute: d.minute().unwrap_or(0) }).ok()).map(|at| EKAlarm::alarmWithAbsoluteDate(&at));
+            }
+            if changed.when || changed.alert {
+                // Told at its time, or so many minutes before, as the
+                // system's Reminders has it: one alarm, at a moment.
+                let at = draft.due.zip(draft.alert).and_then(|(d, before)| d.minute().map(|m| toki_core::edit::earlier(Moment { day: d.on(), minute: m }, before.max(0) as u16)));
+                let alarm = at.and_then(|at| date(at).ok()).map(|at| EKAlarm::alarmWithAbsoluteDate(&at));
                 r.setAlarms(alarm.map(|a| NSArray::from_retained_slice(&[a])).as_deref());
             }
             if changed.notes {
                 let notes = NSString::from_str(&draft.notes);
                 r.setNotes((!draft.notes.trim().is_empty()).then_some(&*notes));
+            }
+            if changed.url {
+                r.setURL(link(&draft.url)?.as_deref());
             }
             if changed.repeat {
                 r.setPriority(draft.priority as usize);
@@ -645,6 +729,32 @@ fn sharee(s: &AnyObject) -> Sharee {
 
 /// A moment on the person's clock, as the system's calendar has it: a
 /// day of summer time counts its own hours.
+/// A link as it was typed, made an address: one with no scheme is a web
+/// page's. None for no words.
+fn link(typed: &str) -> Result<Option<Retained<objc2_foundation::NSURL>>, String> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Ok(None);
+    }
+    let whole = if typed.contains(':') { typed.to_string() } else { format!("https://{typed}") };
+    objc2_foundation::NSURL::URLWithString(&NSString::from_str(&whole)).map(Some).ok_or_else(|| "that is not a link".into())
+}
+
+/// The minutes before a reminder's time that its first alarm tells at:
+/// one at a moment is counted back from the time, one counted from the
+/// time is its own. None for a reminder with no time.
+fn reminder_alert(r: &EKReminder) -> Option<i32> {
+    unsafe {
+        let due = r.dueDateComponents().and_then(|c| due(&c))?;
+        let at = date(Moment { day: due.on(), minute: due.minute()? }).ok()?;
+        let first = r.alarms()?.firstObject()?;
+        Some(match first.absoluteDate() {
+            Some(when) => ((at.timeIntervalSince1970() - when.timeIntervalSince1970()) / 60.).round() as i32,
+            None => (-first.relativeOffset() / 60.).round() as i32,
+        })
+    }
+}
+
 fn date(m: Moment) -> Result<Retained<NSDate>, String> {
     let c = NSDateComponents::new();
     c.setYear(m.day.year as isize);
@@ -652,12 +762,24 @@ fn date(m: Moment) -> Result<Retained<NSDate>, String> {
     c.setDay(isize::from(m.day.day));
     c.setHour((m.minute / 60) as isize);
     c.setMinute((m.minute % 60) as isize);
-    NSCalendar::currentCalendar().dateFromComponents(&c).ok_or_else(|| "no such time".into())
+    gregorian().dateFromComponents(&c).ok_or_else(|| "no such time".into())
+}
+
+/// The calendar the world shares, on the clocks of the zone the calendar
+/// is shown in. Never the person's own (`currentCalendar`): on a Mac set to
+/// the Buddhist, Japanese or Chinese calendar, its year 2026 is another
+/// year, and every date written through it lands in that one.
+fn gregorian() -> Retained<NSCalendar> {
+    // SAFETY: the identifier is the system's own constant.
+    let cal = NSCalendar::calendarWithIdentifier(unsafe { objc2_foundation::NSCalendarIdentifierGregorian }).expect("the Gregorian calendar");
+    cal.setTimeZone(&NSTimeZone::defaultTimeZone());
+    cal
 }
 
 /// The day and the time a reminder is due, as the system keeps them.
 fn components(d: Due) -> Retained<NSDateComponents> {
     let c = NSDateComponents::new();
+    c.setCalendar(Some(&gregorian()));
     c.setYear(d.year as isize);
     c.setMonth(isize::from(d.month));
     c.setDay(isize::from(d.day));
@@ -679,10 +801,10 @@ fn rule((every, n): (Every, u32)) -> Retained<EKRecurrenceRule> {
     unsafe { EKRecurrenceRule::initRecurrenceWithFrequency_interval_end(EKRecurrenceRule::alloc(), frequency, n.max(1) as isize, None) }
 }
 
-/// The first of an event's alarms counted from its start, in minutes
-/// before it.
-fn alert(e: &EKEvent) -> Option<i32> {
-    unsafe { e.alarms() }?.iter().find(|a| unsafe { a.absoluteDate() }.is_none()).map(|a| (-unsafe { a.relativeOffset() } / 60.).round() as i32)
+/// An event's first alarms counted from its start, in minutes before it,
+/// up to three.
+fn alerts(e: &EKEvent) -> Vec<i32> {
+    unsafe { e.alarms() }.map_or_else(Vec::new, |all| all.iter().filter(|a| unsafe { a.absoluteDate() }.is_none()).map(|a| (-unsafe { a.relativeOffset() } / 60.).round() as i32).take(toki_core::edit::MOST_ALERTS).collect())
 }
 
 impl Was {
@@ -789,6 +911,16 @@ fn source(c: &EKCalendar, kind: Kind) -> Source {
 
 /// The day a reminder is due, and the time where it has one.
 fn due(c: &NSDateComponents) -> Option<Due> {
+    // Kept in another calendar (one written on a Mac set to the Buddhist
+    // or the Japanese), its parts are that calendar's: read in the world's.
+    if let Some(cal) = c.calendar().filter(|cal| cal.calendarIdentifier().to_string() != "gregorian") {
+        let at = cal.dateFromComponents(c)?;
+        let timed = c.hour() != NSDateComponentUndefined;
+        let g = gregorian();
+        let units = objc2_foundation::NSCalendarUnit::Year | objc2_foundation::NSCalendarUnit::Month | objc2_foundation::NSCalendarUnit::Day | objc2_foundation::NSCalendarUnit::Hour | objc2_foundation::NSCalendarUnit::Minute;
+        let w = g.components_fromDate(units, &at);
+        return Some(Due { year: w.year() as i32, month: w.month() as u8, day: w.day() as u8, time: timed.then(|| (w.hour() as u8, w.minute() as u8)) });
+    }
     let part = |n: isize| (n != NSDateComponentUndefined).then_some(n);
     Some(Due {
         year: i32::try_from(part(c.year())?).ok()?,
@@ -796,6 +928,67 @@ fn due(c: &NSDateComponents) -> Option<Due> {
         day: u8::try_from(part(c.day())?).ok()?,
         time: part(c.hour()).zip(part(c.minute())).map(|(h, m)| (h as u8, m as u8)),
     })
+}
+
+/// The person's invitation to an event, where they are among its people
+/// and someone else asked them.
+/// The people an event is with, the one who asked first, then those who
+/// said yes, maybe, nothing yet and no, each by name.
+fn people(e: &EKEvent) -> Vec<Person> {
+    use objc2_event_kit::EKParticipantStatus as S;
+    unsafe {
+        if !e.hasAttendees() {
+            return Vec::new();
+        }
+        let one = |p: &EKParticipant, organizer: bool| {
+            let address = text(p.URL().absoluteString()).map(|a| a.trim_start_matches("mailto:").to_string()).filter(|a| a.contains('@'));
+            let name = text(p.name()).or_else(|| address.clone()).unwrap_or_default();
+            let reply = match p.participantStatus() {
+                S::Accepted => Reply::Accepted,
+                S::Declined => Reply::Declined,
+                S::Tentative => Reply::Maybe,
+                _ => Reply::Waiting,
+            };
+            Person { name, address, reply: if organizer { Reply::Accepted } else { reply }, organizer, me: p.isCurrentUser() }
+        };
+        let mut all: Vec<Person> = Vec::new();
+        if let Some(o) = e.organizer() {
+            all.push(one(&o, true));
+        }
+        for p in e.attendees().map(|a| a.to_vec()).unwrap_or_default() {
+            let person = one(&p, false);
+            // The organizer is often among those asked too.
+            if all.first().is_some_and(|o| o.organizer && (o.address.is_some() && o.address == person.address || o.name == person.name)) {
+                continue;
+            }
+            all.push(person);
+        }
+        let rank = |p: &Person| if p.organizer { 0 } else { match p.reply { Reply::Accepted => 1, Reply::Maybe => 2, Reply::Waiting => 3, Reply::Declined => 4 } };
+        all.sort_by_key(rank);
+        all.retain(|p| !p.name.is_empty());
+        all
+    }
+}
+
+fn invite(e: &EKEvent) -> Option<Invite> {
+    use objc2_event_kit::EKParticipantStatus as S;
+    unsafe {
+        if !e.hasAttendees() {
+            return None;
+        }
+        let me = e.attendees()?.iter().find(|p| p.isCurrentUser())?;
+        if e.organizer().is_some_and(|o| o.isCurrentUser()) {
+            return None;
+        }
+        let reply = match me.participantStatus() {
+            S::Accepted => Reply::Accepted,
+            S::Declined => Reply::Declined,
+            S::Tentative => Reply::Maybe,
+            _ => Reply::Waiting,
+        };
+        let from = e.organizer().and_then(|o| text(o.name()).or_else(|| text(o.URL().absoluteString()).map(|a| a.trim_start_matches("mailto:").to_string())));
+        Some(Invite { reply, from })
+    }
 }
 
 fn reminder(r: &EKReminder) -> Reminder {
@@ -809,6 +1002,7 @@ fn reminder(r: &EKReminder) -> Reminder {
             priority: r.priority().min(9) as u8,
             due: r.dueDateComponents().and_then(|c| due(&c)),
             repeats: repeats(r),
+            alert: reminder_alert(r),
             done: r.isCompleted(),
         }
     }
@@ -856,6 +1050,8 @@ pub fn probe(path: PathBuf) {
             say(format!("named Toki test in the next 70 days: events {events}, open reminders {reminders}; calendars and lists {sources}"));
         } else if std::env::var("TOKI_STORE_EDIT").is_ok_and(|v| v == "sources") {
             source_writes(&store, &mut say);
+        } else if std::env::var("TOKI_STORE_EDIT").is_ok_and(|v| v == "zones") {
+            zone_writes(&store, &mut say);
         } else if std::env::var_os("TOKI_STORE_EDIT").is_some() {
             writes(&store, &mut say);
         }
@@ -863,6 +1059,93 @@ pub fn probe(path: PathBuf) {
         // A script's copy: nothing more to do.
         std::process::exit(0);
     });
+}
+
+/// For a script: an event in a zone of its own and one floating, each
+/// named "Toki test" a month away, read back; then the calendar shown in
+/// another zone, the one in its zone keeping its moment and the floating
+/// one its hour; then the zone put back and both put away by the
+/// identifiers their making gave back, whatever happened.
+fn zone_writes(store: &Store, say: &mut impl FnMut(String)) {
+    use toki_core::edit::later;
+    let ask = |f: Box<dyn FnOnce(&Held) -> Result<String, String> + Send>| futures::executor::block_on(store.ask(f)).unwrap_or_else(|_| Err("no answer".into()));
+    let check = |say: &mut dyn FnMut(String), step: &str, held: Result<String, String>| say(format!("{step}: {}", match held { Ok(s) => format!("ok {s}"), Err(e) => format!("FAILED {e}") }));
+    let day = super::moment(super::now()).day.plus(30);
+    let (calendar, _) = futures::executor::block_on(store.ask(|h| h.defaults())).unwrap_or_default();
+    let Some(calendar) = calendar else {
+        say("no default calendar".into());
+        return;
+    };
+    let shown = super::shown_zone();
+    say(format!("shown zone {shown}"));
+    let made = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, f64)>::new()));
+    let span = (super::begins(day) - 86400., super::begins(day.plus(1)) + 86400.);
+    let tokyo = Moment { day, minute: 10 * 60 };
+    let nine = Moment { day, minute: 9 * 60 };
+    let base = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: tokyo, to: later(tokyo, 60), location: String::new(), notes: String::new(), url: String::new(), repeat: None, alerts: Vec::new(), zone: EventZone::In("Asia/Tokyo".into()) };
+    // In Tokyo's zone, at ten there.
+    let (d, m) = (base.clone(), made.clone());
+    let r = ask(Box::new(move |h| {
+        let (id, start) = h.save_event(None, None, d, false)?;
+        m.lock().unwrap().push((id.clone(), start));
+        let e = h.events(span.0, span.1, &[]).into_iter().find(|e| e.id == id).ok_or("not found after making")?;
+        let want = super::seconds_in(tokyo, "Asia/Tokyo");
+        (e.zone.as_deref() == Some("Asia/Tokyo") && (e.start - want).abs() < 1. && (e.end - e.start - 3600.).abs() < 1.).then(|| format!("zone Asia/Tokyo, 10:00 there, {:02}:{:02} here", e.from.minute / 60, e.from.minute % 60)).ok_or(format!("read back zone {:?}, start off by {}s", e.zone, e.start - want))
+    }));
+    check(say, "event in its own zone made", r);
+    // Floating, at nine.
+    let (mut d, m) = (base.clone(), made.clone());
+    d.zone = EventZone::Floating;
+    d.from = nine;
+    d.to = later(nine, 60);
+    let r = ask(Box::new(move |h| {
+        let (id, start) = h.save_event(None, None, d, false)?;
+        m.lock().unwrap().push((id.clone(), start));
+        let e = h.events(span.0, span.1, &[]).into_iter().find(|e| e.id == id).ok_or("not found after making")?;
+        (e.zone.is_none() && e.from == nine).then_some("no zone, 09:00".to_string()).ok_or(format!("read back zone {:?}, {:?}", e.zone, e.from.minute))
+    }));
+    check(say, "floating event made", r);
+    // Shown in Los Angeles' zone: Tokyo's keeps its moment, the floating
+    // one its hour.
+    super::set_time_zone(Some("America/Los_Angeles"));
+    let m = made.clone();
+    let r = ask(Box::new(move |h| {
+        // SAFETY: the store's own thread, between asks.
+        unsafe { h.0.reset() };
+        let made = m.lock().unwrap().clone();
+        let found = h.events(span.0 - 86400., span.1 + 86400., &[]);
+        let (Some(t), Some(f)) = (made.first().and_then(|(id, _)| found.iter().find(|e| e.id == *id)), made.get(1).and_then(|(id, _)| found.iter().find(|e| e.id == *id))) else { return Err("not found in the other zone".into()) };
+        let want = super::seconds_in(tokyo, "Asia/Tokyo");
+        let in_tokyo = (t.start - want).abs() < 1.;
+        let floats = f.from.minute == 9 * 60;
+        (in_tokyo && floats).then(|| format!("Tokyo's at {:02}:{:02} in Los Angeles, the same moment; the floating one at 09:00", t.from.minute / 60, t.from.minute % 60)).ok_or(format!("Tokyo's moment kept {in_tokyo}, floating at {:?}", f.from.minute))
+    }));
+    check(say, "shown in another zone", r);
+    super::set_time_zone(None);
+    // Put away, whatever happened, by their own identifiers.
+    let m = made.clone();
+    let r = ask(Box::new(move |h| {
+        // SAFETY: as above.
+        unsafe { h.0.reset() };
+        let all = m.lock().unwrap().clone();
+        let found = h.events(span.0 - 86400., span.1 + 86400., &[]);
+        let mut gone = 0;
+        let mut failed = Vec::new();
+        for (id, _) in &all {
+            if let Some(e) = found.iter().find(|e| e.id == *id) {
+                match h.remove_event(id, e.start, false) {
+                    Ok(()) => gone += 1,
+                    Err(e) => failed.push(e),
+                }
+            }
+        }
+        if !failed.is_empty() {
+            return Err(failed.join("; "));
+        }
+        let left = h.events(span.0 - 86400., span.1 + 86400., &[]).iter().filter(|e| all.iter().any(|(id, _)| *id == e.id)).count();
+        (left == 0).then(|| format!("{gone} put away, none left")).ok_or(format!("{left} left"))
+    }));
+    check(say, "put away", r);
 }
 
 /// For a script: every write the editor makes, tried on things of the
@@ -883,7 +1166,7 @@ fn writes(store: &Store, say: &mut impl FnMut(String)) {
     let made_r = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let span = |from: Moment, days: i32| (super::begins(from.day) - 3600., super::begins(from.day.plus(days)) + 86400.);
     if let Some(calendar) = calendar {
-        let draft = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: at, to: later(at, 30), location: "Test place".into(), notes: String::new(), repeat: None, alert: None };
+        let draft = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: at, to: later(at, 30), location: "Test place".into(), notes: String::new(), url: String::new(), repeat: None, alerts: Vec::new(), zone: EventZone::Shown };
         // Made.
         let (d, m) = (draft.clone(), made.clone());
         let r = ask(Box::new(move |h| {
@@ -891,7 +1174,7 @@ fn writes(store: &Store, say: &mut impl FnMut(String)) {
             m.lock().unwrap().push((id.clone(), start));
             let (a, b) = span(at, 0);
             let e = h.events(a, b, &[]).into_iter().find(|e| e.id == id).ok_or("not found after making")?;
-            (e.title == "Toki test" && e.location.as_deref() == Some("Test place") && e.from == at && e.to == later(at, 30) && e.alert.is_none()).then_some("as written".into()).ok_or(format!("read back other: from {:?} to {:?} alert {:?}", e.from.minute, e.to.minute, e.alert))
+            (e.title == "Toki test" && e.location.as_deref() == Some("Test place") && e.from == at && e.to == later(at, 30) && e.alerts.is_empty()).then_some("as written".into()).ok_or(format!("read back other: from {:?} to {:?} alerts {:?}", e.from.minute, e.to.minute, e.alerts))
         }));
         check(say, "event made", r);
         // Changed: its name, an hour on, an alert; the place kept.
@@ -901,12 +1184,12 @@ fn writes(store: &Store, say: &mut impl FnMut(String)) {
             let mut now = was.clone();
             now.title = "Toki test 2".into();
             now.move_start(later(at, 60));
-            now.alert = Some(15);
+            now.alerts = vec![15, 60];
             let (id2, start2) = h.save_event(Some((id.clone(), start)), Some(was), now, false)?;
             m.lock().unwrap()[0] = (id2.clone(), start2);
             let (a, b) = span(at, 0);
             let e = h.events(a, b, &[]).into_iter().find(|e| e.id == id2).ok_or("not found after changing")?;
-            (e.title == "Toki test 2" && e.location.as_deref() == Some("Test place") && e.from.minute == 4 * 60 && e.alert == Some(15) && id2 == id).then_some("name, time and alert changed, place kept, same identifier".into()).ok_or(format!("read back other: {:?} {} alert {:?} same id {}", e.title.len(), e.from.minute, e.alert, id2 == id))
+            (e.title == "Toki test 2" && e.location.as_deref() == Some("Test place") && e.from.minute == 4 * 60 && e.alerts == vec![15, 60] && id2 == id).then_some("name, time and two alerts changed, place kept, same identifier".into()).ok_or(format!("read back other: {:?} {} alerts {:?} same id {}", e.title.len(), e.from.minute, e.alerts, id2 == id))
         }));
         check(say, "event changed", r);
         // Put away.
@@ -955,7 +1238,7 @@ fn writes(store: &Store, say: &mut impl FnMut(String)) {
         check(say, "weekly event", r);
     }
     if let Some(list) = list {
-        let draft = ReminderDraft { list, title: "Toki test".into(), due: Some(Due { year: day.year, month: day.month, day: day.day, time: None }), repeat: None, priority: 0, notes: String::new() };
+        let draft = ReminderDraft { list, title: "Toki test".into(), due: Some(Due { year: day.year, month: day.month, day: day.day, time: None }), repeat: None, priority: 0, notes: String::new(), url: String::new(), alert: None };
         let m = made_r.clone();
         let d = draft.clone();
         let r = ask(Box::new(move |h| {
@@ -979,6 +1262,22 @@ fn writes(store: &Store, say: &mut impl FnMut(String)) {
             (r.due.and_then(|d| d.time) == Some((9, 30)) && r.priority == 1 && r.notes.as_deref() == Some("a note") && r.repeats == Some((Every::Month, 1)) && alarms == 1 && id2 == id).then_some("time with one alarm, priority, note and repeat, same identifier".into()).ok_or(format!("read back other: time {:?} priority {} repeats {:?} alarms {alarms}", r.due.and_then(|d| d.time), r.priority, r.repeats))
         }));
         check(say, "reminder changed", r);
+        // One time of it put away, as Delete This Reminder does: on to its
+        // next month, no ticked copy left; then that time back.
+        let m = made_r.clone();
+        let r = ask(Box::new(move |h| {
+            let id = m.lock().unwrap().first().cloned().ok_or("none made")?;
+            let due = |h: &Held| h.reminders(&[]).into_iter().find(|r| r.id == id).and_then(|r| r.due);
+            let named = |h: &Held| h.reminders(&[]).into_iter().filter(|r| r.title == "Toki test").count();
+            let was = due(h).ok_or("no day before")?;
+            h.skip(&id)?;
+            let (moved, after) = (due(h), named(h));
+            h.unskip(&id)?;
+            let back = due(h);
+            let next = was.next(Every::Month, 1);
+            (moved == Some(next) && after == 1 && back == Some(was)).then_some("moved on a month, no copy left, then back".into()).ok_or(format!("read back other: moved {:?} named {after} back {:?}", moved.map(|d| (d.month, d.day)), back.map(|d| (d.month, d.day))))
+        }));
+        check(say, "repeating reminder skipped", r);
         let m = made_r.clone();
         let r = ask(Box::new(move |h| {
             let id = m.lock().unwrap().remove(0);

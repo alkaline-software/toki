@@ -29,6 +29,14 @@ pub(crate) fn init(_cx: &mut App) {
 static LABEL: std::sync::OnceLock<fn(SharedString, &mut Window, &mut App) -> AnyView> = std::sync::OnceLock::new();
 
 /// Studio: set how a hover's label is drawn (`label`).
+/// The tooltip the window shows put away, and one coming called off: for
+/// a list or a card that opens over its trigger. (Studio addition.)
+pub fn hide_tooltips(window: &mut Window, cx: &mut App) {
+    if let Some(overlay) = Root::tooltip_overlay(window, cx) {
+        overlay.update(cx, |o, cx| o.hide(cx));
+    }
+}
+
 pub fn set_label(build: fn(SharedString, &mut Window, &mut App) -> AnyView) {
     let _ = LABEL.set(build);
 }

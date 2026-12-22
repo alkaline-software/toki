@@ -51,11 +51,34 @@ impl Lunar {
     }
 }
 
+const STEMS: [&str; 10] = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
+const BRANCHES: [&str; 12] = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
+const ANIMALS: [&str; 12] = ["鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪"];
+
+/// The lunar year whose new year falls in a year: its stem and branch and
+/// its animal, 丙午马年 for 2026.
+pub fn year_name(year: i32) -> String {
+    let n = (year - 4).rem_euclid(60) as usize;
+    format!("{}{}{}年", STEMS[n % 10], BRANCHES[n % 12], ANIMALS[n % 12])
+}
+
+/// The leap month that falls in a year, 闰六月 in 2025, if there is one.
+pub fn leap_month(year: i32) -> Option<String> {
+    let mut d = Day::new(year, 1, 1);
+    while d.year == year {
+        if let Some(l) = Lunar::of(d).filter(|l| l.leap) {
+            return Some(l.month_name());
+        }
+        d = d.plus(1);
+    }
+    None
+}
+
 /// The almanac's words as they are written in Traditional Chinese. They are
 /// few, so each of their characters that differs is here.
 pub fn traditional(words: &str) -> String {
-    const PAIRS: [(char, char); 25] = [
-        ('腊', '臘'), ('闰', '閏'), ('龙', '龍'), ('头', '頭'), ('节', '節'), ('阳', '陽'), ('国', '國'), ('庆', '慶'), ('劳', '勞'), ('动', '動'), ('妇', '婦'),
+    const PAIRS: [(char, char); 28] = [
+        ('腊', '臘'), ('闰', '閏'), ('龙', '龍'), ('马', '馬'), ('鸡', '雞'), ('猪', '豬'), ('头', '頭'), ('节', '節'), ('阳', '陽'), ('国', '國'), ('庆', '慶'), ('劳', '勞'), ('动', '動'), ('妇', '婦'),
         ('儿', '兒'), ('党', '黨'), ('军', '軍'), ('师', '師'), ('圣', '聖'), ('诞', '誕'), ('亲', '親'), ('树', '樹'), ('谷', '穀'), ('满', '滿'), ('种', '種'),
         ('处', '處'), ('惊', '驚'), ('蛰', '蟄'),
     ];

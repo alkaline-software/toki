@@ -474,7 +474,7 @@ impl Detail {
                                 }
                                 cx.notify();
                             })))
-                            .child(choice_pill("info-ask-do", if ask == Ask::StopSharing { "icons/user-x.svg" } else { "icons/trash.svg" }, act, Press::Primary, false, theme).on_click(cx.listener(|this, _, window, cx| {
+                            .child(choice_pill("info-ask-do", if ask == Ask::StopSharing { "icons/user-x.svg" } else { "icons/trash.svg" }, act, Press::Danger, false, theme).on_click(cx.listener(|this, _, window, cx| {
                                 swallow_click(window, cx);
                                 this.info_save(window, cx);
                             }))),
@@ -502,7 +502,7 @@ impl Detail {
                     .gap(px(8.))
                     .items_center()
                     .children(away.map(|(ask, icon, label)| {
-                        choice_pill("info-away", icon, label, Press::Quiet, false, theme).on_click(cx.listener(move |this, _, window, cx| {
+                        choice_pill("info-away", icon, label, Press::Danger, false, theme).on_click(cx.listener(move |this, _, window, cx| {
                             swallow_click(window, cx);
                             if let Some(i) = this.info.as_mut() {
                                 i.ask = Some(ask);

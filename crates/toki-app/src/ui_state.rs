@@ -22,6 +22,8 @@ pub struct UiState {
     /// The main window's bounds, from `window_bounds()`.
     pub window: Option<Rect>,
     pub sidebar_open: Option<bool>,
+    /// The main window's sidebar's width, as its edge was dragged.
+    pub sidebar_w: Option<f32>,
     /// The main window's view: `month`, `week`, `day` or `reminders`.
     pub view: Option<String>,
     /// The calendar's last view, `month`, `week` or `day`, where Calendar
@@ -35,8 +37,6 @@ pub struct UiState {
     pub list: Option<String>,
     /// The calendar chosen in the main window's sidebar.
     pub calendar: Option<String>,
-    /// The day's panel at the main window's right is shown.
-    pub panel: Option<bool>,
     /// Opened before: the first launch shows the calendar, which is where
     /// the system's questions are asked from.
     pub opened: bool,
@@ -44,6 +44,8 @@ pub struct UiState {
     pub pinned: bool,
     /// The settings' section last shown, where they open again.
     pub settings_section: Option<String>,
+    /// The weather's card open at its whole, or closed to its line.
+    pub weather_open: Option<bool>,
 }
 
 fn file() -> std::path::PathBuf {

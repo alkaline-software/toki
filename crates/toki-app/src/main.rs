@@ -21,11 +21,16 @@ mod i18n;
 mod info;
 mod look;
 mod menu;
+mod pages;
+mod panel;
 mod sample;
 mod shell;
 mod tasks;
 mod views;
+mod weather;
+mod week;
 mod scroll;
+mod second;
 mod settings;
 mod sources;
 mod sys;
@@ -63,6 +68,9 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-n", card::NewThing, on_card),
         KeyBinding::new("escape", Escape, Some(detail::CONTEXT)),
         KeyBinding::new("secondary-enter", detail::SaveEdit, Some(detail::CONTEXT)),
+        // Up and Down step a time's field, over the field's own.
+        KeyBinding::new("up", edit::ClockUp, Some("Clock > Input")),
+        KeyBinding::new("down", edit::ClockDown, Some("Clock > Input")),
         KeyBinding::new("tab", detail::NextField, Some(detail::CONTEXT)),
         KeyBinding::new("shift-tab", detail::PrevField, Some(detail::CONTEXT)),
         KeyBinding::new("secondary-e", detail::EditThing, Some(detail::CONTEXT)),
@@ -74,11 +82,12 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-alt-1", shell::ShowDay, on_main),
         KeyBinding::new("secondary-alt-2", shell::ShowWeek, on_main),
         KeyBinding::new("secondary-alt-3", shell::ShowMonth, on_main),
+        KeyBinding::new("secondary-alt-4", shell::ShowYear, on_main),
+        KeyBinding::new("secondary-f", shell::Search, on_main),
         KeyBinding::new("secondary-[", shell::PageBefore, on_main),
         KeyBinding::new("secondary-]", shell::PageAfter, on_main),
         KeyBinding::new("secondary-t", shell::GoToday, on_main),
         KeyBinding::new("secondary-b", shell::ToggleSidebar, on_main),
-        KeyBinding::new("secondary-alt-i", shell::TogglePanel, on_main),
         KeyBinding::new("secondary-n", card::NewThing, on_main),
         KeyBinding::new("secondary-z", card::UndoTick, on_main),
         KeyBinding::new("secondary-shift-z", card::RedoTick, on_main),
@@ -115,8 +124,9 @@ pub(crate) fn app_menus(day_and_week: bool) -> Vec<Menu> {
             disabled: false,
             items: [
                 vec![MenuItem::action(t("Calendar"), shell::ShowCalendar), MenuItem::action(t("Reminders"), shell::ShowReminders), MenuItem::separator()],
-                if day_and_week { vec![MenuItem::action(t("Day"), shell::ShowDay), MenuItem::action(t("Week"), shell::ShowWeek), MenuItem::action(t("Month"), shell::ShowMonth), MenuItem::separator()] } else { vec![] },
-                vec![MenuItem::action(t("Today"), shell::GoToday), MenuItem::separator(), MenuItem::action(t("Sidebar"), shell::ToggleSidebar), MenuItem::action(t("Day panel"), shell::TogglePanel)],
+                if day_and_week { vec![MenuItem::action(t("Day"), shell::ShowDay), MenuItem::action(t("Week"), shell::ShowWeek)] } else { vec![] },
+                vec![MenuItem::action(t("Month"), shell::ShowMonth), MenuItem::action(t("Year"), shell::ShowYear), MenuItem::separator()],
+                vec![MenuItem::action(t("Today"), shell::GoToday), MenuItem::action(t("Search"), shell::Search), MenuItem::separator(), MenuItem::action(t("Sidebar"), shell::ToggleSidebar)],
             ]
             .into_iter()
             .flatten()
@@ -158,8 +168,13 @@ fn shoot_later(path: std::path::PathBuf, cx: &mut App) {
                 let m = model.read(cx);
                 // `TOKI_SHOT_OF=detail`: the details' window, the editor.
                 let of = std::env::var("TOKI_SHOT_OF").unwrap_or_default();
-                let detail = (of == "detail").then(|| m.detail.as_ref().and_then(|d| d.window).map(Into::into)).flatten();
-                let main = m.main.window.map(Into::into).filter(|_| of == "main" || std::env::var_os("TOKI_MAIN").is_some() && of != "card" && of != "detail");
+                let detail = match of.as_str() {
+                    "detail" => m.detail.as_ref().and_then(|d| d.window).map(Into::into),
+                    // The list the details' calendar drops, in its window.
+                    "sources" => m.detail.as_ref().and_then(|d| d.sources_window(cx)),
+                    _ => None,
+                };
+                let main = m.main.window.map(Into::into).filter(|_| of == "main" || std::env::var_os("TOKI_MAIN").is_some() && of != "card" && of != "detail" && of != "sources");
                 let shot = match detail.or(main).or(m.settings).or(m.window.map(Into::into)) {
                     Some(h) => h.update(cx, |_, w, _| sys::shoot_window(w, frame)).unwrap_or_else(|e| Err(e.to_string())),
                     None => Err("no window is open".into()),

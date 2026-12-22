@@ -152,10 +152,16 @@ pub enum Shape {
     ShortYear,
     /// 9:00 AM
     Time,
+    /// 9 AM
+    Hour,
     /// Sunday
     Weekday,
     /// Sun
     WeekdayShort,
+    /// 2026
+    Year,
+    /// December
+    MonthName,
 }
 
 /// A day written in the window's language (`sys/dates.rs`).
@@ -172,14 +178,83 @@ pub fn day_text(shape: Shape, day: Day) -> String {
     }
 }
 
-/// A time, in minutes from the day's start, as the person's clock has it.
+/// A day in another calendar, as the system writes it (`sys/dates.rs`).
+#[cfg(target_os = "macos")]
+pub fn other_date(id: &'static str, template: &'static str, day: Day) -> String {
+    dates::other(id, template, day)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn other_date(_: &'static str, _: &'static str, _: Day) -> String {
+    String::new()
+}
+
+/// A day's number in its month in another calendar.
+#[cfg(target_os = "macos")]
+pub fn other_day(id: &'static str, day: Day) -> Option<i64> {
+    dates::other_day(id, day)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn other_day(_: &'static str, _: Day) -> Option<i64> {
+    None
+}
+
+/// A time, in minutes from the day's start, on a clock of 12: 3:30 PM.
 #[cfg(target_os = "macos")]
 pub fn time_text(minute: u16) -> String {
     dates::time(minute)
 }
 #[cfg(not(target_os = "macos"))]
 pub fn time_text(minute: u16) -> String {
-    format!("{:02}:{:02}", minute / 60, minute % 60)
+    let (h, m) = (minute / 60 % 24, minute % 60);
+    format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
+}
+
+/// Whether temperatures are in Fahrenheit: as System Settings has it
+/// (Language & Region, Temperature), else by the region.
+#[cfg(target_os = "macos")]
+pub fn fahrenheit() -> bool {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    match NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str("AppleTemperatureUnit")) {
+        Some(unit) => unit.to_string() == "Fahrenheit",
+        None => matches!(region().as_deref(), Some("US" | "LR" | "MM" | "BS" | "BZ" | "KY" | "PW")),
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn fahrenheit() -> bool {
+    false
+}
+
+/// The Mac's region, two letters (`AU`).
+#[cfg(target_os = "macos")]
+pub fn region() -> Option<String> {
+    use objc2_foundation::{NSLocale, NSLocaleCountryCode, NSString};
+    // SAFETY: the key is the system's own constant.
+    NSLocale::currentLocale().objectForKey(unsafe { NSLocaleCountryCode }).and_then(|c| c.downcast::<NSString>().ok()).map(|c| c.to_string())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn region() -> Option<String> {
+    None
+}
+
+/// An hour alone, on a clock of 12: 6 AM.
+#[cfg(target_os = "macos")]
+pub fn hour_text(hour: u16) -> String {
+    dates::hour(hour)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn hour_text(hour: u16) -> String {
+    let h = hour % 24;
+    format!("{} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
+}
+
+/// The words for the day's two halves: AM and PM, 上午 and 下午.
+#[cfg(target_os = "macos")]
+pub fn day_halves() -> (String, String) {
+    dates::halves()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn day_halves() -> (String, String) {
+    ("AM".into(), "PM".into())
 }
 
 /// The letter of each day of the week, from Sunday.
@@ -261,6 +336,206 @@ pub fn begins(day: Day) -> f64 {
 #[cfg(not(unix))]
 pub fn begins(day: Day) -> f64 {
     f64::from(day.number()) * 86400.
+}
+
+/// A moment on the person's clock in seconds since 1970, summer time
+/// worked out for its own hour (`mktime`, `tm_isdst` -1).
+#[cfg(unix)]
+pub fn at(m: Moment) -> f64 {
+    // SAFETY: as `begins`, with the hour and the minute set too.
+    unsafe {
+        let mut t: libc::tm = std::mem::zeroed();
+        t.tm_year = m.day.year - 1900;
+        t.tm_mon = i32::from(m.day.month) - 1;
+        t.tm_mday = i32::from(m.day.day);
+        t.tm_hour = i32::from(m.minute / 60);
+        t.tm_min = i32::from(m.minute % 60);
+        t.tm_isdst = -1;
+        libc::mktime(&mut t) as f64
+    }
+}
+#[cfg(not(unix))]
+pub fn at(m: Moment) -> f64 {
+    begins(m.day) + f64::from(m.minute) * 60.
+}
+
+/// The zone the calendar is shown in, by its name: the one chosen in
+/// Toki, else the Mac's.
+#[cfg(target_os = "macos")]
+pub fn shown_zone() -> String {
+    objc2_foundation::NSTimeZone::defaultTimeZone().name().to_string()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn shown_zone() -> String {
+    String::new()
+}
+
+/// A time's day and hour on the clocks of a zone.
+#[cfg(target_os = "macos")]
+pub fn moment_in(seconds: f64, zone: &str) -> Moment {
+    use objc2_foundation::{NSCalendar, NSCalendarIdentifierGregorian, NSCalendarUnit, NSDate, NSString, NSTimeZone};
+    let Some(z) = NSTimeZone::timeZoneWithName(&NSString::from_str(zone)) else { return moment(seconds) };
+    // SAFETY: the identifier is the system's own constant.
+    let Some(cal) = NSCalendar::calendarWithIdentifier(unsafe { NSCalendarIdentifierGregorian }) else { return moment(seconds) };
+    cal.setTimeZone(&z);
+    let c = cal.components_fromDate(NSCalendarUnit::Year | NSCalendarUnit::Month | NSCalendarUnit::Day | NSCalendarUnit::Hour | NSCalendarUnit::Minute, &NSDate::dateWithTimeIntervalSince1970(seconds));
+    Moment { day: Day::new(c.year() as i32, c.month() as u8, c.day() as u8), minute: (c.hour() * 60 + c.minute()) as u16 }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn moment_in(seconds: f64, _: &str) -> Moment {
+    moment(seconds)
+}
+
+/// When a day and hour on the clocks of a zone is, in seconds since 1970.
+#[cfg(target_os = "macos")]
+pub fn seconds_in(m: Moment, zone: &str) -> f64 {
+    use objc2_foundation::{NSCalendar, NSCalendarIdentifierGregorian, NSDateComponents, NSString, NSTimeZone};
+    let Some(z) = NSTimeZone::timeZoneWithName(&NSString::from_str(zone)) else { return at(m) };
+    // SAFETY: the identifier is the system's own constant.
+    let Some(cal) = NSCalendar::calendarWithIdentifier(unsafe { NSCalendarIdentifierGregorian }) else { return at(m) };
+    cal.setTimeZone(&z);
+    let c = NSDateComponents::new();
+    c.setYear(m.day.year as isize);
+    c.setMonth(isize::from(m.day.month));
+    c.setDay(isize::from(m.day.day));
+    c.setHour((m.minute / 60) as isize);
+    c.setMinute((m.minute % 60) as isize);
+    cal.dateFromComponents(&c).map_or_else(|| at(m), |d| d.timeIntervalSince1970())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn seconds_in(m: Moment, _: &str) -> f64 {
+    at(m)
+}
+
+/// When an event's start or end, as its draft has it on the clocks of its
+/// zone, is.
+pub fn draft_seconds(m: Moment, zone: &toki_core::edit::EventZone) -> f64 {
+    match zone {
+        toki_core::edit::EventZone::In(z) => seconds_in(m, z),
+        _ => at(m),
+    }
+}
+
+/// An event's draft, its hours on the clocks of its own zone.
+pub fn event_draft(e: &toki_core::agenda::Event) -> toki_core::edit::EventDraft {
+    let mut d = toki_core::edit::EventDraft::of(e);
+    if let (toki_core::edit::EventZone::In(z), false) = (&d.zone, e.all_day) {
+        if *z != shown_zone() {
+            d.from = moment_in(e.start, z);
+            d.to = moment_in(e.end, z);
+        }
+    }
+    d
+}
+
+/// The time zones offered beside the Mac's own, one for each of the
+/// world's main hours, west to east.
+pub const ZONES: [&str; 30] = [
+    "Pacific/Honolulu", "America/Anchorage", "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "America/Caracas", "America/St_Johns", "America/Sao_Paulo", "Atlantic/Azores", "Europe/London", "Europe/Paris", "Africa/Cairo", "Europe/Moscow", "Asia/Tehran", "Asia/Dubai", "Asia/Kabul", "Asia/Karachi", "Asia/Kolkata", "Asia/Kathmandu", "Asia/Dhaka", "Asia/Yangon", "Asia/Bangkok", "Asia/Shanghai", "Asia/Tokyo", "Australia/Adelaide", "Australia/Brisbane", "Australia/Sydney", "Pacific/Auckland", "Pacific/Kiritimati",
+];
+
+/// The Mac's own zone, as its settings have it: the system's default zone
+/// is set to the one chosen in Toki (`set_time_zone`), so it is read from
+/// the link the system keeps (`/etc/localtime`, into `zoneinfo/`).
+#[cfg(target_os = "macos")]
+pub(crate) fn mac_zone() -> Option<String> {
+    let to = std::fs::read_link("/etc/localtime").ok()?;
+    let to = to.to_string_lossy();
+    to.split_once("zoneinfo/").map(|(_, z)| z.to_string())
+}
+
+/// How far a zone (or the Mac's, with none) is ahead of UTC now, in
+/// seconds, its summer time counted.
+#[cfg(target_os = "macos")]
+pub fn zone_offset(name: Option<&str>) -> i64 {
+    use objc2_foundation::{NSString, NSTimeZone};
+    let zone = match name {
+        Some(n) => NSTimeZone::timeZoneWithName(&NSString::from_str(n)),
+        None => mac_zone().and_then(|n| NSTimeZone::timeZoneWithName(&NSString::from_str(&n))).or_else(|| Some(NSTimeZone::systemTimeZone())),
+    };
+    zone.map_or(0, |z| z.secondsFromGMT() as i64)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn zone_offset(_: Option<&str>) -> i64 {
+    0
+}
+
+/// A zone's best-known city in the window's language (the zone's
+/// exemplar city, as the system names it: 悉尼, Sydney).
+#[cfg(target_os = "macos")]
+pub fn zone_city(name: Option<&str>) -> String {
+    use objc2_foundation::{NSDate, NSDateFormatter, NSLocale, NSString, NSTimeZone};
+    let zone = match name {
+        Some(n) => NSTimeZone::timeZoneWithName(&NSString::from_str(n)),
+        None => mac_zone().and_then(|n| NSTimeZone::timeZoneWithName(&NSString::from_str(&n))).or_else(|| Some(NSTimeZone::systemTimeZone())),
+    };
+    let Some(zone) = zone else { return name.unwrap_or("").to_string() };
+    // A zone that is an offset alone (GMT-0800, Etc/GMT+8, as Exchange
+    // writes one) has no city: the system names it Unknown Location, which
+    // is not shown.
+    let own = zone.name().to_string();
+    if !own.contains('/') || own.starts_with("Etc/") {
+        return String::new();
+    }
+    let f = NSDateFormatter::new();
+    f.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(&NSString::from_str(crate::i18n::lang()))));
+    f.setTimeZone(Some(&zone));
+    f.setDateFormat(Some(&NSString::from_str("VVV")));
+    f.stringFromDate(&NSDate::now()).to_string()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn zone_city(name: Option<&str>) -> String {
+    name.and_then(|n| n.rsplit('/').next()).unwrap_or("").replace('_', " ")
+}
+
+/// An offset from UTC as it is read: UTC+11, UTC+5:30, UTC−3, UTC+0.
+pub fn offset_text(seconds: i64) -> String {
+    let sign = if seconds < 0 { '−' } else { '+' };
+    let minutes = seconds.abs() / 60;
+    let (h, m) = (minutes / 60, minutes % 60);
+    if m == 0 { format!("UTC{sign}{h}") } else { format!("UTC{sign}{h}:{m:02}") }
+}
+
+/// The calendar shown and written in the time zone named, or with none in
+/// the Mac's own: the C library's clock, which every moment is read on
+/// (`moment`, `begins`), and the system's default zone, which every date
+/// written and every date's words are made in, both to it at once.
+#[cfg(target_os = "macos")]
+pub fn set_time_zone(name: Option<&str>) {
+    use objc2_foundation::{NSString, NSTimeZone};
+    let zone = name.and_then(|n| NSTimeZone::timeZoneWithName(&NSString::from_str(n)));
+    match (&zone, name) {
+        (Some(z), Some(n)) => {
+            std::env::set_var("TZ", n);
+            NSTimeZone::setDefaultTimeZone(z);
+        }
+        _ => {
+            std::env::remove_var("TZ");
+            NSTimeZone::resetSystemTimeZone();
+            NSTimeZone::setDefaultTimeZone(&NSTimeZone::systemTimeZone());
+        }
+    }
+    read_time_zone();
+    forget_dates();
+}
+#[cfg(not(target_os = "macos"))]
+pub fn set_time_zone(_name: Option<&str>) {}
+
+/// A time zone's name in the window's language (`澳大利亚东部时间`), the
+/// Mac's own with none.
+#[cfg(target_os = "macos")]
+pub fn zone_name(name: Option<&str>) -> String {
+    use objc2_foundation::{NSLocale, NSString, NSTimeZone, NSTimeZoneNameStyle};
+    let zone = match name {
+        Some(n) => NSTimeZone::timeZoneWithName(&NSString::from_str(n)),
+        None => mac_zone().and_then(|n| NSTimeZone::timeZoneWithName(&NSString::from_str(&n))).or_else(|| Some(NSTimeZone::systemTimeZone())),
+    };
+    let locale = NSLocale::localeWithLocaleIdentifier(&NSString::from_str(crate::i18n::lang()));
+    zone.and_then(|z| z.localizedName_locale(NSTimeZoneNameStyle::Generic, Some(&locale))).map(|s| s.to_string()).or_else(|| name.map(String::from)).unwrap_or_default()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn zone_name(name: Option<&str>) -> String {
+    name.unwrap_or("").to_string()
 }
 
 /// The time zone read again: the person may have traveled since.
@@ -377,6 +652,10 @@ pub fn float_card_window(window: &gpui::Window) {
         native.setAlphaValue(0.);
         native.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
         native.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+        // On the desktop it was opened on, over a full screen app too: a
+        // card on every desktop came along to the next one, and is put away
+        // once the move is done (`Toki::desktop_moved`).
+        native.setCollectionBehavior(objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary);
         native.setOpaque(false);
         // Its shadow is its own (`Backing`): the system's for a window
         // with the keyboard is deep, a popover's is light.
@@ -392,6 +671,78 @@ pub fn float_card_window(window: &gpui::Window) {
 }
 #[cfg(not(target_os = "macos"))]
 pub fn float_card_window(_window: &gpui::Window) {}
+
+/// `told` each time the person has moved to another desktop, once the
+/// motion is done.
+#[cfg(target_os = "macos")]
+pub fn on_desktop_moved(told: impl Fn() + 'static) {
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification};
+    hear(&NSWorkspace::sharedWorkspace().notificationCenter(), unsafe { NSWorkspaceActiveSpaceDidChangeNotification }, told);
+}
+#[cfg(not(target_os = "macos"))]
+pub fn on_desktop_moved(_told: impl Fn() + 'static) {}
+
+/// `told` each time the day changes, at midnight, or at waking when it
+/// changed while the Mac slept; and each time the time zone changes. The
+/// system says so: nothing is asked of the clock meanwhile.
+#[cfg(target_os = "macos")]
+pub fn on_day_changed(told: impl Fn() + 'static) {
+    use objc2_foundation::{NSCalendarDayChangedNotification, NSNotificationCenter, NSSystemTimeZoneDidChangeNotification};
+    let told = std::rc::Rc::new(told);
+    let center = NSNotificationCenter::defaultCenter();
+    for name in unsafe { [NSCalendarDayChangedNotification, NSSystemTimeZoneDidChangeNotification] } {
+        let told = told.clone();
+        hear(&center, name, move || told());
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn on_day_changed(_told: impl Fn() + 'static) {}
+
+/// The system's notice of a new day posted in the app, for a script.
+#[cfg(target_os = "macos")]
+pub fn tell_day_changed() {
+    unsafe { objc2_foundation::NSNotificationCenter::defaultCenter().postNotificationName_object(objc2_foundation::NSCalendarDayChangedNotification, None) };
+}
+#[cfg(not(target_os = "macos"))]
+pub fn tell_day_changed() {}
+
+/// `told` at each of a center's notices named `name`, on the main thread,
+/// for as long as the app runs.
+#[cfg(target_os = "macos")]
+fn hear(center: &objc2_foundation::NSNotificationCenter, name: &objc2_foundation::NSNotificationName, told: impl Fn() + 'static) {
+    use objc2_foundation::{NSNotification, NSOperationQueue};
+    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| told());
+    let heard = unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, Some(&NSOperationQueue::mainQueue()), &block) };
+    std::mem::forget(heard);
+}
+
+/// One of Toki's windows, held to put another over it (`hold_over`).
+#[cfg(target_os = "macos")]
+pub struct Native(objc2::rc::Retained<objc2_app_kit::NSWindow>);
+#[cfg(not(target_os = "macos"))]
+pub struct Native;
+
+#[cfg(target_os = "macos")]
+pub fn native(window: &gpui::Window) -> Option<Native> {
+    ns_view(window).and_then(|v| v.window()).map(Native)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn native(_window: &gpui::Window) -> Option<Native> {
+    None
+}
+
+/// A window made a part of `under`: kept over it, at its level and on its
+/// desktop, and behind another app's window with it. A floating card over
+/// a normal window floated over every app, and on every desktop.
+#[cfg(target_os = "macos")]
+pub fn hold_over(window: &gpui::Window, under: &Native) {
+    let Some(native) = ns_view(window).and_then(|v| v.window()) else { return };
+    native.setLevel(under.0.level());
+    native.setCollectionBehavior(under.0.collectionBehavior());
+    unsafe { under.0.addChildWindow_ordered(&native, objc2_app_kit::NSWindowOrderingMode::Above) };
+}
+#[cfg(not(target_os = "macos"))]
+pub fn hold_over(_window: &gpui::Window, _under: &Native) {}
 
 /// A window's place and size, from the top left of the first screen. Said
 /// once the app is done with the frame it is drawing: the system tells

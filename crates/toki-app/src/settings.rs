@@ -350,7 +350,7 @@ impl Toki {
             this.menus.close(cx);
             cx.notify();
         });
-        let menu = if self.menus.open.as_ref().is_some_and(|m| m.what == "language") || self.menus.gone.as_ref().is_some_and(|(m, _)| m.what == "language") { self.menus.render(pick, close, cx) } else { None };
+        let menu = if self.menus.drawn().is_some_and(|m| m.what == "language" || m.what == "second") { self.menus.render(pick, close, cx) } else { None };
         div()
             .id("settings-window")
             .key_context(SETTINGS_CONTEXT)
@@ -574,6 +574,59 @@ impl Toki {
             cx,
         ));
         let scales = self.motion.switch("day-and-week", self.day_and_week(), Rc::new(|this: &mut Self, on, _, cx| this.set_day_and_week(on, cx)), cx);
+        // The weather's units: the system's, or one of the three ways
+        // forecasts are told; under its name, what the one chosen is.
+        let units_key = match self.cfg.calendar.units.as_deref() {
+            Some("metric") => "metric",
+            Some("us") => "us",
+            Some("uk") => "uk",
+            _ => "system",
+        };
+        let units_said = match crate::weather::Units::of(units_key) {
+            crate::weather::Units::Metric => t("°C, km/h and mm"),
+            crate::weather::Units::Us => t("°F, mph and inches"),
+            crate::weather::Units::Uk => t("°C, mph and mm"),
+        };
+        let units = div().w(CONTROL_W).child(self.motion.segmented(
+            "units",
+            vec![("system", "icons/device-desktop.svg", t("System").into()), ("metric", "", t("Metric").into()), ("us", "", t("US").into()), ("uk", "", t("UK").into())],
+            units_key,
+            true,
+            Rc::new(|this: &mut Self, key, _, cx| this.edit(|c| c.calendar.units = Some(key.to_string()), false, cx)),
+            cx,
+        )).into_any_element();
+        let weather = self.motion.switch("weather", self.cfg.calendar.weather.unwrap_or(true), Rc::new(|this: &mut Self, on, _, cx| this.edit(|c| c.calendar.weather = Some(on), false, cx)), cx);
+        // The second calendar: which, on a pill that drops the list of them
+        // (pale while none is shown), and its switch.
+        let second_on = self.lunar();
+        let second = crate::second::Second::of(self.cfg.calendar.second.as_deref().unwrap_or("chinese"));
+        let second_pill = h_flex()
+            .id("second-pill")
+            .relative()
+            .w(px(200.))
+            .h(CONTROL_H)
+            .px(px(12.))
+            .gap(px(7.))
+            .items_center()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.foreground.opacity(0.16))
+            .text_size(px(12.5))
+            .bg(theme.foreground.opacity(0.06 * lit("set-second").0))
+            .child(crate::widgets::anchor(&self.anchors, "second-pill"))
+            .when(second_on, |d| {
+                d.cursor_pointer().child(hover_layer("set-second")).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    let entries = crate::second::Second::ALL.iter().map(|s| Entry::Choice { id: s.key().into(), icon: "icons/calendar.svg", label: s.name().into(), picture: false, chosen: *s == second }).collect();
+                    match this.anchors.borrow().get("second-pill").copied() {
+                        Some(b) => this.menus.show_under("second", b, entries),
+                        None => this.menus.show("second", ev.position(), entries),
+                    }
+                    cx.notify();
+                }))
+            })
+            .when(!second_on, |d| d.opacity(0.4))
+            .child(div().flex_1().min_w_0().truncate().child(second.name()))
+            .child(Icon::default().path("icons/chevron-down.svg").with_size(px(12.)).text_color(theme.muted_foreground));
         let lunar = self.motion.switch("lunar", self.lunar(), Rc::new(|this: &mut Self, on, _, cx| this.edit(|c| c.calendar.lunar = Some(on), false, cx)), cx);
         // A refusal from the system is a mark before the switch, its words
         // in the mark's tooltip: a line under the name would grow the row.
@@ -633,7 +686,9 @@ impl Toki {
                 vec![
                     line(t("Week starts on").into(), None, week.into_any_element(), &theme),
                     line(t("Day and week views").into(), None, scales, &theme),
-                    line(t("Lunar dates").into(), Some(t("With solar terms and Chinese festivals.").into()), lunar, &theme),
+                    line(t("Second calendar").into(), Some(t("Its dates under the days; the Chinese with its solar terms and festivals.").into()), h_flex().gap(px(10.)).items_center().child(second_pill).child(lunar).into_any_element(), &theme),
+                    line(t("Weather").into(), Some(t("For the city of the calendar's time zone, from MET Norway.").into()), weather, &theme),
+                    line(t("Units").into(), Some(units_said.into()), units, &theme),
                     line(t("Show in menu bar").into(), None, bar, &theme),
                     line(t("Open at login").into(), None, login, &theme),
                 ],
@@ -943,6 +998,11 @@ impl Toki {
     }
 
     fn settings_pick(&mut self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if what == "second" {
+            let key = id.to_string();
+            self.edit(|c| c.calendar.second = Some(key.clone()), false, cx);
+            self.arrange();
+        }
         if what == "language" {
             let code = id.to_string();
             self.cfg.app.language = code.clone();

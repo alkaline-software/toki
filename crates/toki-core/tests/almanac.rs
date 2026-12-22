@@ -1,6 +1,6 @@
 //! The dates Toki shows, held to days anyone can look up.
 
-use toki_core::almanac::{festivals, solar_term, Lunar};
+use toki_core::almanac::{festivals, leap_month, solar_term, year_name, Lunar};
 use toki_core::day::{grid, month_from, Day};
 
 #[test]
@@ -70,4 +70,14 @@ fn the_solar_terms_fall_on_their_days() {
         let days = Day::new(year + 1, 1, 1).number() - start.number();
         assert_eq!((0..days).filter(|n| solar_term(start.plus(*n)).is_some()).count(), 24, "{year}");
     }
+}
+
+#[test]
+fn a_year_has_its_lunar_name_and_its_leap_month() {
+    assert_eq!(year_name(2026), "丙午马年");
+    assert_eq!(year_name(2025), "乙巳蛇年");
+    assert_eq!(year_name(1984), "甲子鼠年");
+    assert_eq!(leap_month(2025).as_deref(), Some("闰六月"));
+    assert_eq!(leap_month(2026), None);
+    assert_eq!(leap_month(2028).as_deref(), Some("闰五月"));
 }

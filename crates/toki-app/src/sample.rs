@@ -28,12 +28,13 @@ pub fn fill(toki: &mut Toki) {
         (h.owner, h.can_share) = (Some("Sam Lee".into()), false);
     }
     toki.lists = vec![source("errands", "Errands", [1., 0.23, 0.19]), source("bills", "Bills", [0.35, 0.34, 0.84]), source("garden", "Garden", [1., 0.8, 0.])];
+    toki.put_in_order();
     (toki.events_access, toki.reminders_access) = (Access::Given, Access::Given);
     let today = toki.today;
     let event = |source: &str, title: &str, from: (i32, u16), to: (i32, u16), all_day: bool| {
         let at = |(days, minute): (i32, u16)| Moment { day: today.plus(days), minute };
         let seconds = |(days, minute): (i32, u16)| f64::from(today.plus(days).number()) * 86400. + f64::from(minute) * 60.;
-        Event { id: title.into(), source: source.into(), title: title.into(), location: None, notes: None, url: None, all_day, start: seconds(from), end: seconds(to), from: at(from), to: at(to), repeats: None, canceled: false, on_map: false, alert: None, fixed: false }
+        Event { id: title.into(), source: source.into(), title: title.into(), location: None, notes: None, url: None, all_day, start: seconds(from), end: seconds(to), from: at(from), to: at(to), repeats: None, canceled: false, on_map: false, alerts: Vec::new(), fixed: false, zone: Some(crate::sys::shown_zone()), invite: None, people: Vec::new(), meeting: None }
     };
     let mut plan = event("work", "Planning the spring release with the whole team", (0, 600), (0, 690), false);
     plan.location = Some("Room 4, or https://meet.example.com/abc-defg".into());
@@ -41,11 +42,23 @@ pub fn fill(toki: &mut Toki) {
     let mut lunch = event("home", "Lunch with Ana", (0, 750), (0, 810), false);
     lunch.location = Some("12 Orchard Street".into());
     lunch.url = Some("example.com/menu".into());
+    // A meeting the person was asked to, held on Teams, with its people.
+    let mut review = event("work", "Review", (0, 900), (0, 930), false);
+    review.location = Some("Microsoft Teams Meeting".into());
+    review.notes = Some("Agenda\n- Intros\n- What shipped\n- Next steps\n\nMicrosoft Teams meeting\nJoin: https://teams.microsoft.com/meet/2419280979574?p=rA22Wd8s\nMeeting ID: 241 928 097 957 4\nPasscode: gP6sk2DW\nNeed help?<https://aka.ms/JoinTeamsMeeting?omkt=en-US>".into());
+    review.alerts = vec![15];
+    review.fixed = true;
+    review.invite = Some(toki_core::agenda::Invite { reply: toki_core::agenda::Reply::Waiting, from: Some("Sadie Bender".into()) });
+    let person = |name: &str, reply: toki_core::agenda::Reply, organizer: bool, me: bool| toki_core::agenda::Person { name: name.into(), address: None, reply, organizer, me };
+    {
+        use toki_core::agenda::Reply::*;
+        review.people = vec![person("Sadie Bender", Accepted, true, false), person("Kyle Wilson", Accepted, false, false), person("Jun Park", Maybe, false, false), person("You", Waiting, false, true), person("Mia Chen", Declined, false, false)];
+    }
     toki.events = vec![
         event("holidays", "Winter begins", (0, 0), (0, 1439), true),
         plan,
         lunch,
-        event("work", "Review", (0, 900), (0, 930), false),
+        review,
         event("trips", "The coast", (4, 480), (7, 1200), false),
         event("work", "Standup", (1, 570), (1, 585), false),
         event("work", "Standup", (2, 570), (2, 585), false),
@@ -58,7 +71,7 @@ pub fn fill(toki: &mut Toki) {
             let Day { year, month, day } = today.plus(days);
             Due { year, month, day, time }
         });
-        Reminder { id: title.into(), source: list.into(), title: title.into(), notes: None, url: None, priority: 0, due, repeats, done: false }
+        Reminder { id: title.into(), source: list.into(), title: title.into(), notes: None, url: None, priority: 0, due, repeats, alert: None, done: false }
     };
     let mut call = reminder("errands", "Call the library", Some((0, Some((17, 0)))), None);
     call.priority = 1;
@@ -77,6 +90,10 @@ pub fn fill(toki: &mut Toki) {
         reminder("bills", "Renew the passport", Some((-200, None)), Some((Every::Year, 10))),
         reminder("bills", "Home insurance", Some((40, None)), Some((Every::Year, 1))),
     ];
+    for e in &mut toki.events {
+        e.meeting = e.find_meeting();
+    }
+    weather(toki);
 }
 
 /// What a calendar may hold and seldom does.
@@ -86,8 +103,9 @@ pub fn hard(toki: &mut Toki) {
     let mut add = |title: &str, source: &str, from: (i32, u16), to: (i32, u16), change: &dyn Fn(&mut Event)| {
         let at = |(days, minute): (i32, u16)| Moment { day: today.plus(days), minute };
         let seconds = |(days, minute): (i32, u16)| f64::from(today.plus(days).number()) * 86400. + f64::from(minute) * 60.;
-        let mut e = Event { id: format!("hard-{}", toki.events.len()), source: source.into(), title: title.into(), start: seconds(from), end: seconds(to), from: at(from), to: at(to), ..plain.clone() };
+        let mut e = Event { id: format!("hard-{}", toki.events.len()), source: source.into(), title: title.into(), start: seconds(from), end: seconds(to), from: at(from), to: at(to), location: None, notes: None, alerts: Vec::new(), fixed: false, invite: None, people: Vec::new(), ..plain.clone() };
         change(&mut e);
+        e.meeting = e.find_meeting();
         toki.events.push(e);
     };
     add("Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaftsversammlungsprotokollführervertretung", "work", (0, 540), (0, 600), &|e| e.location = Some("https://example.com/a/very/long/path/that/never/breaks/anywhere/because/it/is/one/word/and/goes/on?and=on&and=on#end".into()));
@@ -130,4 +148,65 @@ pub fn crowd(toki: &mut Toki, n: usize) {
     toki.events.extend((0..n).map(|i| Event { id: format!("crowd-{i}"), title: format!("Meeting {i}, 会议"), ..e.clone() }));
     toki.reminders.extend((0..n).map(|i| Reminder { id: format!("crowd-{i}"), title: format!("Errand {i}, 事项"), ..r.clone() }));
     toki.arrange();
+}
+
+/// Made-up weather for nine days from now: an hour a step for two days
+/// and a half, then six, through clear, cloud, rain and a storm.
+fn weather(toki: &mut Toki) {
+    use toki_core::weather::{Forecast, Step};
+    let now = crate::sys::now() as i64;
+    let start = now - now.rem_euclid(3600);
+    let skies = ["partlycloudy", "rain", "clearsky", "lightrain", "cloudy", "heavyrainandthunder", "fair", "fog", "partlycloudy", "clearsky"];
+    let mut steps = Vec::new();
+    let mut at = start;
+    while at < start + 9 * 86400 {
+        let m = crate::sys::moment(at as f64);
+        let n = (m.day.number() - toki.today.number()).clamp(0, 9) as usize;
+        let hour = f32::from(m.minute) / 60.;
+        // Coolest at five in the morning, warmest at three in the afternoon.
+        let swing = ((hour - 15.) / 24. * std::f32::consts::TAU).cos();
+        let base = [24., 18., 27., 20., 21., 19., 25., 17., 23., 29.][n];
+        let sky = skies[n];
+        let night = !(6. ..21.).contains(&hour);
+        let symbol = if matches!(sky, "partlycloudy" | "clearsky" | "fair") { format!("{sky}_{}", if night { "night" } else { "day" }) } else { sky.to_string() };
+        let hours = if at < start + 60 * 3600 { 1 } else { 6 };
+        let rain = match sky { "rain" => 0.8, "lightrain" => 0.3, "heavyrainandthunder" => 3.5, _ => 0. } * f32::from(hours);
+        steps.push(Step { at, hours, temp: base + 5. * swing, feels: Some(base + 5. * swing - 1.), symbol: Some(symbol), rain, chance: None, wind: 3. + (n as f32 % 3.) * 2., humidity: Some(55. + 10. * (n as f32 % 3.)), uv: Some(if night { 0. } else { 9. * swing.max(0.) }), high: None, low: None });
+        at += i64::from(hours) * 3600;
+    }
+    let w = &mut toki.main.weather;
+    (w.forecast, w.sample, w.loaded) = (Some(Forecast { lat: 0., lon: 0., fetched: now, expires: now + 86400, modified: None, steps }), true, true);
+    // A southern year by month: this year's to the month under way, and
+    // the ten before's a little cooler in winter.
+    let usual = [(26., 15.5), (25.3, 15.1), (24.2, 14.7), (20.3, 12.2), (16.6, 9.6), (13.6, 7.5), (13., 6.7), (13.9, 7.1), (16.1, 8.1), (18.7, 9.7), (20.9, 11.7), (23.6, 13.2)];
+    let this = [(27., 15.1), (26.3, 14.8), (23.4, 14.6), (21.2, 12.2), (17.9, 11.1), (15.2, 9.1), (13.5, 7.4), (14.5, 8.), (17.3, 9.5), (20.3, 10.8), (20.7, 11.8), (23.8, 13.3)];
+    let month = usize::from(toki.today.month);
+    let today = toki.today;
+    // The days gone this month: the last three as the forecast said them,
+    // the ones before measured, one of them with no sky (NASA's alone).
+    let skies_gone = ["clearsky", "rain", "cloudy", "partlycloudy", "lightrain", "fair"];
+    w.record = Some(toki_core::weather::Record {
+        lat: 0.,
+        lon: 0.,
+        // The day before yesterday neither saw: NASA's measures not in yet.
+        days: (1..today.day as i32)
+            .filter(|n| *n != today.day as i32 - 2)
+            .map(|n| {
+                let day = toki_core::day::Day::new(today.year, today.month, n as u8);
+                let age = today.number() - day.number();
+                let sky = skies_gone[n as usize % skies_gone.len()];
+                toki_core::weather::Kept { day: day.number(), high: 19. + (n % 7) as f32 * 2., low: 11. + (n % 5) as f32, symbol: (n % 9 != 0).then(|| sky.to_string()), rain: if sky.contains("rain") { 2.5 + (n % 3) as f32 } else { 0. }, measured: age > 3, wind: Some(3. + (n % 4) as f32), humidity: (age > 3).then_some(55. + (n % 6) as f32 * 4.), uv: (age <= 3).then_some(7.), ..Default::default() }
+            })
+            .collect(),
+    });
+    w.record_read = true;
+    w.climate = Some(toki_core::weather::Climate {
+        lat: 0.,
+        lon: 0.,
+        year: today.year,
+        fetched: today.number(),
+        this: this.iter().enumerate().map(|(i, v)| (i < month).then_some(*v)).collect(),
+        usual: usual.iter().map(|v| Some(*v)).collect(),
+        days: Vec::new(),
+    });
 }

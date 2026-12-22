@@ -25,8 +25,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, IconName, Root, Sizable as _};
 
-use toki_core::agenda::{on_day, Access, Item, Source};
-use toki_core::almanac::{festivals, solar_term, Lunar};
+use toki_core::agenda::{on_day, Access, Source};
 use toki_core::config::Config;
 use toki_core::day::{grid, month_from, Day};
 
@@ -35,11 +34,11 @@ use crate::detail::Beside;
 use crate::fonts::words;
 use crate::i18n::{phrase, t};
 use crate::sys::{day_text, time_text, Shape};
-use crate::toki::{almanac_text, color, event_key, row_key, OpenSettings, Toki};
+use crate::toki::{color, event_key, row_key, OpenSettings, Toki};
 use crate::ui_state::{Rect, UiState};
 use crate::widgets::{hover_layer, lit, mix, next_frame, page_in, round_corners, swallow_click, tip, SLIDE};
 
-actions!(toki_main, [ToggleSidebar, TogglePanel, ShowCalendar, ShowDay, ShowWeek, ShowMonth, ShowReminders, PageBefore, PageAfter, GoToday, DayBefore, DayAfter, WeekBefore, WeekAfter, OpenMain, NewCalendar, NewSubscription, NewList]);
+actions!(toki_main, [ToggleSidebar, ShowCalendar, ShowDay, ShowWeek, ShowMonth, ShowYear, ShowReminders, Search, PageBefore, PageAfter, GoToday, DayBefore, DayAfter, WeekBefore, WeekAfter, OpenMain, NewCalendar, NewSubscription, NewList]);
 
 /// The main window's own keys.
 pub const CONTEXT: &str = "Main";
@@ -51,9 +50,19 @@ pub const CARD_R: Pixels = px(12.);
 /// The card's top strip, where the traffic lights and the strip's buttons
 /// stand on one line.
 pub const TITLEBAR_H: Pixels = px(48.);
+/// The head's line's ends, as far from the card's edge as its buttons
+/// stand from its top.
+const EDGE: f32 = 7.;
 const TRAFFIC_W: Pixels = px(85.);
 const STRIP_BTN: Pixels = px(26.);
 pub const SIDEBAR_W: Pixels = px(268.);
+/// The least and the most the sidebar's edge is dragged to, and where,
+/// dragged on past the least, it folds to the rail (Onyx's).
+const SIDEBAR_MIN: Pixels = px(240.);
+const SIDEBAR_MAX: Pixels = px(400.);
+const SIDEBAR_FOLD_AT: Pixels = px(170.);
+/// The strip over the sidebar's edge that takes the drag.
+const SIDEBAR_GRIP: Pixels = px(8.);
 /// The rail, the sidebar folded.
 pub const RAIL_W: Pixels = px(56.);
 const RAIL_ENTRY: Pixels = px(36.);
@@ -68,19 +77,87 @@ const SIDE_GAP: f32 = 6.;
 const SIDE_INSET: f32 = 4.;
 const SIDE_BAND: f32 = 36.;
 const PICTURE: f32 = 28.;
+/// A calendar or a list being dragged in the sidebar, drawn under the
+/// pointer as its dot and its name.
+#[derive(Clone)]
+pub(crate) struct SourceDrag {
+    id: String,
+    account: String,
+    events: bool,
+    name: SharedString,
+    color: Hsla,
+    /// As the row draws it: its tick filled (a calendar shown), or a dot
+    /// (a list); the mark at its end; as wide as the row, where it was.
+    tick: Option<bool>,
+    kept: Option<&'static str>,
+    width: f32,
+    /// The sidebar's own colors: its row lifted, its edge, its words.
+    ground: Hsla,
+    edge: Hsla,
+    ink: Hsla,
+    muted: Hsla,
+    font: Font,
+}
+
+impl Render for SourceDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let ink = self.color;
+        let mark = match self.tick {
+            Some(on) => div()
+                .size(px(14.))
+                .rounded(px(4.))
+                .border_2()
+                .border_color(ink)
+                .when(on, |d| d.bg(ink).flex().items_center().justify_center().child(Icon::default().path("icons/check.svg").with_size(px(10.)).text_color(crate::card::on_color(ink))))
+                .into_any_element(),
+            None => div().size(px(10.)).rounded_full().bg(ink).into_any_element(),
+        };
+        let _ = theme;
+        // The row as the sidebar draws it, on a plate a little lighter
+        // than the sidebar, lifted by its shadow.
+        h_flex()
+            .w(px(self.width))
+            .h(px(ROW_H))
+            .px(px(SIDE_LEAD - SIDE_INSET))
+            .gap(px(SIDE_GAP))
+            .items_center()
+            .rounded(px(7.))
+            .bg(self.ground)
+            .border_1()
+            .border_color(self.edge)
+            .shadow_md()
+            .font(self.font.clone())
+            .text_size(px(13.))
+            .text_color(self.ink)
+            .child(div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(mark))
+            .child(div().flex_1().min_w_0().truncate().child(self.name.clone()))
+            .children(self.kept.map(|icon| Icon::default().path(icon).with_size(px(13.)).text_color(self.muted)))
+    }
+}
+
 /// A row of the sidebar's cards, and an account's name over its group.
 const ROW_H: f32 = 28.;
 const GROUP_H: f32 = 26.;
-/// How far the sidebar's card of what is not shown stands back.
-const DIM: f32 = 0.6;
-/// The least the window is dragged to.
-pub const MIN_W: Pixels = px(820.);
+/// The narrowest the calendar is drawn: a week's seven columns with room
+/// for a name in each, and the head's controls in one line.
+pub const CONTENT_MIN: f32 = 600.;
+/// The narrowest window: the rail and the calendar.
+pub const MIN_W: Pixels = px(56. + 4. + CONTENT_MIN);
 pub const MIN_H: Pixels = px(560.);
 /// The day's panel at the card's right.
-const PANEL_W: f32 = 300.;
+pub(crate) const PANEL_W: f32 = 300.;
 /// A day of the sidebar's month.
-const MINI_W: f32 = 32.;
-const MINI_H: f32 = 26.;
+const MINI_H: f32 = 30.;
+/// The small month's discs: today's, the chosen day's plate, a hover's.
+const MINI_DISC: f32 = 27.;
+/// Where every day's number's line stands in its row of the small month,
+/// as the card's do: the ink of its digits (9 tall), a gap of 3 and the
+/// room of its dots (3), in the disc's middle, as measured in a shot. A day
+/// without dots keeps its number where its row's others are.
+const MINI_NUMBER_TOP: f32 = MINI_H / 2. - 10.;
+/// Where its dots stand under the number's line's top.
+const MINI_DOTS_UNDER: f32 = 14.5;
 
 /// The main window's root: the app's `Toki`, drawn whole.
 pub struct MainView(pub WeakEntity<Toki>);
@@ -117,14 +194,52 @@ pub(crate) struct Main {
     pub rename_asked: Option<(bool, String)>,
     pub renaming: Option<crate::sources::Renaming>,
     pub side_open: bool,
+    /// A calendar or list being dragged: the row it would go beside, and
+    /// whether above it.
+    pub drop_at: Option<(String, bool)>,
     side_anim: Option<(bool, Instant)>,
+    /// The window too narrow for them: the day's panel put away, and then
+    /// the sidebar folded to its rail, the person's choice kept for when it
+    /// is wide again (`fit_width`).
+    panel_squeezed: bool,
+    side_squeezed: bool,
+    /// The sidebar's width, and whether its edge is held.
+    pub side_w: Pixels,
+    pub side_drag: bool,
     /// The day's panel at the card's right, and its coming or going.
-    pub panel: bool,
     /// When the page last turned, and which way, so it slides in from
     /// that side.
     pub turned: Option<(Instant, f32)>,
     /// The month of the sidebar's small month, when it is not the day's.
     pub mini_month: Option<Day>,
+    /// The small month as last drawn, its month and the day on its plate,
+    /// and since when its month turned (which way) and its plate slid
+    /// (from which day), as the card's month has them.
+    pub mini_shown: Option<(Day, Day)>,
+    pub mini_turned: Option<(Instant, f32)>,
+    pub mini_slid: Option<(Instant, Option<Day>)>,
+    /// Its weeks' height, opening and shutting as a month has more or fewer.
+    pub mini_h: crate::bubble::Grow,
+    /// The colors of what is on each of its days, made once a change
+    /// (`Toki::arrange`) and never as a frame is drawn.
+    pub mini_dots: Option<(Day, Vec<Vec<Hsla>>)>,
+    /// The same for each month of the year's page, by its year.
+    pub year_dots: Option<(i32, Vec<Vec<Vec<Hsla>>>)>,
+    /// The year's sums for the panel, made once a change (`panel.rs`).
+    pub year_sums: Option<crate::panel::YearSums>,
+    /// The search over the page, open, its field once made, what it found
+    /// of the events for the words asked last, and its list's scroll.
+    pub search_open: bool,
+    pub search_input: Option<Entity<gpui_component::input::InputState>>,
+    pub search_hits: Vec<toki_core::agenda::Event>,
+    pub search_asked: u64,
+    pub search_scroll: ScrollHandle,
+    /// The rail's section plate: where it stands, and where it slides from
+    /// since when; and the section's card flown out beside the rail.
+    pub rail_at: Option<(usize, Option<(usize, Instant)>)>,
+    pub rail_fly: bool,
+    /// The day's panel, coming up whole as the day chosen changes.
+    pub panel_day: crate::card::Comes<(&'static str, Day)>,
     pub focus: FocusHandle,
     pub ground: Cell<Option<Hsla>>,
     pub bounds_saved: Option<Instant>,
@@ -137,10 +252,23 @@ pub(crate) struct Main {
     pub list_scroll: ScrollHandle,
     pub page_scroll: ScrollHandle,
     pub panel_scroll: ScrollHandle,
-    /// The hours of the week and the day: scrolled to the morning once.
-    pub hours_scroll: ScrollHandle,
-    pub hours_set: bool,
     pub grid: Rc<Cell<Bounds<Pixels>>>,
+    /// How tall the window's inside was at its last frame.
+    pub view_h: Cell<f32>,
+    /// Where the calendar's page is, which the wheel turns, a page a notch
+    /// or a gesture; and the gesture so far.
+    pub page_at: Rc<Cell<Bounds<Pixels>>>,
+    pub wheel_at: Option<Instant>,
+    pub wheel: f32,
+    pub wheel_steps: u32,
+    /// The weather beside the calendar (`weather.rs`), and its hours'
+    /// scroller.
+    pub weather: crate::weather::Weather,
+    pub weather_scroll: ScrollHandle,
+    /// The weather's card open at its whole, or closed to its line.
+    pub weather_open: bool,
+    /// The month the year's chart says the numbers of, under the pointer.
+    pub climate_month: Option<usize>,
 }
 
 impl Main {
@@ -151,11 +279,13 @@ impl Main {
             Some("week") => "week",
             Some("day") => "day",
             Some("reminders") => "reminders",
+            Some("year") => "year",
             _ => "month",
         };
         let scale = match ui.scale.as_deref().unwrap_or(view) {
             "week" => "week",
             "day" => "day",
+            "year" => "year",
             _ => "month",
         };
         Self {
@@ -169,10 +299,29 @@ impl Main {
             rename_asked: None,
             renaming: None,
             side_open: ui.sidebar_open.unwrap_or(true),
+            drop_at: None,
+            panel_squeezed: false,
+            side_squeezed: false,
             side_anim: None,
-            panel: ui.panel.unwrap_or(true),
+            side_w: ui.sidebar_w.map(px).unwrap_or(SIDEBAR_W).clamp(SIDEBAR_MIN, SIDEBAR_MAX),
+            side_drag: false,
             turned: None,
             mini_month: None,
+            mini_shown: None,
+            mini_turned: None,
+            mini_slid: None,
+            mini_h: crate::bubble::Grow::default(),
+            mini_dots: None,
+            year_dots: None,
+            year_sums: None,
+            panel_day: crate::card::Comes::new(("month", today)),
+            rail_at: None,
+            rail_fly: false,
+            search_open: false,
+            search_input: None,
+            search_hits: Vec::new(),
+            search_asked: 0,
+            search_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             ground: Cell::new(None),
             bounds_saved: None,
@@ -182,9 +331,16 @@ impl Main {
             list_scroll: ScrollHandle::new(),
             page_scroll: ScrollHandle::new(),
             panel_scroll: ScrollHandle::new(),
-            hours_scroll: ScrollHandle::new(),
-            hours_set: false,
             grid: Rc::default(),
+            view_h: Cell::new(800.),
+            page_at: Rc::default(),
+            wheel_at: None,
+            wheel: 0.,
+            wheel_steps: 0,
+            weather: Default::default(),
+            weather_scroll: ScrollHandle::new(),
+            weather_open: ui.weather_open.unwrap_or(false),
+            climate_month: None,
         }
     }
 }
@@ -307,16 +463,16 @@ impl Toki {
             ui.window = Some(Rect { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: f32::from(b.size.width), h: f32::from(b.size.height) });
         }
         ui.sidebar_open = Some(self.main.side_open);
+        ui.sidebar_w = Some(f32::from(self.main.side_w));
         ui.view = Some(self.main.view.to_string());
         ui.list = Some(self.main.list.clone());
         ui.calendar = self.main.calendar.clone();
-        ui.panel = Some(self.main.panel);
         ui.save();
     }
 
     pub(crate) fn remember_main(&self, cx: &mut Context<Self>) {
         let Some(h) = self.main.window else { return };
-        let (side, view, scale, folded, list, panel, calendar) = (self.main.side_open, self.main.view, self.main.scale, self.main.folded.clone(), self.main.list.clone(), self.main.panel, self.main.calendar.clone());
+        let (side, side_w, view, scale, folded, list, calendar, weather_open) = (self.main.side_open, f32::from(self.main.side_w), self.main.view, self.main.scale, self.main.folded.clone(), self.main.list.clone(), self.main.calendar.clone(), self.main.weather_open);
         cx.defer(move |cx| {
             let _ = h.update(cx, |_, window, _| {
                 let mut ui = UiState::load();
@@ -324,12 +480,13 @@ impl Toki {
                     ui.window = Some(Rect { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: f32::from(b.size.width), h: f32::from(b.size.height) });
                 }
                 ui.sidebar_open = Some(side);
+                ui.sidebar_w = Some(side_w);
                 ui.view = Some(view.to_string());
                 ui.scale = Some(scale.to_string());
                 ui.folded = folded;
                 ui.list = Some(list);
                 ui.calendar = calendar;
-                ui.panel = Some(panel);
+                ui.weather_open = Some(weather_open);
                 ui.save();
             });
         });
@@ -343,12 +500,15 @@ impl Toki {
         if matches!(view, "day" | "week") && !self.day_and_week() {
             return;
         }
-        if view != "reminders" {
+        if matches!(view, "day" | "week" | "month" | "year") {
             self.main.scale = view;
         }
         if self.main.view != view {
             self.main.view = view;
-            self.main.hours_set = false;
+            if view == "year" {
+                let day = self.main.day;
+                self.read_around(day, cx);
+            }
             self.end_detail(cx);
             self.remember_main(cx);
         }
@@ -365,6 +525,14 @@ impl Toki {
     /// they were left: the list shown then, or the calendar chosen then.
     /// One gone since is the card's own page, all the reminders or no
     /// calendar chosen.
+    /// No calendar chosen: a new event goes in the default one.
+    fn choose_no_calendar(&mut self, cx: &mut Context<Self>) {
+        if self.main.calendar.take().is_some() {
+            self.remember_main(cx);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn come_back(&mut self, reminders: bool, cx: &mut Context<Self>) {
         if reminders {
             let list = self.main.list.clone();
@@ -412,14 +580,18 @@ impl Toki {
         cx.notify();
     }
 
-    /// A day chosen in the main window, its page turned to it.
+    /// A day chosen in the main window, its page turned to it. A press on
+    /// the day already chosen puts the details or the editor away, as one
+    /// on any other day does.
     pub(crate) fn main_choose(&mut self, day: Day, cx: &mut Context<Self>) {
         if day == self.main.day {
+            self.end_detail(cx);
             return;
         }
         let page = |d: Day, v: &str| match v {
             "week" => d.plus(-i32::from((d.weekday() + 7 - self.week_start()) % 7)).number(),
             "day" => d.number(),
+            "year" => d.year,
             _ => month_from(d, 0).number(),
         };
         let view = self.main.view;
@@ -446,6 +618,10 @@ impl Toki {
     pub(crate) fn main_step(&mut self, by: i32, cx: &mut Context<Self>) {
         let d = self.main.day;
         let to = match self.main.view {
+            "year" => {
+                let m = month_from(Day::new(d.year + by, d.month, 1), 0);
+                Day::new(m.year, m.month, d.day.min(month_from(m, 1).plus(-1).day))
+            }
             "week" => d.plus(7 * by),
             "day" => d.plus(by),
             _ => {
@@ -459,7 +635,73 @@ impl Toki {
         }
     }
 
+    /// The wheel over the calendar's page: down or to the right goes on a
+    /// page, as the button after Today does. A finger's gesture turns one
+    /// page once it has gone far enough and another only far after; a
+    /// mouse's wheel a page a notch.
+    pub(crate) fn main_wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        use crate::card::{FIRST_STEP, NEXT_STEP, NOTCH};
+        let pause = self.main.wheel_at.map_or(Duration::MAX, |at| at.elapsed());
+        self.main.wheel_at = Some(Instant::now());
+        let along = |p: Point<f32>| if p.x.abs() > p.y.abs() { p.x } else { p.y };
+        match e.delta {
+            ScrollDelta::Lines(lines) => {
+                let by = along(lines);
+                if by != 0. && pause > NOTCH {
+                    self.main_step(if by < 0. { 1 } else { -1 }, cx);
+                }
+            }
+            ScrollDelta::Pixels(p) => {
+                if e.touch_phase == TouchPhase::Started || pause > Duration::from_millis(150) {
+                    (self.main.wheel, self.main.wheel_steps) = (0., 0);
+                }
+                self.main.wheel += along(p.map(f32::from));
+                if self.main.wheel.abs() >= if self.main.wheel_steps == 0 { FIRST_STEP } else { NEXT_STEP } {
+                    let on = self.main.wheel < 0.;
+                    self.main.wheel = 0.;
+                    self.main.wheel_steps += 1;
+                    self.main_step(if on { 1 } else { -1 }, cx);
+                }
+            }
+        }
+    }
+
+    /// What the window's width has room for. The calendar is never
+    /// narrower than `CONTENT_MIN`: a window too narrow for it beside the
+    /// sidebar and the day's panel puts the panel away first, then folds
+    /// the sidebar to its rail, each with its own motion; widened again,
+    /// each comes back. The window goes no narrower than the rail and the
+    /// calendar (`MIN_W`). The person's own choices are left as they are.
+    fn fit_width(&mut self, w: f32) {
+        let (side, panel, frame) = (f32::from(self.main.side_w), PANEL_W, f32::from(FRAME));
+        let open = self.main.side_open;
+        let beside = if open { side } else { f32::from(RAIL_W) };
+        self.main.panel_squeezed = w - beside - frame < CONTENT_MIN + panel;
+        let squeezed = open && w - side - frame < CONTENT_MIN;
+        if squeezed != self.main.side_squeezed {
+            self.main.side_squeezed = squeezed;
+            let begun = match self.main.side_anim {
+                Some((_, at)) if at.elapsed() < SLIDE => Instant::now() - (SLIDE - at.elapsed()),
+                _ => Instant::now(),
+            };
+            self.main.side_anim = Some((!squeezed, begun));
+        }
+    }
+
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.main.rail_fly = false;
+        // Folded by a narrow window: the window widens to hold it, where
+        // the screen has the room.
+        if self.main.side_open && self.main.side_squeezed {
+            let need = self.main.side_w + FRAME + px(CONTENT_MIN);
+            if let Some(h) = self.main.window {
+                let _ = h.update(cx, |_, window, _| {
+                    let now = window.bounds().size;
+                    window.resize(size(now.width.max(need + px(1.)), now.height));
+                });
+            }
+            return;
+        }
         let begun = match self.main.side_anim {
             Some((_, at)) if at.elapsed() < SLIDE => Instant::now() - (SLIDE - at.elapsed()),
             _ => Instant::now(),
@@ -470,10 +712,73 @@ impl Toki {
         cx.notify();
     }
 
-    pub(crate) fn toggle_panel(&mut self, cx: &mut Context<Self>) {
-        self.main.panel = !self.main.panel;
-        self.remember_main(cx);
-        cx.notify();
+
+    /// The pointer moved with the sidebar's edge held: the sidebar is as
+    /// wide as where the pointer is, between its least and most, and folds
+    /// to the rail once the pointer is well left of the least; brought back
+    /// out in the same drag, or dragged out from the rail, it is there
+    /// again. Whether the move was the edge's.
+    fn side_drag_to(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
+        if !self.main.side_drag {
+            return false;
+        }
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.side_drag_end(cx);
+            return false;
+        }
+        let open = e.position.x >= SIDEBAR_FOLD_AT;
+        if open != self.main.side_open {
+            self.toggle_sidebar(cx);
+        }
+        if open {
+            self.main.side_w = e.position.x.clamp(SIDEBAR_MIN, SIDEBAR_MAX).round();
+            cx.notify();
+        }
+        true
+    }
+
+    fn side_drag_end(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.main.side_drag) {
+            self.remember_main(cx);
+            cx.notify();
+        }
+    }
+
+    /// The strip over the sidebar's edge, or the rail's while it is folded,
+    /// that takes the drag; a double click puts the sidebar back at its
+    /// own width, out. A line of the accent lights on the edge under the
+    /// pointer and while it is held, and the pointer keeps its look
+    /// wherever the drag takes it.
+    fn render_side_grip(&self, edge: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = cx.theme().primary.opacity(0.55);
+        let held = self.main.side_drag;
+        let on = if held { 1. } else { lit("main-side-grip").0 };
+        div()
+            .id("main-side-grip")
+            .absolute()
+            .top(FRAME + CARD_R)
+            .bottom(FRAME + CARD_R)
+            .left(edge - SIDEBAR_GRIP / 2.)
+            .w(SIDEBAR_GRIP)
+            .occlude()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .child(hover_layer("main-side-grip"))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                swallow_click(window, cx);
+                if ev.click_count == 2 {
+                    this.main.side_drag = false;
+                    this.main.side_w = SIDEBAR_W;
+                    if !this.main.side_open {
+                        this.toggle_sidebar(cx);
+                    }
+                    this.remember_main(cx);
+                } else {
+                    this.main.side_drag = true;
+                }
+                cx.notify();
+            }))
+            .child(div().absolute().top_0().bottom_0().left(SIDEBAR_GRIP / 2. - px(1.)).w(px(2.)).rounded(px(1.)).bg(line.opacity(line.a * on)))
+            .when(held, |d| d.child(canvas(|_, _, _| (), |_, _, window, _| window.set_window_cursor_style(CursorStyle::ResizeLeftRight)).absolute().size_0()))
     }
 
     /// How much of the sidebar is beside the content, from 0 to 1.
@@ -484,7 +789,7 @@ impl Toki {
                 if coming { t } else { 1. - t }
             }
             _ => {
-                if self.main.side_open {
+                if self.main.side_open && !self.main.side_squeezed {
                     1.
                 } else {
                     0.
@@ -503,7 +808,7 @@ impl Toki {
         // The day's panel stands at the window's right: its things open
         // over the page.
         let leftward = key.starts_with("main:panel-");
-        Some(Beside { left, right, row, middle: point(origin.x + at.center().x, origin.y + at.center().y), leftward })
+        Some(Beside { left, right, row, middle: point(origin.x + at.center().x, origin.y + at.center().y), leftward, main: true })
     }
 
     // -- the frame ---------------------------------------------------------------------------
@@ -533,24 +838,37 @@ impl Toki {
         let theme = cx.theme().clone();
         let frame = theme.title_bar;
         self.main.origin.set(window.bounds().origin);
+        self.main.view_h.set(f32::from(window.viewport_size().height));
         if self.main.ground.get() != Some(frame) {
             self.main.ground.set(Some(frame));
             crate::sys::set_window_ground(window, frame.to_rgb());
         }
+        self.fit_width(f32::from(window.viewport_size().width));
         let t_side = self.side_t();
         if self.main.side_anim.is_some_and(|(_, at)| at.elapsed() < SLIDE) {
             window.request_animation_frame();
         }
-        let side_w = (SIDEBAR_W * t_side).round();
+        let full_w = self.main.side_w;
+        let side_w = (full_w * t_side).round();
         crate::sys::fold_lights(window, t_side, f32::from(RAIL_W / 2.));
         let side_shown = ((t_side - 0.375) / 0.625).clamp(0., 1.);
+        // The calendar's pages turn under the wheel, as the buttons beside
+        // Today do: a notch or a gesture a page, never a slide through the
+        // days. Named first, so whatever scrolls on the page has it first.
+        if self.is_calendar() {
+            let me = cx.entity().downgrade();
+            self.scrollers.name_own(self.main.page_at.clone(), Rc::new(move |e: &ScrollWheelEvent, _: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| this.main_wheel(e, cx));
+            }));
+        }
         let page = match self.main.view {
             "reminders" => self.render_tasks(window, cx),
-            "week" => self.render_hours(7, window, cx),
-            "day" => self.render_hours(1, window, cx),
+            "year" => self.render_year(window, cx),
+            "week" => self.render_week_page(window, cx),
+            "day" => self.render_day_page(window, cx),
             _ => self.render_month_page(window, cx),
         };
-        let strip = self.render_card_strip(cx);
+        let strip = self.render_card_strip(f32::from(window.viewport_size().width - side_w.max(RAIL_W) - FRAME), window, cx);
         let panel = self.render_panel(window, cx);
         let card = v_flex()
             .relative()
@@ -562,7 +880,14 @@ impl Toki {
             .text_color(theme.foreground)
             .overflow_hidden()
             .child(strip)
-            .child(h_flex().flex_1().min_h_0().items_stretch().child(div().flex_1().min_w_0().h_full().child(page_in(format!("main-{}", self.main.view), v_flex().size_full().child(page)))).children(panel))
+            .child(h_flex().flex_1().min_h_0().items_stretch().child(div().relative().flex_1().min_w_0().h_full().on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
+                if this.is_calendar() {
+                    this.main_wheel(e, cx);
+                }
+            })).child({
+                let at = self.main.page_at.clone();
+                canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0()
+            }).child(page_in(format!("main-{}", self.main.view), v_flex().size_full().child(page)))).children(panel))
             .child(round_corners(CARD_R, frame, None))
             // What could not be done, over the page's foot for its time.
             .children(self.render_notice_in("main-notice", 420., &theme, cx).map(|d| div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().child(d)));
@@ -573,7 +898,11 @@ impl Toki {
             cx.notify();
         });
         let ours = |m: &crate::menu::Menu| m.what == "main";
-        let menu = if self.menus.open.as_ref().is_some_and(ours) || self.menus.gone.as_ref().is_some_and(|(m, _)| ours(m)) { self.menus.render(pick, close, cx) } else { None };
+        let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, cx) } else { None };
+        // A long menu's rows scroll under the wheel, over all else.
+        if let Some(m) = self.menus.open.as_ref().filter(|m| ours(m) && m.most.is_some()) {
+            self.scrollers.name(&m.scroll);
+        }
         let router = cx.entity().downgrade();
         div()
             .id("main")
@@ -586,11 +915,12 @@ impl Toki {
             .text_size(px(13.))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.close_detail(cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &TogglePanel, _, cx| this.toggle_panel(cx)))
             .on_action(cx.listener(|this, _: &ShowCalendar, _, cx| this.main_mode(false, cx)))
             .on_action(cx.listener(|this, _: &ShowDay, _, cx| this.main_show("day", cx)))
             .on_action(cx.listener(|this, _: &ShowWeek, _, cx| this.main_show("week", cx)))
             .on_action(cx.listener(|this, _: &ShowMonth, _, cx| this.main_show("month", cx)))
+            .on_action(cx.listener(|this, _: &ShowYear, _, cx| this.main_show("year", cx)))
+            .on_action(cx.listener(|this, _: &Search, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &ShowReminders, _, cx| this.main_show("reminders", cx)))
             .on_action(cx.listener(|this, _: &DayBefore, _, cx| this.main_move(-1, cx)))
             .on_action(cx.listener(|this, _: &DayAfter, _, cx| this.main_move(1, cx)))
@@ -608,8 +938,10 @@ impl Toki {
             .on_action(cx.listener(|this, _: &NewList, _, cx| this.open_new_source(false, None, false, "main:head-lists".into(), cx)))
             .on_action(cx.listener(|this, _: &crate::card::UndoTick, _, cx| this.undo(cx)))
             .on_action(cx.listener(|this, _: &crate::card::RedoTick, _, cx| this.redo(cx)))
-            .on_action(cx.listener(|this, _: &crate::toki::Escape, _, cx| {
-                if this.menus.open.is_some() {
+            .on_action(cx.listener(|this, _: &crate::toki::Escape, window, cx| {
+                if this.main.search_open {
+                    this.close_search(window, cx);
+                } else if this.menus.open.is_some() {
                     this.menus.close(cx);
                     this.menu_on = None;
                 } else {
@@ -623,6 +955,20 @@ impl Toki {
                 canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
+                        // The sidebar's edge, once held, follows the pointer
+                        // wherever it goes, and nothing under it hears the move.
+                        let mover = router.clone();
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture && mover.update(cx, |s, cx| s.side_drag_to(e, cx)).unwrap_or(false) {
+                                cx.stop_propagation();
+                            }
+                        });
+                        let lifter = router.clone();
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = lifter.update(cx, |s, cx| s.side_drag_end(cx));
+                            }
+                        });
                         window.on_mouse_event(move |e: &ScrollWheelEvent, phase, window, cx| {
                             if phase == DispatchPhase::Capture {
                                 let _ = router.update(cx, |s, cx| s.close_detail(cx));
@@ -648,11 +994,14 @@ impl Toki {
                 h_flex()
                     .size_full()
                     .items_stretch()
-                    .when(t_side > 0., |d| d.child(div().h_full().flex_shrink_0().w(side_w).overflow_hidden().child(div().h_full().w(SIDEBAR_W).opacity(side_shown).child(self.render_sidebar(cx)))))
+                    .when(t_side > 0., |d| d.child(div().h_full().flex_shrink_0().w(side_w).overflow_hidden().child(div().h_full().w(full_w).opacity(side_shown).child(self.render_sidebar(cx)))))
                     .child(div().flex_1().min_w_0().h_full().pt(FRAME).pb(FRAME).pr(FRAME).pl((RAIL_W - side_w).max(px(0.))).child(card)),
             )
             .children(self.render_rail(cx))
+            .child(self.render_side_grip(side_w.max(RAIL_W), cx))
+            .children(self.render_rail_fly(window, cx))
             .child(self.render_strip(cx))
+            .children(self.main.search_open.then(|| self.render_search(cx)))
             .children(menu)
             .into_any_element()
     }
@@ -681,7 +1030,7 @@ impl Toki {
         let folded = k < 0.5;
         let left = TRAFFIC_W + px(2.);
         let row = px(1.) + FRAME / 2. + (TITLEBAR_H - STRIP_BTN) / 2.;
-        let button = |ix: f32, id: &'static str, icon: IconName, label: SharedString| {
+        let button = |ix: f32, id: &'static str, icon: &'static str, label: SharedString| {
             let hover = theme.foreground.opacity(0.07);
             let (x, y) = (left + STRIP_BTN * ix, row);
             let (rx, ry) = (RAIL_W / 2. - RAIL_ENTRY / 2., RAIL_TOP + (RAIL_ENTRY + RAIL_GAP) * ix);
@@ -699,12 +1048,20 @@ impl Toki {
                 .bg(hover.opacity(hover.a * lit(&format!("main-strip-{id}")).0))
                 .child(hover_layer(format!("main-strip-{id}")))
                 .map(|d| if folded { d.managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(label.clone(), window, cx)) } else { d.managed_tooltip(move |window, cx| tip(label.clone(), window, cx)) })
-                .child(Icon::new(icon).with_size(icon_size).text_color(theme.muted_foreground))
+                .child(Icon::default().path(icon).with_size(icon_size).text_color(theme.muted_foreground))
         };
-        div().absolute().top_0().left_0().child(button(0., "strip-sidebar", IconName::PanelLeft, t("Sidebar (⌘B)").into()).on_click(cx.listener(|this, _, window, cx| {
-            swallow_click(window, cx);
-            this.toggle_sidebar(cx)
-        })))
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .child(button(0., "strip-sidebar", "icons/panel-left.svg", t("Sidebar (⌘B)").into()).on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.toggle_sidebar(cx)
+            })))
+            .child(button(1., "strip-search", "icons/search.svg", t("Search (⌘F)").into()).on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.open_search(window, cx)
+            })))
     }
 
     /// The person's picture, which opens the settings on General, where it
@@ -732,8 +1089,14 @@ impl Toki {
             }))
     }
 
-    /// The sidebar folded: the way back to it, and the settings at its foot.
-    fn render_rail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The sidebar folded to a rail, Onyx's: the sidebar's and the search's
+    /// buttons at its head (`render_strip`), then something new on a disc
+    /// of the accent, then the three sections one over the other on a quiet
+    /// track, a plate under the one shown sliding to another as it is
+    /// chosen; a press on one flies its card out beside the rail
+    /// (`render_rail_fly`), and on the one whose card is out puts it away.
+    /// At its foot the app's icon and the person's picture.
+    fn render_rail(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shown = (1. - self.side_t() * 1.6).max(0.);
         if shown <= 0. {
             return None;
@@ -741,42 +1104,144 @@ impl Toki {
         let theme = self.frame_theme(cx);
         let wash = theme.foreground.opacity(0.1);
         let mid = RAIL_W / 2.;
-        let top = RAIL_TOP + (RAIL_ENTRY + RAIL_GAP) + px(12.);
-        let rule = div().absolute().left(mid - px(12.)).top(top - px(7.)).w(px(24.)).h(px(1.)).bg(wash);
-        let entry = |ix: f32, id: &'static str, icon: &'static str, label: &'static str, reminders: bool, cx: &mut Context<Self>| {
-            let on = (self.main.view == "reminders") == reminders;
+        let top = RAIL_TOP + (RAIL_ENTRY + RAIL_GAP) * 2. + px(12.);
+        let rule = |y: Pixels| div().absolute().left(mid - px(12.)).top(y).w(px(24.)).h(px(1.)).bg(wash);
+        let reminder_new = self.section() == "reminders";
+        let plus_key = "main-rail-new";
+        let plus = div()
+            .id(plus_key)
+            .absolute()
+            .left(mid - RAIL_ENTRY / 2.)
+            .top(top)
+            .size(RAIL_ENTRY)
+            .rounded(px(9.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .bg(wash.opacity(wash.a * 0.6 * lit(plus_key).0))
+            .child(hover_layer(plus_key))
+            .managed_tooltip_at(gpui_component::Placement::Right, |window, cx| tip(t("New (⌘N)"), window, cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                swallow_click(window, cx);
+                this.main_new(reminder_new, None, cx);
+            }))
+            .child(div().size(px(20.)).rounded_full().bg(theme.primary).flex().items_center().justify_center().child(Icon::default().path("icons/plus.svg").with_size(px(12.)).text_color(theme.primary_foreground)));
+        // The sections on their track, the plate sliding to the one shown.
+        const SEG: f32 = 30.;
+        const PAD: f32 = 2.;
+        const GAP: f32 = 2.;
+        let sections = ["calendars", "reminders"];
+        let at = sections.iter().position(|s| *s == self.section()).unwrap_or(0);
+        if self.main.rail_at.is_none_or(|(to, _)| to != at) {
+            let from = self.main.rail_at.map_or(at, |(to, _)| to);
+            self.main.rail_at = Some((at, Some((from, Instant::now()))));
+        }
+        let (plate_y, moving) = match self.main.rail_at {
+            Some((to, Some((from, since)))) if since.elapsed() < SLIDE => {
+                let k = ease_out_quint()(since.elapsed().as_secs_f32() / SLIDE.as_secs_f32());
+                ((from as f32 + (to as f32 - from as f32) * k) * (SEG + GAP), true)
+            }
+            _ => (at as f32 * (SEG + GAP), false),
+        };
+        let flown = self.main.rail_fly;
+        let segment = |this: &mut Self, ix: usize, cx: &mut Context<Self>| {
+            let section = sections[ix];
+            let (icon, words) = section_look(section);
+            let key = format!("main-rail-{section}");
+            let open = ix == at;
+            let ink = if open { theme.foreground } else { mix(theme.muted_foreground, theme.foreground, lit(&key).0) };
+            let _ = this;
             div()
-                .id(id)
-                .absolute()
-                .left(mid - RAIL_ENTRY / 2.)
-                .top(top + (RAIL_ENTRY + RAIL_GAP) * ix)
-                .size(RAIL_ENTRY)
-                .rounded(px(9.))
+                .id(ElementId::Name(key.clone().into()))
+                .relative()
+                .size(px(SEG))
                 .flex()
                 .items_center()
                 .justify_center()
+                .rounded(px(8.))
                 .cursor_pointer()
-                .bg(wash.opacity(wash.a * (lit(&format!("main-rail-{id}")).0).max(if on { 0.8 } else { 0. })))
-                .child(hover_layer(format!("main-rail-{id}")))
-                .managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(t(label), window, cx))
+                .bg(wash.opacity(wash.a * 0.6 * if open { 0. } else { lit(&key).0 }))
+                .child(hover_layer(key))
+                .managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(t(words), window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
-                    this.main_mode(reminders, cx)
+                    // Its card out beside the rail; a press on the one out puts it away.
+                    if this.main.rail_fly && this.section() == section {
+                        this.main.rail_fly = false;
+                    } else {
+                        this.go_section(section, cx);
+                        this.main.rail_fly = true;
+                    }
+                    cx.notify();
                 }))
-                .child(Icon::default().path(icon).with_size(px(18.)).text_color(if on { theme.foreground } else { theme.muted_foreground }))
+                .child(Icon::default().path(icon).with_size(px(17.)).text_color(ink))
+                .into_any_element()
         };
-        let calendar = entry(0., "rail-calendar", "icons/calendar.svg", "Calendar", false, cx);
-        let reminders = entry(1., "rail-reminders", "icons/circle-check.svg", "Reminders", true, cx);
+        let segs: Vec<AnyElement> = (0..sections.len()).map(|ix| segment(self, ix, cx)).collect();
+        let track_h = sections.len() as f32 * (SEG + GAP) - GAP + 2. * PAD;
+        let track = div()
+            .absolute()
+            .left(mid - px(SEG / 2. + PAD))
+            .top(top + RAIL_ENTRY + RAIL_GAP + px(8.))
+            .p(px(PAD))
+            .rounded(px(10.))
+            .bg(theme.foreground.opacity(0.035))
+            .h(px(track_h))
+            .child(v_flex().relative().gap(px(GAP)).child(div().absolute().left_0().top(px(plate_y)).size(px(SEG)).rounded(px(8.)).bg(theme.foreground.opacity(if flown { 0.17 } else { 0.13 }))).children(segs))
+            .when(moving, |d| d.child(next_frame()));
         let icon = img("icon/icon-128.png").absolute().left(mid - px(16.)).bottom(px(60.)).size(px(32.));
         let picture = div().absolute().left(mid - px(PICTURE / 2.)).bottom(px(18.)).child(self.picture_button("rail-picture", true, gpui_component::Placement::Right, cx));
-        Some(Self::drag_region(div()).absolute().top_0().left_0().h_full().w(RAIL_W).opacity(shown).child(rule).child(calendar).child(reminders).child(icon).child(picture).into_any_element())
+        Some(Self::drag_region(div()).absolute().top_0().left_0().h_full().w(RAIL_W).opacity(shown).child(rule(top - px(7.))).child(plus).child(track).child(rule(px(0.)).top_auto().bottom(px(104.))).child(icon).child(picture).into_any_element())
+    }
+
+    /// The section's card flown out beside the rail, over the page, for a
+    /// calendar or a list chosen without the sidebar; a press beside it
+    /// lets it go, and so does the sidebar coming back.
+    fn render_rail_fly(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let out = self.main.rail_fly && self.side_t() < 0.5;
+        let moving = self.motion.amount("main-rail-fly", out, cx);
+        let k = moving.unwrap_or(if out { 1. } else { 0. });
+        if k <= 0. {
+            return None;
+        }
+        let _ = window;
+        let theme = self.frame_theme(cx);
+        let ground = cx.theme().title_bar.blend(theme.foreground.opacity(0.03));
+        let card = self.section_card(ground, &theme, cx).size_full().shadow(crate::widgets::float_shadow_at(&theme, k));
+        let width = self.main.side_w - px(2. * SIDE_GUTTER);
+        Some(
+            crate::widgets::press_off(div().id("main-rail-fly-over"), cx.listener(|this, _, _, cx| {
+                this.main.rail_fly = false;
+                cx.notify();
+            }))
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id("main-rail-fly")
+                    .occlude()
+                    .absolute()
+                    .left(RAIL_W + px(4. - 6. * (1. - k)))
+                    .top(RAIL_TOP)
+                    .bottom(FRAME + px(8.))
+                    .w(width)
+                    .opacity(k)
+                    .text_color(theme.foreground)
+                    .font(crate::fonts::system_font(cx))
+                    .when(moving.is_some(), |d| d.child(next_frame()))
+                    .child(card),
+            )
+            .into_any_element(),
+        )
     }
 
     // -- the sidebar -------------------------------------------------------------------------
 
-    /// The sidebar: the app's icon and name, a small month, the calendars
-    /// and the lists of reminders each on a card of its own, and at its
-    /// foot the person's picture and name and the way to the settings.
+    /// The sidebar: the app's icon and name, a small month, the section
+    /// shown on a card over the switch between the calendars and the
+    /// reminders, and at its foot the person's picture and name and the
+    /// way to the settings.
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.frame_theme(cx);
         let frame = cx.theme().title_bar;
@@ -785,64 +1250,11 @@ impl Toki {
         let mini = self.render_mini(&theme, cx);
         let card = || v_flex().mx(px(SIDE_GUTTER)).rounded(px(10.)).border_1().border_color(edge).bg(ground).overflow_hidden();
         let month_card = card().mt(px(SIDE_GUTTER)).flex_shrink_0().child(mini);
-        // Each card's rows scroll under its head; the cards are as tall as
-        // what they hold, the reminders up to half the room, and both give
-        // way when there is not room for all.
-        // The card of what is not shown stands back whole, its rows with
-        // its head, and comes forward as it is chosen. While it stands back
-        // it is one thing to the pointer: the pointer over it lights it all,
-        // and a press anywhere on it brings it forward as it was left, its
-        // calendar or its list chosen again. Nothing in it is changed by
-        // that press: which calendars are shown is not what it is after.
-        let scroller = |id: &'static str, handle: &ScrollHandle, rows: AnyElement, seen: f32| {
-            v_flex()
-                .relative()
-                .flex_initial()
-                .min_h_0()
-                .opacity(seen)
-                .child(v_flex().id(id).flex_initial().min_h_0().overflow_y_scroll().track_scroll(handle).pb(px(SIDE_INSET)).child(rows))
-                .children(crate::widgets::edge_fade(handle, ground, true, px(9.)))
-                .children(crate::widgets::edge_fade(handle, ground, false, px(9.)))
-                .vertical_scrollbar(handle)
-        };
-        let veil = |card: &'static str, on: f32, cx: &mut Context<Self>| {
-            let key = format!("main-veil-{card}");
-            (on < 1.).then(|| {
-                div()
-                    .id(ElementId::Name(key.clone().into()))
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .cursor_pointer()
-                    .rounded(px(10.))
-                    .bg(theme.foreground.opacity(0.06 * lit(&key).0 * (1. - on)))
-                    .child(hover_layer(key))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.come_back(card == "lists", cx);
-                    }))
-                    .into_any_element()
-            })
-        };
-        self.scrollers.name(&self.main.side_scroll);
-        self.scrollers.name(&self.main.list_scroll);
-        let calendars = self.render_calendars(&theme, cx);
-        let lists = self.render_lists(&theme, cx);
-        let reminders = self.main.view == "reminders";
-        let chosen = |this: &mut Self, card: &str, on: bool, cx: &mut Context<Self>| this.motion.amount(&format!("main-head-on-{card}"), on, cx).unwrap_or(if on { 1. } else { 0. });
-        let (cal_on, list_on) = (chosen(self, "calendars", !reminders, cx), chosen(self, "lists", reminders, cx));
-        // The pointer over a card standing back brings it some way forward.
-        let lift = |card: &str, on: f32| 0.3 * lit(&format!("main-veil-{card}")).0 * (1. - on);
-        let (cal_lift, list_lift) = (lift("calendars", cal_on), lift("lists", list_on));
-        let seen = |on: f32, lift: f32| (DIM + (1. - DIM) * on + lift).min(1.);
-        let open_n = (self.reminders_access == Access::Given || (!self.asks() && !self.lists.is_empty())).then(|| self.reminders.iter().filter(|r| !r.done).count());
-        let all_shown = self.main.list == "all";
-        let calendar_head = self.card_head("calendars", "icons/calendar.svg", t("Calendars").to_string(), !reminders, cal_lift, None, false, &theme, cx);
-        let list_head = self.card_head("lists", "icons/circle-check.svg", t("Reminders").to_string(), reminders, list_lift, open_n, all_shown, &theme, cx);
-        let calendar_veil = veil("calendars", cal_on, cx);
-        let list_veil = veil("lists", list_on, cx);
-        let calendar_card = card().relative().mt(px(SIDE_GUTTER)).flex_initial().min_h(px(SIDE_BAND * 2.)).child(calendar_head).child(scroller("main-calendars", &self.main.side_scroll, calendars, seen(cal_on, cal_lift))).children(calendar_veil);
-        let list_card = card().relative().mt(px(SIDE_GUTTER)).flex_initial().min_h(px(SIDE_BAND * 2.)).max_h(relative(0.5)).child(list_head).child(scroller("main-lists", &self.main.list_scroll, lists, seen(list_on, list_lift))).children(list_veil);
+        // One card, the section shown, down to the switch at the sidebar's
+        // foot, which names the section and lists all three (Onyx's vault
+        // and its switch).
+        let section = self.section_card(ground, &theme, cx).mt(px(SIDE_GUTTER)).mb(px(SIDE_GUTTER)).mx(px(SIDE_GUTTER)).flex_1().min_h_0();
+        let switch = self.section_switch(ground, &theme, cx);
         let gear_lit = lit("main-side-gear").0;
         let waiting = self.update.found.is_some();
         let gear_dot = self.motion.presence("main-gear-dot", waiting, cx);
@@ -876,54 +1288,117 @@ impl Toki {
             .border_t_1()
             .border_color(edge)
             .child(self.picture_button("side-picture", false, gpui_component::Placement::Top, cx))
-            .child(div().flex_1().min_w_0().child(crate::widgets::wordmark(self.user_name(), 16., theme.foreground, cx)))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(self.user_name()))
             .child(gear);
         // The app's own icon and its name, right of the window's buttons.
         let brand = h_flex().gap(px(5.)).items_center().child(img("icon/icon-128.png").size(px(31.)).flex_shrink_0()).child(crate::widgets::wordmark("Toki", 23.5, theme.primary, cx));
         v_flex()
-            .w(SIDEBAR_W)
+            .w(self.main.side_w)
             .h_full()
             .text_color(theme.foreground)
             .child(Self::drag_region(h_flex().h(TITLEBAR_H).flex_shrink_0().pt(px(2.) + FRAME).pr(px(16.)).justify_end().items_center()).child(brand))
             .child(month_card)
-            .child(calendar_card)
-            .child(list_card)
-            .child(Self::drag_region(div().flex_1().min_h(px(SIDE_GUTTER))))
-            .child(foot)
+            // Under the month, the system's own face, whatever the
+            // calendar is set in: names of calendars and lists, and the
+            // person's, read as the system's lists do.
+            .child(v_flex().flex_1().min_h_0().font(crate::fonts::system_font(cx)).child(section).child(switch).child(foot))
             .into_any_element()
     }
 
-    /// A card's head: its icon in the rows' column of marks and its name.
-    /// A press shows what the card holds, the calendar or the reminders,
-    /// and its words are in the ink while that is shown; a right click has
-    /// the card's menu.
+    /// The section shown: `calendars` or `reminders`.
+    pub(crate) fn section(&self) -> &'static str {
+        match self.main.view {
+            "reminders" => "reminders",
+            _ => "calendars",
+        }
+    }
+
+    /// Whether the page is the calendar's, in any of its views.
+    pub(crate) fn is_calendar(&self) -> bool {
+        matches!(self.main.view, "day" | "week" | "month" | "year")
+    }
+
+    /// A section brought forward, as it was left (`come_back`).
+    pub(crate) fn go_section(&mut self, which: &str, cx: &mut Context<Self>) {
+        match which {
+            "reminders" => self.come_back(true, cx),
+            _ => self.come_back(false, cx),
+        }
+    }
+
+    /// The section shown on its card: its head, the band of its name over
+    /// a line of the accent, and its rows scrolling under it. A section
+    /// coming fades up from a little under itself. The sidebar has it, and
+    /// the rail flies it out beside itself.
+    fn section_card(&mut self, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let section = self.section();
+        self.scrollers.name(&self.main.side_scroll);
+        self.scrollers.name(&self.main.list_scroll);
+        let coming = self.motion.amount(&format!("main-section-{section}"), true, cx).unwrap_or(1.);
+        let (rows, handle, id) = match section {
+            "reminders" => (self.render_lists(theme, cx), self.main.list_scroll.clone(), "main-lists"),
+            _ => (self.render_calendars(theme, cx), self.main.side_scroll.clone(), "main-calendars"),
+        };
+        let scroller = v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .opacity(0.35 + 0.65 * coming)
+            .when(coming < 1., |d| d.child(next_frame()))
+            .child(v_flex().id(id).flex_1().min_h_0().overflow_y_scroll().track_scroll(&handle).py(px(SIDE_INSET)).child(rows))
+            .children(crate::widgets::edge_fade(&handle, ground, true, px(9.)))
+            .children(crate::widgets::edge_fade(&handle, ground, false, px(9.)))
+            .vertical_scrollbar(&handle);
+        let head = match section {
+            "reminders" => {
+                let open_n = (self.reminders_access == Access::Given || (!self.asks() && !self.lists.is_empty())).then(|| self.reminders.iter().filter(|r| !r.done).count());
+                let all_shown = self.main.list == "all";
+                self.card_head("lists", "icons/circle-check.svg", t("Reminders").to_string(), open_n, all_shown, theme, cx)
+            }
+            _ => self.card_head("calendars", "icons/calendar.svg", t("Calendars").to_string(), None, false, theme, cx),
+        };
+        // A press on the calendars' card where no row is lets the calendar
+        // chosen go, as the system's Calendar does.
+        v_flex()
+            .id("main-section-card")
+            .relative()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(theme.foreground.opacity(0.1))
+            .bg(ground)
+            .overflow_hidden()
+            .when(section == "calendars", |d| d.on_click(cx.listener(|this, _, _, cx| this.choose_no_calendar(cx))))
+            .child(head)
+            .child(scroller)
+    }
+
+    /// The section's head, Onyx's band of its vault: its icon on a tile of
+    /// the accent in the first column, its name, the number open on a pill
+    /// at its end, on a gray band over a line of the accent. A press shows
+    /// the whole of the section (all the reminders, the calendar with none
+    /// chosen); a right click has the section's menu. The reminders' head
+    /// is the list of all of them: while that is the list chosen the band
+    /// is lit.
     #[allow(clippy::too_many_arguments)]
-    fn card_head(&mut self, card: &'static str, icon: &'static str, name: String, chosen: bool, lift: f32, count: Option<usize>, plate: bool, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn card_head(&mut self, card: &'static str, icon: &'static str, name: String, count: Option<usize>, plate: bool, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let key = format!("main-head-{card}");
-        let shown = self.motion.amount(&format!("main-head-on-{card}"), chosen, cx);
-        let on = (shown.unwrap_or(if chosen { 1. } else { 0. }) + lift).min(1.);
-        let ink = mix(theme.muted_foreground, theme.foreground, on);
-        // The reminders' head is the list of all of them, on the plate a
-        // chosen list stands on while it is shown.
         let plated = self.motion.amount(&format!("main-head-plate-{card}"), plate, cx);
         let ground = plated.unwrap_or(if plate { 1. } else { 0. });
-        h_flex()
+        let gray = theme.foreground.opacity(if theme.mode.is_dark() { 0.035 } else { 0.05 });
+        let band = h_flex()
             .id(ElementId::Name(key.clone().into()))
             .relative()
-            .h(px(SIDE_BAND - 4.))
-            .my(px(2.))
+            .h(px(SIDE_BAND))
             .flex_shrink_0()
-            .mx(px(SIDE_INSET))
-            .px(px(SIDE_LEAD - SIDE_INSET))
+            .pl(px(SIDE_LEAD))
+            .pr(px(SIDE_LEAD + 2.))
             .gap(px(SIDE_GAP))
             .items_center()
-            .rounded(px(7.))
+            .rounded_t(px(9.))
             .cursor_pointer()
-            .bg(theme.foreground.opacity((0.06 * lit(&key).0).max(0.12 * ground)))
+            .bg(gray.blend(theme.foreground.opacity((0.04 * lit(&key).0).max(0.06 * ground))))
             .child(hover_layer(key))
-            .when(shown.is_some() || plated.is_some(), |d| d.child(next_frame()))
-            // Pressed while what it holds is shown: the card's own page, all
-            // the reminders, or the calendar with none chosen.
+            .when(plated.is_some(), |d| d.child(next_frame()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 if card == "lists" {
@@ -942,9 +1417,62 @@ impl Toki {
                 swallow_click(window, cx);
                 this.card_menu(card, e.position, cx);
             }))
-            .child(div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(Icon::default().path(icon).with_size(px(15.)).text_color(ink)))
-            .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(words(name)))
-            .children(count.filter(|n| *n > 0).map(|n| div().pr(px(SIDE_LEAD - SIDE_INSET)).text_size(px(11.5)).text_color(theme.muted_foreground).child(n.to_string())))
+            .child(div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(section_mark(icon, 17., theme)))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name))
+            .children(count.filter(|n| *n > 0).map(|n| div().h(px(18.)).min_w(px(22.)).px(px(6.)).rounded_full().bg(theme.foreground.opacity(0.08)).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(n.to_string())));
+        // The line under the band: the card's edge, the accent over it.
+        let line = div().h(px(1.)).w_full().flex_shrink_0().bg(theme.foreground.opacity(0.1)).child(div().size_full().bg(theme.primary.opacity(0.6)));
+        v_flex().flex_shrink_0().child(band).child(line).into_any_element()
+    }
+
+    /// The section shown, at the sidebar's foot (Onyx's vault switch): a
+    /// slim card with an edge, and in it one row, the section's mark, its
+    /// name in the muted ink and the sign of a list, on a plate that lights
+    /// under the pointer and while the list shows. A press lists both
+    /// sections over it, as wide as it, and a press while they show puts
+    /// them away; a section chosen comes as it was left (`come_back`).
+    fn section_switch(&mut self, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let key = "main-section-switch";
+        let listed = self.menus.open.is_some() && matches!(self.menu_on, Some(crate::edit::MenuOn::Sections));
+        let lit_now = if listed { 1. } else { 0.6 * lit(key).0 };
+        let (icon, name) = section_look(self.section());
+        let dim = ground.l < 0.5;
+        let face = ground.blend(theme.foreground.opacity(if dim { 0.05 } else { 0.035 }));
+        let plate = div().absolute().left_0().right_0().top(px(2.)).bottom(px(2.)).rounded(px(7.)).bg(theme.foreground.opacity(0.07 * lit_now));
+        let row = h_flex()
+            .relative()
+            .h(px(35.))
+            .pl(px(5.))
+            .pr(px(5.))
+            .gap(px(6.))
+            .items_center()
+            .text_size(px(12.5))
+            .child(plate)
+            .child(div().w(px(22.)).flex_shrink_0().flex().justify_center().child(section_mark(icon, 16., theme)))
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(div().w(px(22.)).flex_shrink_0().flex().justify_center().child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(13.))));
+        let (places, place) = (self.main.places.clone(), "main:section-switch".to_string());
+        div()
+            .id(key)
+            .relative()
+            .flex_shrink_0()
+            .mx(px(SIDE_GUTTER))
+            .mb(px(SIDE_GUTTER))
+            .px(px(2.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(theme.foreground.opacity(0.1))
+            .bg(face)
+            .text_color(mix(theme.muted_foreground, theme.foreground, lit_now.max(lit(key).0)))
+            .cursor_pointer()
+            .child(hover_layer(key))
+            .child(row)
+            .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.show_sections(cx);
+            }))
             .into_any_element()
     }
 
@@ -984,7 +1512,7 @@ impl Toki {
                 swallow_click(window, cx);
                 this.group_menu(events, account.clone(), menu_place.clone(), e.position, cx);
             }))
-            .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(words(name)))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(name))
             .child(Icon::default().path("icons/chevron-down.svg").with_size(px(13.)).text_color(theme.muted_foreground).rotate(radians(-std::f32::consts::FRAC_PI_2 * (1. - at))));
         let body = match moving {
             Some(_) => Some(v_flex().h(px(ROW_H * n * at)).overflow_hidden().opacity(at).children(rows).child(next_frame())),
@@ -994,25 +1522,60 @@ impl Toki {
         v_flex().child(caption).children(body).into_any_element()
     }
 
-    /// The sidebar's small month: its name between the ways to the months
-    /// beside it, the days' letters, and the days, the week or the day
-    /// shown marked, each with a dot where something is on it.
+    /// The sidebar's small month, the card's in small: its name between
+    /// the ways to the months beside it, a press on the name going to
+    /// today; the days' letters; and the days, today on a disc of the
+    /// accent, the day chosen on a plate that slides from the day before
+    /// it, the week shown on a plate in the week's view, the colors of
+    /// what is on a day in dots in its disc's foot, the number in the
+    /// middle of the disc whatever is under it. Another month rises or
+    /// sinks into place, the way the months go, and the weeks open or shut
+    /// to as many as it has.
     fn render_mini(&mut self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let month = self.main.mini_month.unwrap_or(month_from(self.main.day, 0));
+        // The days fill the card's width, whatever the sidebar's.
+        let cell = ((f32::from(self.main.side_w) - 2. * SIDE_GUTTER - 2. - 16.) / 7.).floor();
         let week_start = self.week_start();
-        let step = |id: &'static str, icon: &'static str, by: i32, cx: &mut Context<Self>| {
+        let (chosen, view, today) = (self.main.day, self.main.view, self.today);
+        // What changed since the last frame starts its motion.
+        match self.main.mini_shown {
+            Some((m, c)) => {
+                if m != month {
+                    self.main.mini_turned = Some((Instant::now(), if month.number() > m.number() { 1. } else { -1. }));
+                }
+                if c != chosen {
+                    self.main.mini_slid = Some((Instant::now(), (m == month).then_some(c)));
+                }
+            }
+            None => self.main.mini_h.set(0., false),
+        }
+        self.main.mini_shown = Some((month, chosen));
+        let days = grid(month, week_start);
+        let weeks = days.len() / 7;
+        self.main.mini_h.set(weeks as f32 * MINI_H, self.main.mini_turned.is_some());
+        let ease = |at: Instant, over: Duration| {
+            let t = at.elapsed().as_secs_f32() / over.as_secs_f32();
+            if t >= 1. { (1., false) } else { (gpui::ease_out_quint()(t), true) }
+        };
+        let (t_month, month_moves) = self.main.mini_turned.map_or((1., false), |(at, _)| ease(at, crate::widgets::PAGE_IN));
+        let way = self.main.mini_turned.map_or(0., |(_, w)| w);
+        let coming = |d: Div| d.relative().top(px(way * 6. * (1. - t_month))).opacity(t_month).when(month_moves, |d| d.child(next_frame()));
+        let wash = |key: &str| theme.foreground.opacity(0.08 * lit(key).0);
+        let step = |id: &'static str, icon: &'static str, by: i32, label: &'static str, cx: &mut Context<Self>| {
             let key = format!("main-{id}");
             div()
                 .id(id)
                 .relative()
                 .size(px(24.))
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
                 .cursor_pointer()
-                .bg(theme.foreground.opacity(0.08 * lit(&key).0))
+                .bg(wash(&key))
                 .child(hover_layer(key))
+                .managed_tooltip(move |window, cx| tip(label, window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     let from = this.main.mini_month.unwrap_or(month_from(this.main.day, 0));
@@ -1021,41 +1584,92 @@ impl Toki {
                 }))
                 .child(Icon::default().path(icon).with_size(px(13.)).text_color(theme.muted_foreground))
         };
+        let title = div()
+            .id("main-mini-title")
+            .relative()
+            .h(px(24.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .bg(wash("main-mini-title"))
+            .child(hover_layer("main-mini-title"))
+            .managed_tooltip(|window, cx| tip(t("Today (⌘T)"), window, cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                let today = this.today;
+                this.main.mini_month = None;
+                this.main_choose(today, cx);
+                cx.notify();
+            }))
+            .child(coming(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(words(day_text(Shape::Month, month)))));
+        // Each arrow's middle over the middle of its end's column.
         let head = h_flex()
             .h(px(SIDE_BAND))
-            .px(px(SIDE_LEAD))
+            .px(px(8. + (cell - 24.) / 2.))
             .items_center()
             .justify_between()
-            .child(div().pl(px(4.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(words(day_text(Shape::Month, month))))
-            .child(h_flex().gap(px(2.)).child(step("mini-before", "icons/chevron-left.svg", -1, cx)).child(step("mini-after", "icons/chevron-right.svg", 1, cx)));
+            .child(step("mini-before", "icons/chevron-left.svg", -1, "⌘[", cx))
+            .child(title)
+            .child(step("mini-after", "icons/chevron-right.svg", 1, "⌘]", cx));
         let letters = crate::sys::weekday_letters();
-        let week = h_flex().px(px(8.)).children((0..7).map(|n| div().w(px(MINI_W)).flex().justify_center().text_size(px(10.5)).text_color(theme.muted_foreground).child(words(letters.get((n + usize::from(week_start)) % 7).cloned().unwrap_or_default()))));
-        let (chosen, view, today) = (self.main.day, self.main.view, self.today);
+        let week = h_flex().px(px(8.)).h(px(18.)).children((0..7).map(|n| div().w(px(cell)).flex().justify_center().text_size(px(10.5)).text_color(theme.muted_foreground).child(words(letters.get((n + usize::from(week_start)) % 7).cloned().unwrap_or_default()))));
+        // The colors on each day, made once a change.
+        if self.main.mini_dots.as_ref().is_none_or(|(m, _)| *m != month) {
+            let colors: HashMap<&str, Hsla> = self.calendars.iter().chain(&self.lists).map(|s| (s.id.as_str(), color(s))).collect();
+            let dots = days.iter().map(|d| {
+                let mut from: Vec<&str> = Vec::new();
+                for item in on_day(&self.events, &self.reminders, *d) {
+                    if !from.contains(&item.source()) && from.len() < 3 {
+                        from.push(item.source());
+                    }
+                }
+                from.into_iter().map(|id| colors.get(id).copied().unwrap_or(gpui::hsla(0., 0., 0.5, 1.))).collect()
+            }).collect();
+            self.main.mini_dots = Some((month, dots));
+        }
+        let dots = self.main.mini_dots.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
         let week_of = |d: Day| d.plus(-i32::from((d.weekday() + 7 - week_start) % 7));
-        let days = grid(month, week_start);
-        let busy: Vec<bool> = days.iter().map(|d| !on_day(&self.events, &self.reminders, *d).is_empty()).collect();
+        // The chosen day's plate, sliding from the day before it.
+        let at = |i: usize| ((i % 7) as f32 * cell + (cell - MINI_DISC) / 2., (i / 7) as f32 * MINI_H + (MINI_H - MINI_DISC) / 2.);
+        let (t_slide, slides) = self.main.mini_slid.map_or((1., false), |(at, _)| ease(at, SLIDE));
+        let from = self.main.mini_slid.and_then(|(_, f)| f).and_then(|f| days.iter().position(|d| *d == f));
+        let plate = (view != "week").then(|| days.iter().position(|d| *d == chosen)).flatten().map(|to| {
+            let (x, y) = at(to);
+            let (x0, y0) = from.map_or((x, y), at);
+            div()
+                .absolute()
+                .left(px(x0 + (x - x0) * t_slide))
+                .top(px(y0 + (y - y0) * t_slide))
+                .size(px(MINI_DISC))
+                .rounded_full()
+                .bg(theme.primary.opacity(if theme.mode.is_dark() { 0.26 } else { 0.18 }))
+                .when(from.is_none() && slides, |d| d.opacity(t_slide))
+                .when(slides, |d| d.child(next_frame()))
+        });
         let rows = days.chunks(7).enumerate().map(|(r, row)| {
-            // The week shown stands on one plate.
+            // The week shown stands on one plate, from one week to the next.
             let in_week = view == "week" && row.first().is_some_and(|d| week_of(*d) == week_of(chosen));
-            h_flex().mx(px(8.)).rounded(px(7.)).when(in_week, |d| d.bg(theme.foreground.opacity(0.08))).children(row.iter().enumerate().map(|(c, day)| {
+            let k = self.motion.amount(&format!("main-mini-week-{}", row[0].number()), in_week, cx).unwrap_or(if in_week { 1. } else { 0. });
+            h_flex().rounded(px(7.)).bg(theme.foreground.opacity(0.08 * k)).children(row.iter().enumerate().map(|(c, day)| {
                 let day = *day;
                 let key = format!("main-mini-{}", day.number());
-                let (is_chosen, is_today, inside) = (day == chosen && view != "week", day == today, day.month == month.month);
-                let disc = if is_today { Some(theme.primary) } else if is_chosen { Some(theme.foreground.opacity(0.16)) } else { None };
+                let (is_today, inside) = (day == today, day.month == month.month);
+                let ground = if (day != chosen || view == "week") && !is_today { lit(&key).0 } else { 0. };
+                let ink = if is_today { theme.primary_foreground } else { theme.foreground };
+                let disc = |d: Div| d.absolute().top(px((MINI_H - MINI_DISC) / 2.)).left(px((cell - MINI_DISC) / 2.)).size(px(MINI_DISC)).rounded_full();
                 div()
                     .id(("mini", day.number() as usize))
                     .relative()
-                    .w(px(MINI_W))
+                    .w(px(cell))
                     .h(px(MINI_H))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
                     .cursor_pointer()
-                    .child(hover_layer(key.clone()))
-                    .child(div().absolute().top(px(2.)).left(px((MINI_W - 22.) / 2.)).size(px(22.)).rounded_full().bg(disc.unwrap_or(theme.foreground.opacity(0.08 * lit(&key).0))))
-                    .child(div().relative().text_size(px(11.5)).line_height(px(14.)).text_color(if is_today { theme.primary_foreground } else { theme.foreground }).when(!inside, |d| d.opacity(0.4)).child(day.day.to_string()))
-                    .child(div().relative().size(px(3.)).mt(px(1.)).rounded_full().when(busy[r * 7 + c] && !is_today, |d| d.bg(theme.muted_foreground)))
+                    .child(hover_layer(key))
+                    .when(ground > 0., |d| d.child(disc(div()).bg(theme.foreground.opacity(0.08 * ground))))
+                    .when(is_today, |d| d.child(disc(div()).bg(theme.primary)))
+                    .child(div().absolute().left_0().right_0().top(px(MINI_NUMBER_TOP)).h(px(14.)).flex().items_center().justify_center().text_size(px(12.)).line_height(px(14.)).text_color(ink).when(!inside && !is_today, |d| d.opacity(0.4)).child(day.day.to_string()))
+                    .child(h_flex().absolute().left_0().right_0().top(px(MINI_NUMBER_TOP + MINI_DOTS_UNDER)).justify_center().gap(px(2.)).when(!inside && !is_today, |d| d.opacity(0.4)).children(dots.get(r * 7 + c).into_iter().flatten().map(|c| div().size(px(3.)).rounded_full().bg(if is_today { theme.primary_foreground } else { seen(*c, theme) }))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         if this.main.view == "reminders" {
@@ -1065,7 +1679,9 @@ impl Toki {
                     }))
             }))
         });
-        v_flex().pb(px(8.)).child(head).child(week).children(rows).into_any_element()
+        let grid_h = self.main.mini_h.now();
+        let body = div().h(px(grid_h)).mx(px(8.)).when(self.main.mini_h.moving(), |d| d.overflow_hidden().child(next_frame())).child(coming(div().relative().children(plate).child(v_flex().children(rows))));
+        v_flex().pb(px(8.)).child(head).child(week).child(body).into_any_element()
     }
 
     /// The calendars by their account, each shown or not; the button to
@@ -1139,6 +1755,53 @@ impl Toki {
         v_flex().children(out).into_any_element()
     }
 
+    /// What a calendar's or a list's row answers while it is dragged: as
+    /// the system's Calendar has it, a row goes before or after another of
+    /// its own account, and nowhere else (`Toki::move_source`). The one
+    /// under the pointer takes the accent's wash.
+    fn draggable(&self, row: Stateful<Div>, events: bool, s: &Source, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let hidden = if events { &self.cfg.calendar.hidden_calendars } else { &self.cfg.calendar.hidden_lists };
+        let kept = if s.subscribed { Some("icons/rss.svg") } else if !s.sharees.is_empty() || s.owner.is_some() { Some("icons/users.svg") } else { None };
+        let drag = SourceDrag { id: s.id.clone(), account: s.account.clone(), events, name: s.title.clone().into(), color: seen(color(s), theme), tick: events.then(|| !hidden.contains(&s.id)), kept: kept.filter(|_| events), width: f32::from(self.main.side_w) - SIDE_GUTTER * 2. - SIDE_INSET * 2. - 2., ground: cx.theme().title_bar.blend(theme.foreground.opacity(0.03)).blend(theme.foreground.opacity(0.12)), edge: theme.foreground.opacity(0.14), ink: theme.foreground.opacity(0.9), muted: theme.muted_foreground, font: crate::fonts::system_font(cx) };
+        let account = s.account.clone();
+        let fits = move |d: &SourceDrag| d.events == events && d.account == account;
+        let (moved, dropped, onto, here) = (fits.clone(), fits, s.id.clone(), s.id.clone());
+        // Where it would go: the line between two rows, above this one or
+        // under it as the pointer is over its top half or its foot.
+        let line = self.main.drop_at.as_ref().filter(|(id, _)| *id == s.id && cx.has_active_drag()).map(|(_, before)| *before);
+        row.on_drag(drag, |d: &SourceDrag, _, _, cx| cx.new(|_| d.clone()))
+            .on_drag_move::<SourceDrag>(cx.listener(move |this, e: &DragMoveEvent<SourceDrag>, _, cx| {
+                if !e.bounds.contains(&e.event.position) || !moved(e.drag(cx)) {
+                    return;
+                }
+                let at = Some((here.clone(), e.event.position.y < e.bounds.center().y));
+                if this.main.drop_at != at {
+                    this.main.drop_at = at;
+                    cx.notify();
+                }
+            }))
+            .on_drop(cx.listener(move |this, d: &SourceDrag, _, cx| {
+                let before = this.main.drop_at.take().filter(|(id, _)| *id == onto).is_none_or(|(_, b)| b);
+                if dropped(d) {
+                    this.move_source(events, &d.id, &onto, before, cx);
+                }
+                cx.notify();
+            }))
+            .children(line.map(|before| {
+                let ink = theme.primary;
+                div()
+                    .absolute()
+                    .left(px(-2.))
+                    .right(px(2.))
+                    .h(px(8.))
+                    .map(|d| if before { d.top(px(-4.)) } else { d.bottom(px(-4.)) })
+                    .flex()
+                    .items_center()
+                    .child(div().size(px(8.)).flex_shrink_0().rounded_full().border_2().border_color(ink))
+                    .child(div().flex_1().h(px(2.)).rounded_full().bg(ink))
+            }))
+    }
+
     /// A calendar: its tick in its color, filled while it is shown.
     fn source_row(&mut self, events: bool, s: &Source, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let hidden = if events { &self.cfg.calendar.hidden_calendars } else { &self.cfg.calendar.hidden_lists };
@@ -1156,15 +1819,15 @@ impl Toki {
         let plated = self.motion.amount(&format!("main-picked-{}", s.id), picked, cx);
         let plate = plated.unwrap_or(if picked { 1. } else { 0. });
         let pick = s.id.clone();
-        let name = self.rename_field(events, &s.id, cx).unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_color(if on { theme.foreground.opacity(0.9) } else { theme.muted_foreground }).when(picked, |d| d.font_weight(FontWeight::SEMIBOLD)).child(words(s.title.clone())).into_any_element());
+        let name = self.rename_field(events, &s.id, cx).unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_color(if on { theme.foreground.opacity(0.9) } else { theme.muted_foreground }).when(picked, |d| d.font_weight(FontWeight::SEMIBOLD)).child(s.title.clone()).into_any_element());
         // How it is kept, at its end: followed at an address, or shared.
         let kept = if s.subscribed { Some("icons/rss.svg") } else if !s.sharees.is_empty() || s.owner.is_some() { Some("icons/users.svg") } else { None };
         // Which calendars are shown is chosen once and seldom changed, so
         // the tick alone changes it, on a plate of its own under the
         // pointer; a press on the rest of the row chooses the calendar, and
         // two rename it.
-        h_flex()
-            .id(ElementId::Name(row_key.clone().into()))
+        let row = h_flex().id(ElementId::Name(row_key.clone().into()));
+        self.draggable(row, events, s, theme, cx)
             .relative()
             .h(px(ROW_H))
             .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
@@ -1276,8 +1939,12 @@ impl Toki {
         let plate = chosen.unwrap_or(if on { 1. } else { 0. });
         let pick = key.clone();
         let (places, place, menu_id) = (self.main.places.clone(), format!("main:side-{key}"), key.clone());
-        h_flex()
-            .id(ElementId::Name(hover.clone().into()))
+        let row = h_flex().id(ElementId::Name(hover.clone().into()));
+        let row = match self.lists.iter().find(|s| own && s.id == key).cloned() {
+            Some(s) => self.draggable(row, false, &s, theme, cx),
+            None => row,
+        };
+        row
             .relative()
             .h(px(28.))
             .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
@@ -1305,111 +1972,246 @@ impl Toki {
                 this.remember_main(cx);
             }))
             .child(div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(mark))
-            .child(self.rename_field(false, &key, cx).unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_color(theme.foreground.opacity(0.9)).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).child(words(name)).into_any_element()))
+            .child(self.rename_field(false, &key, cx).unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_color(theme.foreground.opacity(0.9)).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).child(name).into_any_element()))
             .when(n > 0, |d| d.child(div().text_size(px(11.5)).text_color(theme.muted_foreground).child(n.to_string())))
             .into_any_element()
     }
 
     // -- the card's strip --------------------------------------------------------------------
 
-    /// The card's strip: where the page is and the way to the pages beside
-    /// it, Today, the views, something new, and the day's panel.
-    fn render_card_strip(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The card's head. A strip across its top: something new at its left,
+    /// a plain disc of the accent; the calendar's views in its middle, the
+    /// year with them; at its right the time zone the calendar is in, and
+    /// the day's panel. Under it, for the calendar, the page's name large at
+    /// the left, and at the right Today between the ways to the pages
+    /// beside, Today on the accent, larger than they.
+    fn render_card_strip(&mut self, card_w: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let view = self.main.view;
-        let reminders = view == "reminders";
-        let d = self.main.day;
-        let title = match view {
-            // The list's name stands over the list itself.
-            "reminders" => String::new(),
-            "day" => day_text(Shape::Long, d),
-            "week" => {
-                let first = d.plus(-i32::from((d.weekday() + 7 - self.week_start()) % 7));
-                day_text(Shape::Month, first)
+        let calendar = self.is_calendar();
+        let named = |long: bool| {
+            let d = self.main.day;
+            match view {
+                "day" if long => day_text(Shape::Long, d),
+                "day" => day_text(Shape::Month, d),
+                "year" => day_text(Shape::Year, d),
+                "week" => day_text(Shape::Month, d.plus(-i32::from((d.weekday() + 7 - self.week_start()) % 7))),
+                _ => day_text(Shape::Month, d),
             }
-            _ => day_text(Shape::Month, d),
         };
-        let step = |id: &'static str, icon: &'static str, by: i32, tipped: &'static str, cx: &mut Context<Self>| {
-            let key = format!("main-{id}");
-            div()
-                .id(id)
+        let mut scales: Vec<(&'static str, &'static str, SharedString)> = Vec::new();
+        if self.day_and_week() {
+            scales.push(("day", "", t("Day").into()));
+            scales.push(("week", "", t("Week").into()));
+        }
+        scales.push(("month", "", t("Month").into()));
+        scales.push(("year", "", t("Year").into()));
+        let zone_words = crate::sys::zone_name(self.cfg.calendar.time_zone.as_deref());
+        // What the line holds, measured in its words. The views stand in
+        // its middle while the ends leave them room; on a narrow window the
+        // zone's button gives up its name first, then the views come down
+        // a size, the gaps close and the day's long name gives way to its
+        // month; then the views leave the middle to stand after the name;
+        // last the name gives way whole, a lone ellipsis saying nothing.
+        let (zone_full, large, title_long, title_shown, centered) = if calendar {
+            let width = |text: &str, size: f32, weight: FontWeight| {
+                let mut f = self.font.clone();
+                f.weight = weight;
+                f32::from(crate::fonts::Words::width(text, &f, px(size), window))
+            };
+            let views = |large: bool| {
+                let (size, pad) = if large { (13.5, 36.) } else { (12.5, 22.) };
+                scales.iter().map(|(_, _, w)| width(w, size, FontWeight::MEDIUM) + pad).sum::<f32>() + 2. * (scales.len() as f32 - 1.) + 6.
+            };
+            let today_w = width(&t("Today"), 14., FontWeight::SEMIBOLD);
+            let nav = |tight: bool| if tight { 30. + 6. + 28. + today_w + 6. + 30. } else { 30. + 8. + 36. + today_w + 8. + 30. };
+            let (long, short) = (width(&named(true), 20., FontWeight::BOLD), width(&named(false), 20., FontWeight::BOLD));
+            let zone_named = (62. + width(&zone_words, 13., FontWeight::NORMAL)).min(240.);
+            let room = card_w - 2. * EDGE;
+            // A line: the zone named, the views large, the name long, short
+            // or none (2, 1, 0), the views in the middle.
+            let fits = |named_zone: bool, large: bool, name: u8, middle: bool| {
+                let gap = if large { 12. } else { 8. };
+                let title = match name {
+                    2 => gap + long,
+                    1 => gap + short.min(long),
+                    _ => 0.,
+                };
+                let left = nav(!large) + title;
+                let right = if named_zone { zone_named } else { 55. };
+                let v = views(large);
+                if middle { left.max(right) + gap <= (room - v) / 2. } else { left + v + right + 2. * gap <= room }
+            };
+            [(true, true, 2, true), (false, true, 2, true), (false, false, 1, true), (false, false, 1, false), (false, false, 0, true), (false, false, 0, false)]
+                .into_iter()
+                .find(|(z, l, n, m)| fits(*z, *l, *n, *m))
+                .map_or((false, false, false, false, false), |(z, l, n, m)| (z, l, n == 2, n > 0, m))
+        } else {
+            (true, true, true, true, true)
+        };
+        let tight = !large;
+        let gap = if tight { 8. } else { 12. };
+        let title = (calendar && title_shown).then(|| named(title_long));
+        let views = calendar.then(|| self.motion.segmented_sized("main-scale", scales, view, false, large, Rc::new(|this: &mut Self, key, _, cx| this.main_show(key, cx)), cx));
+        let zone = calendar.then(|| {
+            let key = "main-zone";
+            let listed = self.menus.open.is_some() && matches!(self.menu_on, Some(crate::edit::MenuOn::Zone));
+            let on = if listed { 1. } else { lit(key).0 };
+            let places = self.main.places.clone();
+            h_flex()
+                .id(key)
                 .relative()
-                .size(px(28.))
+                .h(px(30.))
+                .flex_shrink_0()
+                .max_w(px(240.))
+                .px(px(10.))
+                .gap(px(7.))
+                .items_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .border_1()
+                .border_color(theme.foreground.opacity(0.12))
+                .bg(theme.foreground.opacity(0.06 * on))
+                .text_size(px(13.))
+                .child(hover_layer(key))
+                .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:zone".into(), b); }, |_, _, _, _| ()).absolute().inset_0())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    swallow_click(window, cx);
+                    this.show_zones(cx);
+                }))
+                .child(Icon::default().path("icons/globe.svg").with_size(px(14.)).text_color(theme.muted_foreground))
+                .when(zone_full, |d| d.child(div().min_w_0().truncate().child(zone_words.clone())))
+                .when(!zone_full, |d| {
+                    let words = zone_words.clone();
+                    d.managed_tooltip(move |window, cx| tip(words.clone(), window, cx))
+                })
+                .child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(12.)).text_color(theme.muted_foreground))
+        });
+        let head = calendar.then(|| {
+
+            let step = |id: &'static str, icon: &'static str, by: i32, keys: &'static str, cx: &mut Context<Self>| {
+                let key = format!("main-{id}");
+                div()
+                    .id(id)
+                    .relative()
+                    .size(px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(theme.foreground.opacity(0.05 + 0.06 * lit(&key).0))
+                    .child(hover_layer(key))
+                    .managed_tooltip(move |window, cx| tip(keys, window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.main_step(by, cx);
+                    }))
+                    .child(Icon::default().path(icon).with_size(px(16.)).text_color(theme.foreground.opacity(0.7)))
+            };
+            let today_key = "main-today";
+            let today = div()
+                .id(today_key)
+                .relative()
+                .h(px(30.))
+                .px(px(if tight { 14. } else { 18. }))
                 .flex()
                 .items_center()
-                .justify_center()
-                .rounded(px(7.))
+                .rounded_full()
                 .cursor_pointer()
-                .bg(theme.foreground.opacity(0.07 * lit(&key).0))
-                .child(hover_layer(key))
-                .managed_tooltip(move |window, cx| tip(tipped, window, cx))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .bg(theme.primary.blend(theme.primary_foreground.opacity(0.12 * lit(today_key).0)))
+                .text_color(theme.primary_foreground)
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(hover_layer(today_key))
+                .managed_tooltip(|window, cx| tip("⌘T", window, cx))
+                .on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
-                    this.main_step(by, cx);
+                    let today = this.today;
+                    this.main_choose(today, cx);
                 }))
-                .child(Icon::default().path(icon).with_size(px(15.)).text_color(theme.muted_foreground))
-        };
-        let today_on = !reminders;
-        let today = crate::widgets::small_pill("main-today", "icons/calendar.svg", t("Today"), crate::widgets::Press::Quiet, !today_on, &theme).when(today_on, |p| {
-            p.managed_tooltip(|window, cx| tip(t("Today (⌘T)"), window, cx)).on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                let today = this.today;
-                this.main_choose(today, cx);
-            }))
+                .child(t("Today"));
+            let (t_page, way, moving) = self.turning();
+            let title = title.map(|title| div().relative().min_w_0().truncate().top(px(way * 4. * (1. - t_page))).opacity(t_page).when(moving, |d| d.child(next_frame())).text_size(px(20.)).font_weight(FontWeight::BOLD).whitespace_nowrap().child(words(title)));
+            let nav = h_flex().flex_shrink_0().gap(px(if tight { 6. } else { 8. })).items_center().child(step("main-before", "icons/chevron-left.svg", -1, "⌘[", cx)).child(today).child(step("main-after", "icons/chevron-right.svg", 1, "⌘]", cx));
+            (title, nav)
         });
-        let nav = h_flex()
-            .gap(px(4.))
-            .items_center()
-            .when(!reminders, |d| d.child(step("main-before", "icons/chevron-left.svg", -1, "⌘[", cx)).child(step("main-after", "icons/chevron-right.svg", 1, "⌘]", cx)))
-            .child(div().pl(px(6.)).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().child(words(title)));
-        // Calendar and Reminders, as the menu bar's card has them; and
-        // beside them, while the setting offers them, the calendar's
-        // views, quiet while the reminders are shown and a press from
-        // them back to the calendar.
-        let mode = self.motion.segmented(
-            "main-mode",
-            vec![("calendar", "", t("Calendar").into()), ("reminders", "", t("Reminders").into())],
-            if reminders { "reminders" } else { "calendar" },
-            false,
-            Rc::new(|this: &mut Self, key, _, cx| this.main_mode(key == "reminders", cx)),
-            cx,
-        );
-        let scales = self.day_and_week().then(|| {
-            let quiet = self.motion.amount("main-scales-quiet", reminders, cx);
-            let at = quiet.unwrap_or(if reminders { 1. } else { 0. });
-            div()
-                .opacity(1. - 0.55 * at)
-                .when(quiet.is_some(), |d| d.child(next_frame()))
-                .child(self.motion.segmented(
-                    "main-scale",
-                    vec![("day", "", t("Day").into()), ("week", "", t("Week").into()), ("month", "", t("Month").into())],
-                    self.main.scale,
-                    false,
-                    Rc::new(|this: &mut Self, key, _, cx| this.main_show(key, cx)),
-                    cx,
-                ))
-        });
-        // One width for both its words, in every language: the button
-        // and those right of it stand where they are as the view changes.
-        let turned = self.motion.amount("main-new-words", reminders, cx);
-        let k = turned.unwrap_or(if reminders { 1. } else { 0. });
-        let new = crate::widgets::steady_pill("main-new", "icons/plus.svg", vec![(t("New Event").into(), 1. - k), (t("New Reminder").into(), k)], crate::widgets::Press::Quiet, false, &theme)
-            .when(turned.is_some(), |d| d.child(next_frame()))
-            .managed_tooltip(|window, cx| tip(t("New (⌘N)"), window, cx))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                swallow_click(window, cx);
-                this.main_new(reminders, None, cx);
-            }));
-        let panel = self.motion.strip_button("main-panel", "icons/panel-right.svg", t("Day panel (⌥⌘I)"), self.main.panel, !reminders, |this: &mut Self, _, cx| this.toggle_panel(cx), cx);
-        Self::drag_region(h_flex().h(TITLEBAR_H - FRAME).flex_shrink_0().px(px(10.)).gap(px(10.)).items_center().border_b_1().border_color(line(&theme)))
-            .child(nav)
-            .child(div().flex_1())
-            .children(scales)
-            .child(today)
-            .child(mode)
-            .child(new)
-            .child(panel)
+        let (title, nav) = head.unzip();
+        let title = title.flatten();
+        // One line: the steps either side of Today and the page's name at
+        // the left, as far from the card's edge as from its top; the views
+        // in the middle; the zone at the right.
+        let row = Self::drag_region(h_flex().relative().h(TITLEBAR_H - FRAME).flex_shrink_0().px(px(EDGE)).gap(px(gap)).items_center())
+            .children(nav)
+            .children(title)
+            .child(div().flex_1());
+        let row = if centered { row.children(zone).children(views.map(|v| div().absolute().inset_0().flex().items_center().justify_center().child(v))) } else { row.children(views.map(|v| div().flex_shrink_0().child(v))).children(zone) };
+        row
             .into_any_element()
+    }
+
+    /// The time zones under the line's button, few: the Mac's own, the two
+    /// chosen last besides it, and More…, which opens the whole table.
+    pub(crate) fn show_zones(&mut self, cx: &mut Context<Self>) {
+        if self.menus.open.is_some() && matches!(self.menu_on, Some(crate::edit::MenuOn::Zone)) {
+            self.menus.close(cx);
+            self.menu_on = None;
+            cx.notify();
+            return;
+        }
+        let Some(under) = self.main.places.borrow().get("main:zone").copied() else { return };
+        let chosen = self.cfg.calendar.time_zone.clone();
+        let mac = crate::sys::mac_zone();
+        let lead = |z: Option<&str>| SharedString::from(crate::sys::offset_text(crate::sys::zone_offset(z)));
+        let mut entries = vec![crate::menu::Entry::Lead { id: "system".into(), lead: lead(None), label: crate::i18n::tf("The Mac's ({zone})", &[("zone", &mac_place())]).into(), note: crate::sys::zone_name(None).into(), chosen: chosen.is_none() }];
+        // The one in use first among the others, then those chosen last.
+        let mut others: Vec<String> = chosen.iter().chain(&self.cfg.calendar.recent_zones).filter(|z| Some(z.as_str()) != mac.as_deref()).cloned().collect();
+        others.dedup();
+        let mut seen = Vec::new();
+        others.retain(|z| if seen.contains(z) { false } else { seen.push(z.clone()); true });
+        others.truncate(2);
+        entries.extend(others.into_iter().map(|z| crate::menu::Entry::Lead { lead: lead(Some(&z)), label: crate::edit::zone_words(&z).0.into(), note: crate::edit::zone_words(&z).1.into(), chosen: chosen.as_deref() == Some(z.as_str()), id: z.into() }));
+        entries.push(crate::menu::Entry::Rule);
+        entries.push(crate::menu::Entry::Choice { id: "more".into(), icon: "icons/globe.svg", label: t("More…").into(), picture: false, chosen: false });
+        self.menu_on = Some(crate::edit::MenuOn::Zone);
+        self.menu_place = None;
+        self.menus.show_under("card", under, entries);
+        if let Some(m) = self.menus.open.as_mut() {
+            m.what = "main";
+            m.least = None;
+        }
+        cx.notify();
+    }
+
+    /// The whole table of zones, from More…: the Mac's own at the top, then
+    /// the world's, a city each, from the farthest behind UTC to the
+    /// farthest ahead, under a scrollbar, the one chosen in view.
+    pub(crate) fn show_zones_all(&mut self, cx: &mut Context<Self>) {
+        let Some(under) = self.main.places.borrow().get("main:zone").copied() else { return };
+        let chosen = self.cfg.calendar.time_zone.clone();
+        let lead = |z: Option<&str>| SharedString::from(crate::sys::offset_text(crate::sys::zone_offset(z)));
+        let mut entries = vec![crate::menu::Entry::Lead { id: "system".into(), lead: lead(None), label: crate::i18n::tf("The Mac's ({zone})", &[("zone", &mac_place())]).into(), note: crate::sys::zone_name(None).into(), chosen: chosen.is_none() }, crate::menu::Entry::Rule];
+        let mut names: Vec<&str> = crate::sys::ZONES.to_vec();
+        if let Some(c) = chosen.as_deref().filter(|c| !names.contains(c)) {
+            names.push(c);
+        }
+        names.sort_by_key(|z| crate::sys::zone_offset(Some(z)));
+        entries.extend(names.into_iter().map(|z| crate::menu::Entry::Lead { id: z.to_string().into(), lead: lead(Some(z)), label: crate::edit::zone_words(z).0.into(), note: crate::edit::zone_words(z).1.into(), chosen: chosen.as_deref() == Some(z) }));
+        self.menu_on = Some(crate::edit::MenuOn::Zone);
+        self.menu_place = None;
+        self.menus.show_under("card", under, entries);
+        if let Some(m) = self.menus.open.as_mut() {
+            m.what = "main";
+            m.least = None;
+            let most = (self.main.view_h.get() - f32::from(under.bottom()) - 80.).clamp(160., 288.);
+            m.most = Some(px(most));
+            m.pinned = true;
+            let at = m.entries.iter().position(|e| matches!(e, crate::menu::Entry::Lead { chosen: true, .. })).unwrap_or(0);
+            let y = ((at as f32 - 2.) * 32. - most / 2. + 16.).max(0.);
+            m.scroll.set_offset(point(px(0.), px(-y)));
+        }
+        cx.notify();
     }
 
     /// A list's name in the reminders' view.
@@ -1435,12 +2237,14 @@ impl Toki {
     }
 
     fn main_new_with(&mut self, reminder: bool, day: Option<Day>, source: Option<String>, place: Option<String>, cx: &mut Context<Self>) {
+        // A reminder asked for on a day is due on it.
+        let asked = day;
         let day = day.unwrap_or(self.main.day);
         let (calendar, list) = self.defaults.clone();
         let first = |sources: &[Source], default: Option<String>| default.filter(|d| sources.iter().any(|s| s.id == *d && s.writable)).or_else(|| sources.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
         let (target, draft) = if reminder {
             let chosen = source.clone().unwrap_or_else(|| self.main.list.clone());
-            let mut d = toki_core::edit::ReminderDraft::new_on((chosen == "today").then_some(self.today), first(&self.lists, list));
+            let mut d = toki_core::edit::ReminderDraft::new_on(asked.or((chosen == "today").then_some(self.today)), first(&self.lists, list));
             if self.lists.iter().any(|s| s.id == chosen && s.writable) {
                 d.list = chosen;
             }
@@ -1460,12 +2264,14 @@ impl Toki {
         self.open_editor(place, target, None, draft, cx);
     }
 
-    // -- the day's panel ---------------------------------------------------------------------
+    // -- the panel ----------------------------------------------------------------------------
 
-    /// The day chosen, whole: its name, its lunar date with its festivals
-    /// and term, and everything on it.
+    /// Beside each of the calendar's pages, at one width, what the page
+    /// cannot show: for the day and the month the day chosen, whole; for
+    /// the week and the year theirs, summed (`panel.rs`). It comes up
+    /// whole as the card's list does at each other day, week or year.
     fn render_panel(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let shown = self.main.panel && self.main.view != "reminders";
+        let shown = self.is_calendar() && !self.main.panel_squeezed;
         let moving = self.motion.amount("main-panel-in", shown, cx);
         let at = moving.unwrap_or(if shown { 1. } else { 0. });
         if at <= 0. {
@@ -1473,36 +2279,59 @@ impl Toki {
         }
         let theme = cx.theme().clone();
         let d = self.main.day;
-        let mut almanac: Vec<String> = Lunar::of(d).map(|l| l.full()).into_iter().collect();
-        almanac.extend(festivals(d).into_iter().map(String::from));
-        almanac.extend(solar_term(d).map(String::from));
-        let lunar = self.lunar();
-        let head = v_flex()
-            .px(px(18.))
-            .pt(px(16.))
-            .pb(px(10.))
-            .gap(px(2.))
-            .child(div().text_size(px(12.5)).text_color(theme.muted_foreground).child(words(day_text(Shape::Month, d))))
-            .child(h_flex().gap(px(10.)).items_baseline().child(div().text_size(px(34.)).line_height(px(40.)).font_weight(FontWeight::SEMIBOLD).text_color(if d == self.today { theme.primary } else { theme.foreground }).child(d.day.to_string())).child(div().text_size(px(14.)).text_color(theme.muted_foreground).child(words(weekday_name(d)))))
-            .when(lunar && !almanac.is_empty(), |h| h.child(div().text_size(px(12.5)).text_color(theme.muted_foreground).child(words(almanac_text(&almanac.join(" · "))))));
-        let items: Vec<crate::views::Owned> = on_day(&self.events, &self.reminders, d).into_iter().map(|i| match i {
-            Item::Event(e) => crate::views::Owned::Event(e.clone()),
-            Item::Reminder(r) => crate::views::Owned::Reminder(r.clone()),
-        }).collect();
-        let rows: Vec<AnyElement> = items.into_iter().map(|i| self.panel_row(i, &theme, cx)).collect();
-        let empty = rows.is_empty();
+        // What it shows: the page's, or the last page's while it goes.
+        let view = if shown { self.main.view } else { self.main.panel_day.day.0 };
+        let key = match view {
+            "week" => self.week_of(d),
+            "year" => Day::new(d.year, 1, 1),
+            _ => d,
+        };
+        self.main.panel_day.show((view, key));
+        let (up, rising) = self.main.panel_day.now();
+        let second = self.second();
+        let head = match view {
+            "week" => {
+                let last = key.plus(6);
+                crate::panel::head(&theme, Some(day_text(Shape::Month, key)), format!("{} – {}", key.day, last.day), None, false, None)
+            }
+            "year" => {
+                let under = crate::second::year(second, d.year);
+                crate::panel::head(&theme, None, day_text(Shape::Year, d), None, d.year == self.today.year, under)
+            }
+            _ => {
+                let under = crate::second::full(second, d);
+                crate::panel::head(&theme, Some(day_text(Shape::Month, d)), d.day.to_string(), Some(weekday_name(d)), d == self.today, under)
+            }
+        };
+        // The weather at the head: the day's, or the week's days.
+        let weather = match view {
+            "week" => self.weather_week(key, cx),
+            "year" => self.weather_year(d.year, cx),
+            _ => self.weather_card(d, cx),
+        };
+        let mut sections: Vec<AnyElement> = weather.into_iter().collect();
+        sections.extend(match view {
+            "day" => self.day_sections(d, cx),
+            "week" => self.week_sections(key, cx),
+            "year" => self.year_sections(d.year, cx),
+            _ => {
+                let rows: Vec<AnyElement> = self.day_things(d).into_iter().map(|i| self.panel_row(i, &theme, cx)).collect();
+                let empty = rows.is_empty();
+                vec![v_flex().mx(px(-6.)).gap(px(4.)).children(rows).when(empty, |l| l.child(div().px(px(6.)).py(px(4.)).text_color(theme.muted_foreground).child(words(t("Nothing on this day"))))).into_any_element()]
+            }
+        });
         self.scrollers.name(&self.main.panel_scroll);
-        let list = v_flex()
+        let body = v_flex()
             .id("main-panel-list")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.main.panel_scroll)
-            .px(px(12.))
-            .pb(px(16.))
-            .gap(px(4.))
-            .children(rows)
-            .when(empty, |l| l.child(div().px(px(6.)).py(px(10.)).text_color(theme.muted_foreground).child(words(t("Nothing on this day")))));
+            .px(px(18.))
+            .pt(px(6.))
+            .pb(px(18.))
+            .gap(px(18.))
+            .children(sections);
         let places = self.main.places.clone();
         Some(
             div()
@@ -1519,8 +2348,7 @@ impl Toki {
                         .h_full()
                         .opacity(at)
                         .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:new".into(), Bounds::new(b.origin, size(b.size.width, px(60.)))); }, |_, _, _, _| ()).absolute().inset_0())
-                        .child(head)
-                        .child(list),
+                        .child(v_flex().flex_1().min_h_0().opacity(up).when(rising, |d| d.child(next_frame())).child(head).child(body)),
                 )
                 .into_any_element(),
         )
@@ -1627,3 +2455,25 @@ pub(crate) fn weekday_name(d: Day) -> String {
 }
 
 
+
+/// A section's icon and its name.
+pub(crate) fn section_look(section: &str) -> (&'static str, &'static str) {
+    match section {
+        "reminders" => ("icons/circle-check.svg", t("Reminders")),
+        _ => ("icons/calendar.svg", t("Calendars")),
+    }
+}
+
+/// A section's mark, Onyx's vault's: its icon on a tile of the accent.
+fn section_mark(icon: &'static str, size: f32, theme: &gpui_component::Theme) -> AnyElement {
+    div().size(px(size)).flex_shrink_0().rounded(px(size * 0.28)).bg(theme.primary).flex().items_center().justify_center().child(Icon::default().path(icon).with_size(px(size * 0.66)).text_color(theme.primary_foreground)).into_any_element()
+}
+
+/// The Mac's own zone as Follow the Mac names it: its city, or its name
+/// when it has none (GMT, UTC).
+fn mac_place() -> String {
+    match crate::sys::zone_city(None) {
+        city if city.is_empty() => crate::sys::zone_name(None),
+        city => city,
+    }
+}

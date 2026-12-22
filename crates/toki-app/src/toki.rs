@@ -19,7 +19,7 @@ use gpui::*;
 use gpui_component::Root;
 
 use toki_core::agenda::{Access, Event, Reminder, Source};
-use toki_core::almanac::{festivals, solar_term, traditional, Lunar};
+use toki_core::almanac::traditional;
 use toki_core::config::Config;
 use toki_core::day::{grid, month_from, Day};
 use toki_core::update;
@@ -108,6 +108,8 @@ pub struct Toki {
     /// the square it came from.
     pub(crate) month_at: Option<(Instant, f32)>,
     pub(crate) day_at: Option<Instant>,
+    /// The day's list in the card, a moment behind the day chosen.
+    pub(crate) list_day: crate::card::DayList,
     pub(crate) plate_from: Option<usize>,
     /// The row whose details are open in a window beside the card, where
     /// each row was last drawn, and the row whose details a press under way
@@ -136,6 +138,9 @@ pub struct Toki {
     pub(crate) menu_on: Option<crate::edit::MenuOn>,
     /// The details are the editor: a press on the calendar leaves them.
     pub(crate) detail_editing: bool,
+    /// The field the next editor opened from the details takes the
+    /// keyboard in (`place`, `notes`), or its name.
+    pub(crate) edit_focus: Option<&'static str>,
     /// The main window (`shell.rs`).
     pub(crate) main: crate::shell::Main,
     /// The place in the main window the details or the editor about to
@@ -244,10 +249,16 @@ pub(crate) enum Outcome {
     InstallFailed(String),
 }
 
+/// How many zones chosen are kept, for the short lists' two besides the
+/// one in use.
+const RECENT_ZONES: usize = 3;
+
 impl Toki {
     /// `probe` is a copy run by a script with a home of its own.
     pub fn new(probe: bool, cx: &mut Context<Self>) -> Self {
         let ui = crate::ui_state::UiState::load();
+        // The calendar in the time zone chosen for it, from its first read.
+        crate::sys::set_time_zone(Config::load().calendar.time_zone.as_deref());
         // For a script, made-up days in the system's place.
         let made_up = std::env::var("TOKI_GO").is_ok_and(|g| g.split(';').any(|s| s == "sample"));
         let store = (crate::sys::bundled() && !made_up).then(|| {
@@ -258,8 +269,9 @@ impl Toki {
                     cx.background_executor().timer(SETTLE).await;
                     while rx.try_recv().is_ok() {}
                     let gone = this.update(cx, |this: &mut Self, cx| {
-                        // Shut, it is read as it opens.
-                        if this.is_open() || this.settings.is_some() {
+                        // Read for every window that shows it; shut, it is
+                        // read as it opens.
+                        if this.is_open() || this.settings.is_some() || this.main.window.is_some() {
                             this.read(true, cx);
                         }
                     });
@@ -273,6 +285,34 @@ impl Toki {
                 let _ = tx.unbounded_send(());
             })
         });
+        // A new day, or another time zone: told by the system as it comes.
+        let (day_tx, mut new_day) = futures::channel::mpsc::unbounded::<()>();
+        crate::sys::on_day_changed(move || {
+            let _ = day_tx.unbounded_send(());
+        });
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while new_day.next().await.is_some() {
+                if this.update(cx, |this: &mut Self, cx| this.day_changed(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // A move to another desktop, heard once it is done.
+        let (moved_tx, mut moved) = futures::channel::mpsc::unbounded::<()>();
+        crate::sys::on_desktop_moved(move || {
+            let _ = moved_tx.unbounded_send(());
+        });
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while moved.next().await.is_some() {
+                if this.update(cx, |this: &mut Self, cx| this.desktop_moved(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let allowed = |kind| if store.is_some() { access(kind) } else { Access::Refused };
         let today = crate::sys::moment(crate::sys::now()).day;
         let mut toki = Self {
@@ -299,6 +339,7 @@ impl Toki {
             tab: "calendar",
             month_at: None,
             day_at: None,
+            list_day: crate::card::DayList::new(today),
             plate_from: None,
             detail: None,
             places: Rc::default(),
@@ -316,6 +357,7 @@ impl Toki {
             made: 0,
             menu_on: None,
             detail_editing: false,
+            edit_focus: None,
             main: crate::shell::Main::new(today, cx),
             main_anchor: None,
             menu_place: None,
@@ -394,7 +436,12 @@ impl Toki {
         self.reading = true;
         // The months beside it too, so one step has its days at once; and
         // the main window's, which goes its own way.
-        let (low, high) = if self.main.window.is_some() { (self.month.min(month_from(self.main.day, 0)), self.month.max(month_from(self.main.day, 0))) } else { (self.month, self.month) };
+        let (mut low, mut high) = if self.main.window.is_some() { (self.month.min(month_from(self.main.day, 0)), self.month.max(month_from(self.main.day, 0))) } else { (self.month, self.month) };
+        // The year's page shows the whole of its year.
+        if self.main.window.is_some() && self.main.view == "year" {
+            let y = self.main.day.year;
+            (low, high) = (low.min(Day::new(y, 1, 1)), high.max(Day::new(y, 12, 1)));
+        }
         let (from, to) = (month_from(low, -1).plus(-7), month_from(high, 2).plus(14));
         let (start, end) = (crate::sys::begins(from), crate::sys::begins(to));
         self.events_access = access(Kind::Events);
@@ -421,6 +468,7 @@ impl Toki {
                     this.read = Some((from, to));
                     if let Some((calendars, lists, reminders, defaults, accounts)) = rest {
                         (this.calendars, this.lists, this.defaults, this.accounts) = (calendars, lists, defaults, accounts);
+                        this.put_in_order();
                         this.take_reminders(reminders, cx);
                     }
                     this.arrange();
@@ -492,7 +540,10 @@ impl Toki {
     /// Where the sun is on each day is worked out here, once a change, and
     /// never as a frame is drawn.
     pub(crate) fn arrange(&mut self) {
-        let lunar = self.lunar();
+        self.main.mini_dots = None;
+        self.main.year_dots = None;
+        self.main.year_sums = None;
+        let second = self.second();
         let colors: HashMap<&str, Hsla> = self.calendars.iter().chain(&self.lists).map(|s| (s.id.as_str(), color(s))).collect();
         self.squares = grid(self.month, self.week_start())
             .into_iter()
@@ -503,8 +554,8 @@ impl Toki {
                         from.push(item.source());
                     }
                 }
-                let under = lunar.then(|| festivals(day).first().map(|f| f.to_string()).or_else(|| solar_term(day).map(String::from)).or_else(|| Lunar::of(day).map(|l| l.short()))).flatten();
-                Square { day, under: under.map(|u| almanac_text(&u).into()), dots: from.into_iter().map(|id| colors.get(id).copied().unwrap_or(gpui::hsla(0., 0., 0.5, 1.))).collect() }
+                let under = crate::second::short(second, day).map(|(w, _)| w);
+                Square { day, under: under.map(Into::into), dots: from.into_iter().map(|id| colors.get(id).copied().unwrap_or(gpui::hsla(0., 0., 0.5, 1.))).collect() }
             })
             .collect();
     }
@@ -532,6 +583,13 @@ impl Toki {
 
     /// Whether the lunar dates are shown: as the person said, else for one
     /// whose system has Chinese among its languages.
+    /// The second calendar, where it is shown.
+    pub(crate) fn second(&self) -> Option<crate::second::Second> {
+        self.lunar().then(|| crate::second::Second::of(self.cfg.calendar.second.as_deref().unwrap_or("chinese")))
+    }
+
+    /// Whether a second calendar is shown: until the person says, for one
+    /// who reads Chinese.
     pub(crate) fn lunar(&self) -> bool {
         self.cfg.calendar.lunar.unwrap_or_else(|| crate::i18n::lang().starts_with("zh") || crate::sys::system_languages().iter().any(|l| l.starts_with("zh")))
     }
@@ -575,14 +633,52 @@ impl Toki {
 
     // -- the day and the month ------------------------------------------------------------
 
+    /// The system said the day or the time zone changed: today moves on,
+    /// and what the windows open show is read again in the new hours.
+    pub(crate) fn day_changed(&mut self, cx: &mut Context<Self>) {
+        if std::env::var_os("TOKI_GO").is_some() {
+            eprintln!("toki: told the day changed");
+        }
+        crate::sys::read_time_zone();
+        crate::sys::forget_dates();
+        self.mind_the_day(cx);
+        if self.is_open() || self.main.window.is_some() {
+            self.read(true, cx);
+        }
+        cx.notify();
+    }
+
+    /// The calendar shown and written in another time zone, or the Mac's own.
+    pub(crate) fn set_zone(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        crate::sys::set_time_zone(name.as_deref());
+        if let Some(z) = name.clone() {
+            self.remember_zone(z, cx);
+        }
+        self.edit(move |c| c.calendar.time_zone = name.clone(), false, cx);
+        self.day_changed(cx);
+        self.read(true, cx);
+    }
+
+    /// A zone chosen, first among those the short lists offer.
+    pub(crate) fn remember_zone(&mut self, zone: String, cx: &mut Context<Self>) {
+        let mut recent = self.cfg.calendar.recent_zones.clone();
+        recent.retain(|z| *z != zone);
+        recent.insert(0, zone);
+        recent.truncate(RECENT_ZONES);
+        self.edit(move |c| c.calendar.recent_zones = recent.clone(), false, cx);
+    }
+
     /// Today as the clock has it. A chosen today goes along to the new day.
     pub(crate) fn mind_the_day(&mut self, cx: &mut Context<Self>) {
         let today = crate::sys::moment(crate::sys::now()).day;
         if std::env::var_os("TOKI_GO").is_none() && today != self.today {
-            let along = self.chosen == self.today;
+            let (along, main_along) = (self.chosen == self.today, self.main.day == self.today);
             self.today = today;
             if along {
                 self.go_today(cx);
+            }
+            if main_along {
+                self.main.day = today;
             }
             cx.notify();
         }
@@ -694,6 +790,28 @@ impl Toki {
     // -- the settings ------------------------------------------------------------------------
 
     /// A change to what the calendar shows, written to the config.
+    /// The calendars and lists in the person's order, as the system's
+    /// Calendar groups them (`toki_core::agenda::in_order`).
+    pub(crate) fn put_in_order(&mut self) {
+        toki_core::agenda::in_order(&mut self.calendars, &self.cfg.calendar.order);
+        toki_core::agenda::in_order(&mut self.lists, &self.cfg.calendar.order);
+    }
+
+    /// A calendar or a list dropped above or under another of its
+    /// account: it goes there, and the order is kept.
+    pub(crate) fn move_source(&mut self, events: bool, id: &str, onto: &str, before: bool, cx: &mut Context<Self>) {
+        let all = if events { &mut self.calendars } else { &mut self.lists };
+        let (Some(from), Some(to)) = (all.iter().position(|s| s.id == id), all.iter().position(|s| s.id == onto)) else { return };
+        if from == to || all[from].account != all[to].account {
+            return;
+        }
+        let moved = all.remove(from);
+        let Some(to) = all.iter().position(|s| s.id == onto) else { return };
+        all.insert(if before { to } else { to + 1 }, moved);
+        let order: Vec<String> = self.calendars.iter().chain(self.lists.iter()).map(|s| s.id.clone()).collect();
+        self.edit(move |c| c.calendar.order = order.clone(), false, cx);
+    }
+
     pub(crate) fn edit(&mut self, change: impl Fn(&mut Config), read: bool, cx: &mut Context<Self>) {
         change(&mut self.cfg);
         let _ = Config::edit(|c| change(c));
@@ -967,6 +1085,26 @@ impl Toki {
         });
     }
 
+    fn press_held(&mut self, at: &str, cx: &mut Context<Self>) {
+        let n: Vec<f32> = at.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        let (Some(handle), [x, y, x2, y2]) = (self.probed_main().or(self.window.map(Into::into)), &n[..]) else { return };
+        let (from, to) = (point(px(*x), px(*y)), point(px(*x2), px(*y2)));
+        cx.spawn(async move |_, cx| {
+            let modifiers = Modifiers::default();
+            let button = MouseButton::Left;
+            let mut events = vec![PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }), PlatformInput::MouseDown(MouseDownEvent { button, position: from, modifiers, click_count: 1, first_mouse: false })];
+            for k in 1..=6 {
+                let t = k as f32 / 6.;
+                events.push(PlatformInput::MouseMove(MouseMoveEvent { position: point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t), pressed_button: Some(button), modifiers }));
+            }
+            for e in events {
+                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(e, cx));
+                cx.background_executor().timer(Duration::from_millis(40)).await;
+            }
+        })
+        .detach();
+    }
+
     fn press_with(&mut self, at: &str, detail: bool, button: MouseButton, cx: &mut Context<Self>) {
         use crate::bubble::{ARROW_H, SHADE};
         let n: Vec<f32> = at.split(',').filter_map(|p| p.trim().parse().ok()).collect();
@@ -996,8 +1134,9 @@ impl Toki {
     fn wheel_over(&mut self, at: &str, cx: &mut Context<Self>) {
         use crate::bubble::{ARROW_H, SHADE};
         let n: Vec<f32> = at.split(',').filter_map(|p| p.trim().parse().ok()).collect();
-        let (Some(w), &[x, y, by]) = (self.window.map(AnyWindowHandle::from), &n[..]) else { return };
-        let position = point(px(x + SHADE), px(y + ARROW_H));
+        let main = self.probed_main();
+        let (Some(w), &[x, y, by]) = (main.or(self.window.map(AnyWindowHandle::from)), &n[..]) else { return };
+        let position = if main.is_some() { point(px(x), px(y)) } else { point(px(x + SHADE), px(y + ARROW_H)) };
         cx.spawn(async move |_, cx| {
             for (n, touch_phase) in [(0., TouchPhase::Started), (0.5, TouchPhase::Moved), (0.5, TouchPhase::Moved), (0., TouchPhase::Ended)] {
                 let delta = ScrollDelta::Pixels(point(px(0.), px(by * n)));
@@ -1088,6 +1227,28 @@ impl Toki {
                 "press" => self.press(value, false, cx),
                 // The same in a row's details, from that card's top left.
                 "pressdetail" => self.press(value, true, cx),
+                // The same in the list a details' calendar drops, from that
+                // list's top left.
+                "presssources" => {
+                    let n: Vec<f32> = value.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+                    if let (Some(handle), [x, y]) = (self.detail.as_ref().and_then(|d| d.sources_window(cx)), &n[..]) {
+                        let at = point(px(x + 16.), px(y + 16.));
+                        cx.spawn(async move |_, cx| {
+                            let (modifiers, button) = (Modifiers::default(), MouseButton::Left);
+                            for e in [
+                                PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers }),
+                                PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }),
+                                PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers, click_count: 1 }),
+                            ] {
+                                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(e, cx));
+                                cx.background_executor().timer(Duration::from_millis(50)).await;
+                            }
+                        })
+                        .detach();
+                    }
+                }
+                // A press dragged there and held, for a picture of the drag.
+                "hold" => self.press_held(value, cx),
                 // The same with the right button: `rightpress=300,470`.
                 "rightpress" => self.press_with(value, false, MouseButton::Right, cx),
                 "rightpressdetail" => self.press_with(value, true, MouseButton::Right, cx),
@@ -1177,7 +1338,42 @@ impl Toki {
                 // The main window: `view=week`, `goto=2026-12-24`, `mainstep=1`,
                 // `panel`, `sidebar`, `list=today`, `thing=<n>` (the details of
                 // the nth thing of the day chosen, beside its place).
-                "view" => self.main_show(match value { "week" => "week", "day" => "day", "reminders" => "reminders", _ => "month" }, cx),
+                // The main window this wide, in points: `width=900`.
+                "width" => {
+                    if let (Some(h), Ok(w)) = (self.main.window, value.parse::<f32>()) {
+                        let _ = h.update(cx, |_, window, _| {
+                            let now = window.bounds().size;
+                            window.resize(size(px(w), now.height));
+                        });
+                    }
+                }
+                "view" => self.main_show(match value { "week" => "week", "day" => "day", "reminders" => "reminders", "year" => "year", _ => "month" }, cx),
+                // The search open over the page, with these words typed.
+                "search" => {
+                    let words = value.replace('+', " ");
+                    if let Some(h) = self.main.window {
+                        cx.spawn(async move |this, cx| {
+                            let _ = h.update(cx, |_, window, cx| {
+                                let _ = this.update(cx, |m, cx| {
+                                    m.open_search(window, cx);
+                                    if let Some(input) = m.main.search_input.clone() {
+                                        input.update(cx, |s, cx| s.set_value(words.clone(), window, cx));
+                                    }
+                                    m.run_search(cx);
+                                });
+                            });
+                        })
+                        .detach();
+                    }
+                }
+                // The time zones' list, and one chosen: `zone=Asia/Tokyo`.
+                "zones" => self.show_zones(cx),
+                "zone" => self.set_zone((value != "system").then(|| value.to_string()), cx),
+                // A section's card flown out beside the folded sidebar.
+                "railfly" => {
+                    self.go_section(value, cx);
+                    self.main.rail_fly = true;
+                }
                 "goto" => {
                     let parts: Vec<i32> = value.split('-').filter_map(|p| p.parse().ok()).collect();
                     if let [y, m, d] = parts[..] {
@@ -1185,7 +1381,11 @@ impl Toki {
                     }
                 }
                 "mainstep" => self.main_step(value.parse().unwrap_or(1), cx),
-                "panel" => self.toggle_panel(cx),
+                // The weather card at the panel's head opened.
+                "weatheropen" => {
+                    self.main.weather_open = true;
+                    cx.notify();
+                }
                 // Something new from the main window, as its button makes it.
                 "mainnew" => self.main_new(value == "reminder", None, cx),
                 "sidebar" => self.toggle_sidebar(cx),
@@ -1262,7 +1462,7 @@ impl Toki {
                 }
                 // The editor's fields as a person fills them: `type=Lunch`
                 // names it, `save` writes it.
-                "type" | "save" | "cancel" | "allday" | "place" | "starts" | "ends" | "repeat" | "alert" | "days" | "focus" | "address" | "person" | "color" | "view-only" | "public" | "away" => {
+                "type" | "save" | "cancel" | "kind" | "draft" | "allday" | "place" | "link" | "starts" | "ends" | "repeat" | "alert" | "alertmore" | "alert1" | "alert2" | "evzone" | "zonelist" | "floating" | "days" | "focus" | "address" | "person" | "color" | "view-only" | "public" | "away" => {
                     if let Some(d) = &self.detail {
                         d.probe(name, value, cx);
                     }
@@ -1271,7 +1471,7 @@ impl Toki {
                 "rows" => {
                     for e in toki_core::agenda::on_day(&self.events, &self.reminders, self.chosen) {
                         match e {
-                            toki_core::agenda::Item::Event(e) => eprintln!("toki: event {:?} {}–{} all day {} at {:?} repeats {:?} alert {:?}", e.title, crate::sys::time_text(e.from.minute), crate::sys::time_text(e.to.minute), e.all_day, e.location, e.repeats, e.alert),
+                            toki_core::agenda::Item::Event(e) => eprintln!("toki: event {:?} {}–{} all day {} at {:?} repeats {:?} alerts {:?}", e.title, crate::sys::time_text(e.from.minute), crate::sys::time_text(e.to.minute), e.all_day, e.location, e.repeats, e.alerts),
                             toki_core::agenda::Item::Reminder(r) => eprintln!("toki: reminder {:?} due {:?} done {} priority {}", r.title, r.due, r.done, r.priority),
                         }
                     }
@@ -1317,6 +1517,10 @@ impl Toki {
                 "avatar" if value.is_empty() => self.use_avatar(None, cx),
                 "avatar" => self.use_avatar(Some(std::path::PathBuf::from(value)), cx),
                 "pin" => self.pinned = true,
+                // A move to another desktop, as the system tells it.
+                "moved" => self.desktop_moved(cx),
+                // The system's notice of a new day, posted here as it posts it.
+                "newday" => crate::sys::tell_day_changed(),
                 // A newer version waits: the gear's and About's dots, its
                 // button and the link to its notes.
                 "updatefound" => self.update.found = Some("9.9.9".into()),

@@ -27,14 +27,23 @@ pub enum Entry {
     /// its icon is a picture in its own colors (a flag) rather than an
     /// icon in the ink.
     Choice { id: SharedString, icon: &'static str, label: SharedString, picture: bool, chosen: bool },
+    /// A choice that cannot be taken back (a delete): its icon and its
+    /// words in the danger's red, as Emaki's menus have it.
+    Danger { id: SharedString, icon: &'static str, label: SharedString },
     /// A choice marked by a dot in its own color (a calendar) where the
     /// others have an icon.
     Dot { id: SharedString, color: Hsla, label: SharedString, chosen: bool },
+    /// A choice led by a short word in a column of its own (a zone's
+    /// offset), its words, and after them a quieter note.
+    Lead { id: SharedString, lead: SharedString, label: SharedString, note: SharedString, chosen: bool },
     /// A row of colors to choose from, each answered by its id, the one
     /// chosen ringed.
     Swatches { colors: Vec<(SharedString, Hsla)>, chosen: Option<usize> },
     /// The line between two groups.
     Rule,
+    /// The name over a group (a calendar's account), quieter than a
+    /// choice and not one.
+    Head(SharedString),
 }
 
 #[derive(Clone)]
@@ -45,10 +54,29 @@ pub struct Menu {
     /// Its least width, where it drops from a control: as wide as the
     /// control, or its rows' where they are wider.
     pub least: Option<Pixels>,
+    /// Its foot at `at`, rising from what opened it at the sidebar's foot.
+    pub above: bool,
     pub entries: Vec<Entry>,
     /// When it was first drawn: its coming is drawn off this, from the
     /// frame it first shows, as an animation's would be.
     pub born: std::cell::Cell<Option<Instant>>,
+    /// How tall it may stand, a long list scrolling in it then (the time
+    /// zones); its scroller is named to the window's wheel router.
+    pub most: Option<Pixels>,
+    /// With `most`, what stands before the first rule stays at the top
+    /// and the rest scrolls under it (the zone in use over the zones).
+    pub pinned: bool,
+    pub scroll: ScrollHandle,
+}
+
+/// How tall a menu of these lines stands, its room round them included.
+pub fn height_of(entries: &[Entry]) -> f32 {
+    10. + entries.iter().map(|e| match e {
+        Entry::Rule => 9.,
+        Entry::Head(_) => 24.,
+        Entry::Lead { .. } => 32.,
+        _ => 28.,
+    }).sum::<f32>()
 }
 
 /// A view's menu: the one open, and the one going out.
@@ -62,7 +90,7 @@ impl Menus {
     pub fn show(&mut self, what: &'static str, at: Point<Pixels>, entries: Vec<Entry>) {
         // Its rows are dark, whatever lit in the last one.
         crate::widgets::forget_hovers("menu-");
-        self.open = Some(Menu { what, at, least: None, entries, born: Default::default() });
+        self.open = Some(Menu { what, at, least: None, above: false, entries, born: Default::default(), most: None, pinned: false, scroll: ScrollHandle::new() });
     }
 
     /// The same, dropped from under a control that stands at `under`
@@ -76,6 +104,16 @@ impl Menus {
         }
     }
 
+    /// The same, rising from over a control that stands at `over`: its
+    /// foot a little over the control's top, as wide as the control.
+    pub fn show_over(&mut self, what: &'static str, over: Bounds<Pixels>, entries: Vec<Entry>) {
+        self.show(what, point(over.origin.x, over.origin.y - px(6.)), entries);
+        if let Some(m) = self.open.as_mut() {
+            m.least = Some(over.size.width);
+            m.above = true;
+        }
+    }
+
     /// Put the open menu away, keeping it for its going.
     pub fn close<V: 'static>(&mut self, cx: &mut Context<V>) {
         if let Some(m) = self.open.take() {
@@ -86,6 +124,14 @@ impl Menus {
             })
             .detach();
         }
+    }
+
+    /// The one menu a window would draw: the open one, else the one still
+    /// going out. A window asks this, never `open` and `gone` apart: the
+    /// one gone is kept long after it went, and asked apart, a window whose
+    /// menu had once closed drew every later menu, another window's too.
+    pub fn drawn(&self) -> Option<&Menu> {
+        self.open.as_ref().or_else(|| self.gone.as_ref().filter(|(_, at)| at.elapsed() < MENU_OUT).map(|(m, _)| m))
     }
 
     /// What to draw over the view: the open menu, or the one going out.
@@ -106,6 +152,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
     let what = m.what;
     let rows = m.entries.iter().map(|e| match e.clone() {
         Entry::Rule => div().h(px(1.)).mx(px(8.)).my(px(4.)).bg(theme.border).into_any_element(),
+        Entry::Head(name) => div().h(px(24.)).px(px(10.)).pt(px(5.)).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).truncate().child(name).into_any_element(),
         Entry::Swatches { colors, chosen } => h_flex()
             .h(px(30.))
             .px(px(10.))
@@ -138,11 +185,20 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                     })
             }))
             .into_any_element(),
-        Entry::Choice { .. } | Entry::Dot { .. } => {
+        Entry::Choice { .. } | Entry::Dot { .. } | Entry::Lead { .. } | Entry::Danger { .. } => {
+            let mut note: Option<SharedString> = None;
+            let danger = matches!(e, Entry::Danger { .. });
+            // A led line (a zone) is a size larger, its lead and note too.
+            let led = matches!(e, Entry::Lead { .. });
             let (id, mark, label, chosen) = match e.clone() {
+                Entry::Lead { id, lead, label, note: n, chosen } => {
+                    note = Some(n).filter(|n| !n.is_empty());
+                    (id, div().w(px(90.)).flex_shrink_0().text_size(px(14.)).text_color(theme.muted_foreground).child(lead).into_any_element(), label, chosen)
+                }
                 Entry::Choice { id, icon, label, picture, chosen } => (id, if picture { img(icon).w(px(17.)).h(px(12.)).flex_shrink_0().into_any_element() } else { Icon::default().path(icon).with_size(px(15.)).text_color(theme.muted_foreground).into_any_element() }, label, chosen),
                 Entry::Dot { id, color, label, chosen } => (id, div().w(px(15.)).flex().justify_center().child(div().size(px(9.)).rounded_full().bg(color)).into_any_element(), label, chosen),
-                Entry::Rule | Entry::Swatches { .. } => unreachable!(),
+                Entry::Danger { id, icon, label } => (id, Icon::default().path(icon).with_size(px(15.)).text_color(theme.danger).into_any_element(), label, false),
+                Entry::Rule | Entry::Head(_) | Entry::Swatches { .. } => unreachable!(),
             };
             let pick = pick.clone();
             let id2 = id.clone();
@@ -150,20 +206,21 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
             h_flex()
                 .id(ElementId::Name(format!("menu-{what}-{id}").into()))
                 .relative()
-                .h(px(28.))
+                .h(px(if led { 32. } else { 28. }))
                 .px(px(10.))
                 .gap(px(9.))
                 .items_center()
                 .rounded(px(6.))
-                .text_size(px(13.))
-                .text_color(theme.popover_foreground)
+                .text_size(px(if led { 14.5 } else { 13. }))
+                .text_color(if danger { theme.danger } else { theme.popover_foreground })
                 .cursor_pointer()
                 // In the dark appearance the palette's hover is a shade off
-                // the card and cannot be seen: a wash of the ink is.
-                .bg(theme.foreground.opacity(0.07 * crate::widgets::lit(&hover).0))
+                // the card and cannot be seen: a wash of the ink is, of the
+                // red under a delete.
+                .bg(if danger { theme.danger.opacity(0.1) } else { theme.foreground.opacity(0.07) }.opacity(crate::widgets::lit(&hover).0))
                 .when(going.is_none(), |d| d.child(crate::widgets::hover_layer(hover)))
                 .child(mark)
-                .child(div().flex_1().whitespace_nowrap().child(label))
+                .child(h_flex().flex_1().gap(px(8.)).items_baseline().whitespace_nowrap().child(label).children(note.map(|n| div().text_size(px(13.)).text_color(theme.muted_foreground).child(n))))
                 .when(chosen, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(14.)).text_color(theme.primary)))
                 .when(going.is_none(), |d| {
                     d.on_click(cx.listener(move |this, _, window, cx| {
@@ -174,8 +231,23 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                 .into_any_element()
         }
     });
-    let body = v_flex().min_w(m.least.unwrap_or(px(160.)).max(px(160.))).p(px(5.)).children(rows);
-    float(body, m.at, &m.born, going, close, cx)
+    // As wide as the control it rises from, or a menu's least.
+    let body = v_flex().map(|d| match (m.above, m.least) {
+        (true, Some(w)) => d.w(w),
+        (_, least) => d.min_w(least.unwrap_or(px(160.)).max(px(160.))),
+    });
+    let body = match m.most {
+        // What stands before the first rule stays at the top (the zone in
+        // use), and the rest scrolls under it.
+        Some(most) => {
+            let mut rows: Vec<AnyElement> = rows.collect();
+            let head_n = if m.pinned { m.entries.iter().position(|e| matches!(e, Entry::Rule)).map_or(0, |r| r + 1) } else { 0 };
+            let rest = rows.split_off(head_n.min(rows.len()));
+            body.child(v_flex().px(px(5.)).when(head_n > 0, |d| d.pt(px(5.))).children(rows)).child(div().relative().child(v_flex().id("menu-rows").max_h(most).overflow_y_scroll().track_scroll(&m.scroll).px(px(5.)).pb(px(5.)).when(head_n == 0, |d| d.pt(px(5.))).children(rest.into_iter().map(|r| div().flex_shrink_0().child(r)))).child(div().absolute().inset_0().child(gpui_component::scroll::Scrollbar::vertical(&m.scroll).mode(gpui_component::scroll::ScrollbarMode::Always))))
+        }
+        None => body.p(px(5.)).children(rows),
+    };
+    float(body, m.at, m.above, &m.born, going, close, cx)
 }
 
 /// A small card over the window at `at`, kept inside it, on a clear sheet
@@ -183,7 +255,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
 /// editor's days). It comes in from its first draw (`born`) and goes over
 /// `going`, taking no press then.
 #[allow(clippy::type_complexity)]
-pub fn float<V: 'static>(body: Div, at: Point<Pixels>, born: &std::cell::Cell<Option<Instant>>, going: Option<Duration>, close: std::rc::Rc<dyn Fn(&mut V, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
+pub fn float<V: 'static>(body: Div, at: Point<Pixels>, above: bool, born: &std::cell::Cell<Option<Instant>>, going: Option<Duration>, close: std::rc::Rc<dyn Fn(&mut V, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
     let theme = cx.theme().clone();
     // Both ways drawn off the menu's own clock on the card, never in an
     // animation's box with an id, which would give every row a new id as
@@ -198,7 +270,7 @@ pub fn float<V: 'static>(body: Div, at: Point<Pixels>, born: &std::cell::Cell<Op
                 now
             });
             let run = (born.elapsed().as_secs_f32() / MENU_IN.as_secs_f32()).min(1.);
-            (run, -4. * (1. - ease_out_quint()(run)), run < 1.)
+            (run, if above { 4. } else { -4. } * (1. - ease_out_quint()(run)), run < 1.)
         }
         Some(gone) => {
             let left = 1. - (gone.as_secs_f32() / MENU_OUT.as_secs_f32()).min(1.);
@@ -233,6 +305,6 @@ pub fn float<V: 'static>(body: Div, at: Point<Pixels>, born: &std::cell::Cell<Op
         .inset_0()
         .child(sheet)
         // Kept inside the window, so the room at its right is the room at its left.
-        .child(anchored().position(at).snap_to_window_with_margin(px(8.)).child(body))
+        .child(anchored().position(at).when(above, |a| a.anchor(gpui::Anchor::BottomLeft)).snap_to_window_with_margin(px(8.)).child(body))
         .into_any_element()
 }

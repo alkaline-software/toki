@@ -17,6 +17,33 @@
     "de": "1 Stunde vorher",
     "es": "1 hora antes"
   },
+  "1 week before": {
+    "zh-Hans": "1 周前",
+    "zh-Hant": "1 週前",
+    "ja": "1 週間前",
+    "ko": "1주 전",
+    "fr": "1 semaine avant",
+    "de": "1 Woche vorher",
+    "es": "1 semana antes"
+  },
+  "1 week before at {time}": {
+    "zh-Hans": "1 周前 {time}",
+    "zh-Hant": "1 週前 {time}",
+    "ja": "1 週間前 {time}",
+    "ko": "1주 전 {time}",
+    "fr": "1 semaine avant à {time}",
+    "de": "1 Woche vorher um {time}",
+    "es": "1 semana antes a las {time}"
+  },
+  "10-year average": {
+    "zh-Hans": "近十年平均",
+    "zh-Hant": "近十年平均",
+    "ja": "過去10年の平均",
+    "ko": "10년 평균",
+    "fr": "Moyenne sur 10 ans",
+    "de": "10-Jahres-Mittel",
+    "es": "Media de 10 años"
+  },
   "About": {
     "zh-Hans": "关于",
     "zh-Hant": "關於",
@@ -44,6 +71,15 @@
     "de": "Akzentfarbe",
     "es": "Color de acentuación"
   },
+  "Accepted": {
+    "zh-Hans": "已接受",
+    "zh-Hant": "已接受",
+    "ja": "出席",
+    "ko": "수락함",
+    "fr": "Acceptée",
+    "de": "Zugesagt",
+    "es": "Aceptada"
+  },
   "Account": {
     "zh-Hans": "账户",
     "zh-Hant": "帳號",
@@ -53,9 +89,18 @@
     "de": "Account",
     "es": "Cuenta"
   },
+  "Add a link": {
+    "zh-Hans": "添加链接",
+    "zh-Hant": "加入連結",
+    "ja": "リンクを追加",
+    "ko": "링크 추가",
+    "fr": "Ajouter un lien",
+    "de": "Link hinzufügen",
+    "es": "Añadir un enlace"
+  },
   "Add a person by email": {
-    "zh-Hans": "按电子邮件添加人员",
-    "zh-Hant": "以電子郵件加入成員",
+    "zh-Hans": "通过邮箱邀请",
+    "zh-Hant": "透過電子郵件邀請",
     "ja": "メールで人を追加",
     "ko": "이메일로 사람 추가",
     "fr": "Ajouter une personne par e-mail",
@@ -70,6 +115,15 @@
     "fr": "Ajouter un lieu",
     "de": "Ort hinzufügen",
     "es": "Añadir lugar"
+  },
+  "Add Alert": {
+    "zh-Hans": "添加提醒",
+    "zh-Hant": "新增提醒",
+    "ja": "通知を追加",
+    "ko": "알림 추가",
+    "fr": "Ajouter une alerte",
+    "de": "Hinweis hinzufügen",
+    "es": "Añadir aviso"
   },
   "Add notes": {
     "zh-Hans": "添加备注",
@@ -117,8 +171,8 @@
     "es": "Todo el día"
   },
   "All Future Events": {
-    "zh-Hans": "以后所有",
-    "zh-Hant": "以後所有",
+    "zh-Hans": "此后所有",
+    "zh-Hant": "此後所有",
     "ja": "以降すべて",
     "ko": "이후 모두",
     "fr": "Tous les suivants",
@@ -161,9 +215,18 @@
     "de": "Erscheinungsbild",
     "es": "Apariencia"
   },
+  "At": {
+    "zh-Hans": "时间",
+    "zh-Hant": "時間",
+    "ja": "時刻",
+    "ko": "시각",
+    "fr": "À",
+    "de": "Um",
+    "es": "A las"
+  },
   "At the time": {
-    "zh-Hans": "日程开始时",
-    "zh-Hant": "行程開始時",
+    "zh-Hans": "开始时",
+    "zh-Hant": "開始時",
     "ja": "開始時刻",
     "ko": "일정 시작 시",
     "fr": "À l’heure",
@@ -188,6 +251,24 @@
     "de": "Fenster automatisch ausblenden (⌘⇧P)",
     "es": "Ocultar la ventana automáticamente (⌘⇧P)"
   },
+  "before": {
+    "zh-Hans": "前",
+    "zh-Hant": "前",
+    "ja": "前",
+    "ko": "전",
+    "fr": "avant",
+    "de": "vorher",
+    "es": "antes"
+  },
+  "Busy": {
+    "zh-Hans": "忙碌",
+    "zh-Hant": "忙碌",
+    "ja": "予定あり",
+    "ko": "바쁨",
+    "fr": "Occupé",
+    "de": "Belegt",
+    "es": "Ocupado"
+  },
   "Cancel": {
     "zh-Hans": "取消",
     "zh-Hant": "取消",
@@ -198,13 +279,22 @@
     "es": "Cancelar"
   },
   "Changes": {
-    "zh-Hans": "修改",
-    "zh-Hant": "修改",
+    "zh-Hans": "应用于",
+    "zh-Hant": "套用於",
     "ja": "変更",
     "ko": "변경",
     "fr": "Changer",
     "de": "Ändern",
     "es": "Cambiar"
+  },
+  "Chinese lunar": {
+    "zh-Hans": "农历",
+    "zh-Hant": "農曆",
+    "ja": "中国の旧暦",
+    "ko": "음력",
+    "fr": "Lunaire chinois",
+    "de": "Chinesischer Mondkalender",
+    "es": "Lunar chino"
   },
   "Choose": {
     "zh-Hans": "选择",
@@ -305,6 +395,15 @@
     "de": "Löschen",
     "es": "Borrar"
   },
+  "Clear sky": {
+    "zh-Hans": "晴",
+    "zh-Hant": "晴",
+    "ja": "快晴",
+    "ko": "맑음",
+    "fr": "Ciel dégagé",
+    "de": "Klar",
+    "es": "Despejado"
+  },
   "Close Window": {
     "zh-Hans": "关闭窗口",
     "zh-Hant": "關閉視窗",
@@ -314,9 +413,27 @@
     "de": "Fenster schließen",
     "es": "Cerrar ventana"
   },
+  "Cloudy": {
+    "zh-Hans": "阴",
+    "zh-Hant": "陰",
+    "ja": "曇り",
+    "ko": "흐림",
+    "fr": "Nuageux",
+    "de": "Bewölkt",
+    "es": "Nublado"
+  },
+  "Coptic": {
+    "zh-Hans": "科普特历",
+    "zh-Hant": "科普特曆",
+    "ja": "コプト暦",
+    "ko": "콥트력",
+    "fr": "Copte",
+    "de": "Koptisch",
+    "es": "Copto"
+  },
   "Copy": {
-    "zh-Hans": "拷贝",
-    "zh-Hant": "拷貝",
+    "zh-Hans": "复制",
+    "zh-Hant": "複製",
     "ja": "コピー",
     "ko": "복사",
     "fr": "Copier",
@@ -324,8 +441,8 @@
     "es": "Copiar"
   },
   "Copy Date": {
-    "zh-Hans": "拷贝日期",
-    "zh-Hant": "拷貝日期",
+    "zh-Hans": "复制日期",
+    "zh-Hant": "複製日期",
     "ja": "日付をコピー",
     "ko": "날짜 복사",
     "fr": "Copier la date",
@@ -333,8 +450,8 @@
     "es": "Copiar fecha"
   },
   "Copy URL to Clipboard": {
-    "zh-Hans": "将 URL 拷贝到剪贴板",
-    "zh-Hant": "將 URL 拷貝到剪貼板",
+    "zh-Hans": "复制链接",
+    "zh-Hant": "複製連結",
     "ja": "URL をクリップボードにコピー",
     "ko": "URL을 클립보드에 복사",
     "fr": "Copier l’URL dans le presse-papiers",
@@ -349,6 +466,24 @@
     "fr": "Impossible de joindre GitHub.",
     "de": "GitHub ist nicht erreichbar.",
     "es": "No se pudo conectar con GitHub."
+  },
+  "Couldn't get the forecast.": {
+    "zh-Hans": "暂时取不到天气预报。",
+    "zh-Hant": "暫時取不到天氣預報。",
+    "ja": "天気予報を取得できませんでした。",
+    "ko": "일기 예보를 가져오지 못했습니다.",
+    "fr": "Impossible d'obtenir les prévisions.",
+    "de": "Die Vorhersage konnte nicht geladen werden.",
+    "es": "No se pudo obtener el pronóstico."
+  },
+  "Couldn't get this day's weather.": {
+    "zh-Hans": "暂时取不到这一天的天气。",
+    "zh-Hant": "暫時取不到這一天的天氣。",
+    "ja": "この日の天気を取得できませんでした。",
+    "ko": "이날의 날씨를 가져오지 못했습니다.",
+    "fr": "Impossible d'obtenir la météo de ce jour.",
+    "de": "Das Wetter dieses Tages konnte nicht geladen werden.",
+    "es": "No se pudo obtener el tiempo de este día."
   },
   "Create": {
     "zh-Hans": "创建",
@@ -376,6 +511,15 @@
     "fr": "Couleur personnalisée…",
     "de": "Eigene Farbe …",
     "es": "Color personalizado…"
+  },
+  "Custom…": {
+    "zh-Hans": "自定义…",
+    "zh-Hant": "自訂…",
+    "ja": "カスタム…",
+    "ko": "사용자 지정…",
+    "fr": "Personnaliser…",
+    "de": "Eigene…",
+    "es": "Personalizar…"
   },
   "Daily": {
     "zh-Hans": "每天",
@@ -422,23 +566,14 @@
     "de": "Tages- und Wochenansicht",
     "es": "Vistas de día y semana"
   },
-  "Day panel": {
-    "zh-Hans": "当日面板",
-    "zh-Hant": "當日面板",
-    "ja": "その日のパネル",
-    "ko": "하루 패널",
-    "fr": "Panneau du jour",
-    "de": "Tagesbereich",
-    "es": "Panel del día"
-  },
-  "Day panel (⌥⌘I)": {
-    "zh-Hans": "当日面板 (⌥⌘I)",
-    "zh-Hant": "當日面板 (⌥⌘I)",
-    "ja": "その日のパネル (⌥⌘I)",
-    "ko": "하루 패널 (⌥⌘I)",
-    "fr": "Panneau du jour (⌥⌘I)",
-    "de": "Tagesbereich (⌥⌘I)",
-    "es": "Panel del día (⌥⌘I)"
+  "Days": {
+    "zh-Hans": "天",
+    "zh-Hant": "天",
+    "ja": "日",
+    "ko": "일",
+    "fr": "jours",
+    "de": "Tage",
+    "es": "días"
   },
   "Declined": {
     "zh-Hans": "已拒绝",
@@ -459,10 +594,19 @@
     "es": "Eliminar"
   },
   "Delete All Future Events": {
-    "zh-Hans": "删除以后所有日程",
-    "zh-Hant": "刪除以後所有行程",
+    "zh-Hans": "删除此后所有日程",
+    "zh-Hant": "刪除此後所有行程",
     "ja": "以降の予定をすべて削除",
     "ko": "이후 일정 모두 삭제",
+    "fr": "Supprimer tous les suivants",
+    "de": "Alle zukünftigen löschen",
+    "es": "Eliminar todos los futuros"
+  },
+  "Delete All Future Reminders": {
+    "zh-Hans": "删除此后所有待办",
+    "zh-Hant": "刪除此後所有待辦",
+    "ja": "以降のリマインダーをすべて削除",
+    "ko": "이후 미리 알림 모두 삭제",
     "fr": "Supprimer tous les suivants",
     "de": "Alle zukünftigen löschen",
     "es": "Eliminar todos los futuros"
@@ -477,8 +621,8 @@
     "es": "Eliminar evento"
   },
   "Delete Reminder": {
-    "zh-Hans": "删除提醒事项",
-    "zh-Hant": "刪除提醒事項",
+    "zh-Hans": "删除待办",
+    "zh-Hant": "刪除待辦",
     "ja": "リマインダーを削除",
     "ko": "미리 알림 삭제",
     "fr": "Supprimer le rappel",
@@ -486,13 +630,22 @@
     "es": "Eliminar recordatorio"
   },
   "Delete This Event": {
-    "zh-Hans": "只删除这个日程",
-    "zh-Hant": "只刪除這個行程",
+    "zh-Hans": "仅删除这一次",
+    "zh-Hant": "僅刪除這一次",
     "ja": "この予定のみ削除",
     "ko": "이 일정만 삭제",
     "fr": "Supprimer cet événement",
     "de": "Nur dieses Ereignis löschen",
     "es": "Eliminar este evento"
+  },
+  "Delete This Reminder": {
+    "zh-Hans": "仅删除这一次",
+    "zh-Hant": "僅刪除這一次",
+    "ja": "このリマインダーのみ削除",
+    "ko": "이 미리 알림만 삭제",
+    "fr": "Supprimer ce rappel",
+    "de": "Nur diese Erinnerung löschen",
+    "es": "Eliminar este recordatorio"
   },
   "Delete “{name}”? Its events go with it, and this cannot be undone.": {
     "zh-Hans": "删除“{name}”？其中的日程会一并删除，且无法撤销。",
@@ -504,8 +657,8 @@
     "es": "¿Eliminar «{name}»? Sus eventos se eliminan con él y no se puede deshacer."
   },
   "Delete “{name}”? Its reminders go with it, and this cannot be undone.": {
-    "zh-Hans": "删除“{name}”？其中的提醒会一并删除，且无法撤销。",
-    "zh-Hant": "刪除「{name}」？其中的提醒會一併刪除，且無法還原。",
+    "zh-Hans": "删除“{name}”？其中的待办会一并删除，且无法撤销。",
+    "zh-Hant": "刪除「{name}」？其中的待辦會一併刪除，且無法還原。",
     "ja": "「{name}」を削除しますか？ リマインダーも一緒に削除され、取り消せません。",
     "ko": "'{name}'을(를) 삭제하겠습니까? 미리 알림도 함께 삭제되며 실행 취소할 수 없습니다.",
     "fr": "Supprimer « {name} » ? Ses rappels seront supprimés avec elle, sans retour possible.",
@@ -513,8 +666,8 @@
     "es": "¿Eliminar «{name}»? Sus recordatorios se eliminan con ella y no se puede deshacer."
   },
   "Deleted. ⌘Z brings it back.": {
-    "zh-Hans": "已删除。⌘Z 可以恢复。",
-    "zh-Hant": "已刪除。⌘Z 可以復原。",
+    "zh-Hans": "已删除，按 ⌘Z 撤销。",
+    "zh-Hant": "已刪除，按 ⌘Z 還原。",
     "ja": "削除しました。⌘Z で元に戻せます。",
     "ko": "삭제했습니다. ⌘Z로 되돌릴 수 있습니다.",
     "fr": "Supprimé. ⌘Z le rétablit.",
@@ -593,15 +746,6 @@
     "de": "Bearbeiten",
     "es": "Editar"
   },
-  "Ends": {
-    "zh-Hans": "结束",
-    "zh-Hant": "結束",
-    "ja": "終了",
-    "ko": "종료",
-    "fr": "Fin",
-    "de": "Ende",
-    "es": "Fin"
-  },
   "English font": {
     "zh-Hans": "英文字体",
     "zh-Hant": "英文字體",
@@ -610,6 +754,42 @@
     "fr": "Police latine",
     "de": "Lateinische Schrift",
     "es": "Fuente latina"
+  },
+  "Ethiopian": {
+    "zh-Hans": "埃塞俄比亚历",
+    "zh-Hant": "衣索比亞曆",
+    "ja": "エチオピア暦",
+    "ko": "에티오피아력",
+    "fr": "Éthiopien",
+    "de": "Äthiopisch",
+    "es": "Etíope"
+  },
+  "Event": {
+    "zh-Hans": "日程",
+    "zh-Hant": "行程",
+    "ja": "予定",
+    "ko": "일정",
+    "fr": "Événement",
+    "de": "Ereignis",
+    "es": "Evento"
+  },
+  "Events": {
+    "zh-Hans": "日程",
+    "zh-Hant": "行程",
+    "ja": "予定",
+    "ko": "일정",
+    "fr": "Événements",
+    "de": "Termine",
+    "es": "Eventos"
+  },
+  "Events by month": {
+    "zh-Hans": "每月日程",
+    "zh-Hant": "每月行程",
+    "ja": "月ごとの予定",
+    "ko": "월별 일정",
+    "fr": "Événements par mois",
+    "de": "Termine pro Monat",
+    "es": "Eventos por mes"
   },
   "Every {n} days": {
     "zh-Hans": "每{n}天",
@@ -647,6 +827,24 @@
     "de": "Alle {n} Jahre",
     "es": "Cada {n} años"
   },
+  "Feels like": {
+    "zh-Hans": "体感",
+    "zh-Hant": "體感",
+    "ja": "体感",
+    "ko": "체감",
+    "fr": "Ressenti",
+    "de": "Gefühlt",
+    "es": "Sensación"
+  },
+  "Festivals": {
+    "zh-Hans": "节日节气",
+    "zh-Hant": "節日節氣",
+    "ja": "祝日と節気",
+    "ko": "기념일과 절기",
+    "fr": "Fêtes",
+    "de": "Feiertage",
+    "es": "Festividades"
+  },
   "File": {
     "zh-Hans": "文件",
     "zh-Hant": "檔案",
@@ -656,6 +854,24 @@
     "de": "Ablage",
     "es": "Archivo"
   },
+  "Floating": {
+    "zh-Hans": "浮动",
+    "zh-Hant": "浮動",
+    "ja": "フローティング",
+    "ko": "유동",
+    "fr": "Flottant",
+    "de": "Gleitend",
+    "es": "Flotante"
+  },
+  "Fog": {
+    "zh-Hans": "雾",
+    "zh-Hant": "霧",
+    "ja": "霧",
+    "ko": "안개",
+    "fr": "Brouillard",
+    "de": "Nebel",
+    "es": "Niebla"
+  },
   "Font": {
     "zh-Hans": "字体",
     "zh-Hant": "字體",
@@ -664,6 +880,24 @@
     "fr": "Police",
     "de": "Schrift",
     "es": "Fuente"
+  },
+  "For the city of the calendar's time zone, from MET Norway.": {
+    "zh-Hans": "按日历所用时区的城市，数据来自挪威气象局。",
+    "zh-Hant": "按日曆所用時區的城市，資料來自挪威氣象局。",
+    "ja": "カレンダーのタイムゾーンの都市の天気。データはノルウェー気象研究所。",
+    "ko": "캘린더 시간대의 도시 날씨, 노르웨이 기상청 제공.",
+    "fr": "Pour la ville du fuseau horaire du calendrier, d’après MET Norway.",
+    "de": "Für die Stadt der Zeitzone des Kalenders, von MET Norway.",
+    "es": "Para la ciudad de la zona horaria del calendario, de MET Norway."
+  },
+  "Free {time}": {
+    "zh-Hans": "空闲 {time}",
+    "zh-Hant": "空閒 {time}",
+    "ja": "空き {time}",
+    "ko": "여유 {time}",
+    "fr": "Libre {time}",
+    "de": "Frei {time}",
+    "es": "Libre {time}"
   },
   "Frosted glass": {
     "zh-Hans": "磨砂玻璃",
@@ -684,8 +918,8 @@
     "es": "General"
   },
   "Get Info": {
-    "zh-Hans": "显示简介",
-    "zh-Hant": "顯示資訊",
+    "zh-Hans": "查看详情",
+    "zh-Hant": "檢視詳細資訊",
     "ja": "情報を見る",
     "ko": "정보 가져오기",
     "fr": "Lire les informations",
@@ -700,6 +934,33 @@
     "fr": "Aller à aujourd’hui",
     "de": "Zu heute",
     "es": "Ir a hoy"
+  },
+  "H {high} L {low}": {
+    "zh-Hans": "最高 {high} 最低 {low}",
+    "zh-Hant": "最高 {high} 最低 {low}",
+    "ja": "最高 {high} 最低 {low}",
+    "ko": "최고 {high} 최저 {low}",
+    "fr": "Max. {high} Min. {low}",
+    "de": "H {high} T {low}",
+    "es": "Máx. {high} Mín. {low}"
+  },
+  "Heavy rain": {
+    "zh-Hans": "大雨",
+    "zh-Hant": "大雨",
+    "ja": "大雨",
+    "ko": "폭우",
+    "fr": "Forte pluie",
+    "de": "Starker Regen",
+    "es": "Lluvia intensa"
+  },
+  "Hebrew": {
+    "zh-Hans": "希伯来历",
+    "zh-Hant": "希伯來曆",
+    "ja": "ヘブライ暦",
+    "ko": "히브리력",
+    "fr": "Hébraïque",
+    "de": "Hebräisch",
+    "es": "Hebreo"
   },
   "Hide Others": {
     "zh-Hans": "隐藏其他",
@@ -737,9 +998,36 @@
     "de": "Hoch",
     "es": "Alta"
   },
+  "Hours": {
+    "zh-Hans": "小时",
+    "zh-Hant": "小時",
+    "ja": "時間",
+    "ko": "시간",
+    "fr": "heures",
+    "de": "Stunden",
+    "es": "horas"
+  },
+  "Humidity": {
+    "zh-Hans": "湿度",
+    "zh-Hant": "濕度",
+    "ja": "湿度",
+    "ko": "습도",
+    "fr": "Humidité",
+    "de": "Luftfeuchtigkeit",
+    "es": "Humedad"
+  },
+  "Indian national": {
+    "zh-Hans": "印度国定历",
+    "zh-Hant": "印度國定曆",
+    "ja": "インド国定暦",
+    "ko": "인도 국가력",
+    "fr": "National indien",
+    "de": "Indischer Nationalkalender",
+    "es": "Nacional indio"
+  },
   "Installing… Toki restarts by itself.": {
-    "zh-Hans": "正在安装… Toki 会自动重新启动。",
-    "zh-Hant": "正在安裝… Toki 會自動重新啟動。",
+    "zh-Hans": "正在安装… 完成后 Toki 将自动重启。",
+    "zh-Hant": "正在安裝… 完成後 Toki 將自動重新啟動。",
     "ja": "インストール中… Toki は自動で再起動します。",
     "ko": "설치 중… Toki가 자동으로 다시 시작됩니다.",
     "fr": "Installation… Toki redémarre tout seul.",
@@ -755,14 +1043,32 @@
     "de": "Eingeladen",
     "es": "Invitado"
   },
+  "Islamic (Hijri)": {
+    "zh-Hans": "伊斯兰历",
+    "zh-Hant": "伊斯蘭曆",
+    "ja": "イスラム暦",
+    "ko": "이슬람력",
+    "fr": "Islamique (hégirien)",
+    "de": "Islamisch (Hidschra)",
+    "es": "Islámico (Hégira)"
+  },
   "It could not be written: {why}": {
-    "zh-Hans": "无法写入：{why}",
-    "zh-Hant": "無法寫入：{why}",
+    "zh-Hans": "保存失败：{why}",
+    "zh-Hant": "儲存失敗：{why}",
     "ja": "書き込めませんでした：{why}",
     "ko": "기록할 수 없습니다: {why}",
     "fr": "Écriture impossible : {why}",
     "de": "Konnte nicht geschrieben werden: {why}",
     "es": "No se pudo guardar: {why}"
+  },
+  "Its dates under the days; the Chinese with its solar terms and festivals.": {
+    "zh-Hans": "在日期下显示它的日子；农历另有节气和节日。",
+    "zh-Hant": "在日期下顯示它的日子；農曆另有節氣和節日。",
+    "ja": "日付の下にその暦の日を表示。中国の旧暦は二十四節気と祝日も。",
+    "ko": "날짜 아래에 그 달력의 날짜를 표시합니다. 음력은 절기와 명절도 함께.",
+    "fr": "Ses dates sous les jours ; le chinois avec ses termes solaires et ses fêtes.",
+    "de": "Seine Daten unter den Tagen; der chinesische mit Sonnenperioden und Festen.",
+    "es": "Sus fechas bajo los días; el chino con sus términos solares y fiestas."
   },
   "Jade": {
     "zh-Hans": "翡翠",
@@ -772,6 +1078,15 @@
     "fr": "Jade",
     "de": "Jade",
     "es": "Jade"
+  },
+  "Join": {
+    "zh-Hans": "加入",
+    "zh-Hant": "加入",
+    "ja": "参加",
+    "ko": "참가",
+    "fr": "Rejoindre",
+    "de": "Beitreten",
+    "es": "Unirse"
   },
   "Later": {
     "zh-Hans": "以后",
@@ -791,18 +1106,27 @@
     "de": "Hell",
     "es": "Claro"
   },
-  "List": {
-    "zh-Hans": "列表",
-    "zh-Hant": "列表",
-    "ja": "リスト",
-    "ko": "목록",
-    "fr": "Liste",
-    "de": "Liste",
-    "es": "Lista"
+  "Light rain": {
+    "zh-Hans": "小雨",
+    "zh-Hant": "小雨",
+    "ja": "小雨",
+    "ko": "약한 비",
+    "fr": "Pluie faible",
+    "de": "Leichter Regen",
+    "es": "Lluvia ligera"
+  },
+  "Link": {
+    "zh-Hans": "链接",
+    "zh-Hant": "連結",
+    "ja": "リンク",
+    "ko": "링크",
+    "fr": "Lien",
+    "de": "Link",
+    "es": "Enlace"
   },
   "Lists": {
-    "zh-Hans": "列表",
-    "zh-Hant": "列表",
+    "zh-Hans": "清单",
+    "zh-Hant": "清單",
     "ja": "リスト",
     "ko": "목록",
     "fr": "Listes",
@@ -817,15 +1141,6 @@
     "fr": "Basse",
     "de": "Niedrig",
     "es": "Baja"
-  },
-  "Lunar dates": {
-    "zh-Hans": "农历",
-    "zh-Hant": "農曆",
-    "ja": "旧暦",
-    "ko": "음력",
-    "fr": "Dates lunaires",
-    "de": "Monddaten",
-    "es": "Fechas lunares"
   },
   "Mark as Completed": {
     "zh-Hans": "标记为已完成",
@@ -845,6 +1160,15 @@
     "de": "Als nicht erledigt markieren",
     "es": "Marcar como no completado"
   },
+  "Maybe": {
+    "zh-Hans": "待定",
+    "zh-Hant": "未定",
+    "ja": "未定",
+    "ko": "미정",
+    "fr": "Peut-être",
+    "de": "Vielleicht",
+    "es": "Quizás"
+  },
   "Medium": {
     "zh-Hans": "中",
     "zh-Hant": "中",
@@ -854,6 +1178,24 @@
     "de": "Mittel",
     "es": "Media"
   },
+  "MET Norway": {
+    "zh-Hans": "挪威气象局",
+    "zh-Hant": "挪威氣象局",
+    "ja": "ノルウェー気象研究所",
+    "ko": "노르웨이 기상청",
+    "fr": "MET Norway",
+    "de": "MET Norway",
+    "es": "MET Norway"
+  },
+  "Metric": {
+    "zh-Hans": "公制",
+    "zh-Hant": "公制",
+    "ja": "メートル法",
+    "ko": "미터법",
+    "fr": "Métrique",
+    "de": "Metrisch",
+    "es": "Métrico"
+  },
   "Minimize": {
     "zh-Hans": "最小化",
     "zh-Hant": "縮到最小",
@@ -862,6 +1204,15 @@
     "fr": "Placer dans le Dock",
     "de": "Im Dock ablegen",
     "es": "Minimizar"
+  },
+  "Minutes": {
+    "zh-Hans": "分钟",
+    "zh-Hant": "分鐘",
+    "ja": "分",
+    "ko": "분",
+    "fr": "minutes",
+    "de": "Minuten",
+    "es": "minutos"
   },
   "Monday": {
     "zh-Hans": "星期一",
@@ -890,6 +1241,15 @@
     "de": "Monatlich",
     "es": "Mensual"
   },
+  "More…": {
+    "zh-Hans": "更多…",
+    "zh-Hant": "更多…",
+    "ja": "その他…",
+    "ko": "기타…",
+    "fr": "Autre…",
+    "de": "Andere…",
+    "es": "Otra…"
+  },
   "Moss": {
     "zh-Hans": "苔绿",
     "zh-Hant": "苔綠",
@@ -898,6 +1258,15 @@
     "fr": "Mousse",
     "de": "Moos",
     "es": "Musgo"
+  },
+  "Mostly clear": {
+    "zh-Hans": "晴间少云",
+    "zh-Hant": "晴時少雲",
+    "ja": "晴れ",
+    "ko": "대체로 맑음",
+    "fr": "Plutôt dégagé",
+    "de": "Überwiegend klar",
+    "es": "Mayormente despejado"
   },
   "Name": {
     "zh-Hans": "名字",
@@ -916,6 +1285,15 @@
     "fr": "Nom tiré de l’adresse",
     "de": "Name aus der Adresse",
     "es": "Nombre según la dirección"
+  },
+  "NASA POWER": {
+    "zh-Hans": "NASA POWER",
+    "zh-Hant": "NASA POWER",
+    "ja": "NASA POWER",
+    "ko": "NASA POWER",
+    "fr": "NASA POWER",
+    "de": "NASA POWER",
+    "es": "NASA POWER"
   },
   "Never": {
     "zh-Hans": "永不",
@@ -962,18 +1340,9 @@
     "de": "Neues Ereignis",
     "es": "Nuevo evento"
   },
-  "New Event (⌘N)": {
-    "zh-Hans": "新建日程（⌘N）",
-    "zh-Hant": "新增行程（⌘N）",
-    "ja": "新規予定（⌘N）",
-    "ko": "새로운 일정 (⌘N)",
-    "fr": "Nouvel événement (⌘N)",
-    "de": "Neues Ereignis (⌘N)",
-    "es": "Nuevo evento (⌘N)"
-  },
   "New List": {
-    "zh-Hans": "新建列表",
-    "zh-Hant": "新增列表",
+    "zh-Hans": "新建清单",
+    "zh-Hant": "新增清單",
     "ja": "新規リスト",
     "ko": "새로운 목록",
     "fr": "Nouvelle liste",
@@ -981,8 +1350,8 @@
     "es": "Nueva lista"
   },
   "New Reminder": {
-    "zh-Hans": "新建提醒",
-    "zh-Hant": "新增提醒",
+    "zh-Hans": "新建待办",
+    "zh-Hant": "新增待辦",
     "ja": "新規リマインダー",
     "ko": "새로운 미리 알림",
     "fr": "Nouveau rappel",
@@ -990,8 +1359,8 @@
     "es": "Nuevo recordatorio"
   },
   "No date": {
-    "zh-Hans": "无日期",
-    "zh-Hant": "無日期",
+    "zh-Hans": "未设日期",
+    "zh-Hant": "未設日期",
     "ja": "日付なし",
     "ko": "날짜 없음",
     "fr": "Sans date",
@@ -999,7 +1368,7 @@
     "es": "Sin fecha"
   },
   "No events": {
-    "zh-Hans": "无日程",
+    "zh-Hans": "没有日程",
     "zh-Hant": "沒有行程",
     "ja": "予定なし",
     "ko": "이벤트 없음",
@@ -1017,8 +1386,8 @@
     "es": "Ninguna fuente coincide"
   },
   "No reminders": {
-    "zh-Hans": "无提醒",
-    "zh-Hant": "無提醒",
+    "zh-Hans": "没有待办",
+    "zh-Hant": "沒有待辦",
     "ja": "リマインダーなし",
     "ko": "미리 알림 없음",
     "fr": "Aucun rappel",
@@ -1042,6 +1411,15 @@
     "fr": "Rien ce jour-là",
     "de": "Nichts an diesem Tag",
     "es": "Nada este día"
+  },
+  "Now": {
+    "zh-Hans": "现在",
+    "zh-Hant": "現在",
+    "ja": "今",
+    "ko": "지금",
+    "fr": "Maintenant",
+    "de": "Jetzt",
+    "es": "Ahora"
   },
   "Numbers and symbols": {
     "zh-Hans": "数字与符号",
@@ -1088,24 +1466,6 @@
     "de": "Einmalig",
     "es": "Una vez"
   },
-  "Open in Calendar": {
-    "zh-Hans": "在“日历”中打开",
-    "zh-Hant": "在「行事曆」中打開",
-    "ja": "“カレンダー”で開く",
-    "ko": "캘린더에서 열기",
-    "fr": "Ouvrir dans Calendrier",
-    "de": "In Kalender öffnen",
-    "es": "Abrir en Calendario"
-  },
-  "Open in Reminders": {
-    "zh-Hans": "在“提醒事项”中打开",
-    "zh-Hant": "在「提醒事項」中打開",
-    "ja": "“リマインダー”で開く",
-    "ko": "미리 알림에서 열기",
-    "fr": "Ouvrir dans Rappels",
-    "de": "In Erinnerungen öffnen",
-    "es": "Abrir en Recordatorios"
-  },
   "Open System Settings": {
     "zh-Hans": "打开系统设置",
     "zh-Hant": "打開系統設定",
@@ -1151,14 +1511,32 @@
     "de": "Orchidee",
     "es": "Orquídea"
   },
+  "Organizer": {
+    "zh-Hans": "组织者",
+    "zh-Hant": "召集人",
+    "ja": "主催者",
+    "ko": "주최자",
+    "fr": "Organisateur",
+    "de": "Organisator",
+    "es": "Organizador"
+  },
   "Overdue": {
-    "zh-Hans": "已过期",
-    "zh-Hant": "已過期",
+    "zh-Hans": "已逾期",
+    "zh-Hant": "已逾期",
     "ja": "期限切れ",
     "ko": "기한 지남",
     "fr": "En retard",
     "de": "Überfällig",
     "es": "Vencidos"
+  },
+  "Partly cloudy": {
+    "zh-Hans": "多云",
+    "zh-Hant": "晴時多雲",
+    "ja": "晴れ時々曇り",
+    "ko": "구름 조금",
+    "fr": "Partiellement nuageux",
+    "de": "Teilweise bewölkt",
+    "es": "Parcialmente nublado"
   },
   "Periwinkle": {
     "zh-Hans": "长春花蓝",
@@ -1177,6 +1555,15 @@
     "fr": "Autorisations",
     "de": "Berechtigungen",
     "es": "Permisos"
+  },
+  "Persian (Solar Hijri)": {
+    "zh-Hans": "波斯历",
+    "zh-Hant": "波斯曆",
+    "ja": "ペルシア暦",
+    "ko": "페르시아력",
+    "fr": "Persan (hégirien solaire)",
+    "de": "Persisch",
+    "es": "Persa"
   },
   "Picture": {
     "zh-Hans": "头像",
@@ -1204,6 +1591,15 @@
     "fr": "Lieu",
     "de": "Ort",
     "es": "Lugar"
+  },
+  "Precipitation": {
+    "zh-Hans": "降水",
+    "zh-Hant": "降水",
+    "ja": "降水量",
+    "ko": "강수량",
+    "fr": "Précipitations",
+    "de": "Niederschlag",
+    "es": "Precipitación"
   },
   "Priority": {
     "zh-Hans": "优先级",
@@ -1241,6 +1637,15 @@
     "de": "Toki beenden",
     "es": "Salir de Toki"
   },
+  "Rain": {
+    "zh-Hans": "雨",
+    "zh-Hant": "雨",
+    "ja": "雨",
+    "ko": "비",
+    "fr": "Pluie",
+    "de": "Regen",
+    "es": "Lluvia"
+  },
   "Read only": {
     "zh-Hans": "只读",
     "zh-Hant": "唯讀",
@@ -1277,9 +1682,18 @@
     "de": "Versionshinweise",
     "es": "Notas de la versión"
   },
+  "Reminder": {
+    "zh-Hans": "待办",
+    "zh-Hant": "待辦",
+    "ja": "リマインダー",
+    "ko": "미리 알림",
+    "fr": "Rappel",
+    "de": "Erinnerung",
+    "es": "Recordatorio"
+  },
   "Reminders": {
-    "zh-Hans": "提醒",
-    "zh-Hant": "提醒",
+    "zh-Hans": "待办",
+    "zh-Hant": "待辦",
     "ja": "リマインダー",
     "ko": "미리 알림",
     "fr": "Rappels",
@@ -1350,13 +1764,40 @@
     "es": "Guardar"
   },
   "Scheduled": {
-    "zh-Hans": "计划",
-    "zh-Hant": "已排程",
+    "zh-Hans": "已安排",
+    "zh-Hant": "已排定",
     "ja": "日時設定あり",
     "ko": "예정",
     "fr": "Programmés",
     "de": "Geplant",
     "es": "Programados"
+  },
+  "Search": {
+    "zh-Hans": "搜索",
+    "zh-Hant": "搜尋",
+    "ja": "検索",
+    "ko": "검색",
+    "fr": "Rechercher",
+    "de": "Suchen",
+    "es": "Buscar"
+  },
+  "Search (⌘F)": {
+    "zh-Hans": "搜索 (⌘F)",
+    "zh-Hant": "搜尋 (⌘F)",
+    "ja": "検索 (⌘F)",
+    "ko": "검색 (⌘F)",
+    "fr": "Rechercher (⌘F)",
+    "de": "Suchen (⌘F)",
+    "es": "Buscar (⌘F)"
+  },
+  "Search events and reminders": {
+    "zh-Hans": "搜索日程和待办",
+    "zh-Hant": "搜尋行程和待辦",
+    "ja": "予定とリマインダーを検索",
+    "ko": "일정 및 미리 알림 검색",
+    "fr": "Rechercher des événements et des rappels",
+    "de": "Ereignisse und Erinnerungen suchen",
+    "es": "Buscar eventos y recordatorios"
   },
   "Search fonts": {
     "zh-Hans": "搜索字体",
@@ -1366,6 +1807,15 @@
     "fr": "Rechercher des polices",
     "de": "Schriften suchen",
     "es": "Buscar fuentes"
+  },
+  "Second calendar": {
+    "zh-Hans": "副日历",
+    "zh-Hant": "副曆",
+    "ja": "第二の暦",
+    "ko": "보조 달력",
+    "fr": "Second calendrier",
+    "de": "Zweiter Kalender",
+    "es": "Segundo calendario"
   },
   "Serif": {
     "zh-Hans": "衬线",
@@ -1502,14 +1952,23 @@
     "de": "Seitenleiste (⌘B)",
     "es": "Barra lateral (⌘B)"
   },
-  "Starts": {
-    "zh-Hans": "开始",
-    "zh-Hant": "開始",
-    "ja": "開始",
-    "ko": "시작",
-    "fr": "Début",
-    "de": "Beginn",
-    "es": "Inicio"
+  "Sleet": {
+    "zh-Hans": "雨夹雪",
+    "zh-Hant": "雨夾雪",
+    "ja": "みぞれ",
+    "ko": "진눈깨비",
+    "fr": "Neige fondue",
+    "de": "Schneeregen",
+    "es": "Aguanieve"
+  },
+  "Snow": {
+    "zh-Hans": "雪",
+    "zh-Hant": "雪",
+    "ja": "雪",
+    "ko": "눈",
+    "fr": "Neige",
+    "de": "Schnee",
+    "es": "Nieve"
   },
   "Stop following “{name}”?": {
     "zh-Hans": "取消订阅“{name}”？",
@@ -1539,8 +1998,8 @@
     "es": "Dejar de compartir con esta persona"
   },
   "Stop sharing “{name}”? Everyone it is shared with loses it.": {
-    "zh-Hans": "停止共享“{name}”？所有共享对象都将失去它。",
-    "zh-Hant": "停止共享「{name}」？所有共享對象都會失去它。",
+    "zh-Hans": "停止共享“{name}”？所有共享对象将无法再访问。",
+    "zh-Hant": "停止共享「{name}」？所有共享對象將無法再存取。",
     "ja": "「{name}」の共有を停止しますか？ 共有相手全員が見られなくなります。",
     "ko": "'{name}' 공유를 중단하겠습니까? 공유받은 모든 사람이 볼 수 없게 됩니다.",
     "fr": "Arrêter de partager « {name} » ? Tous ceux avec qui il est partagé le perdront.",
@@ -1592,6 +2051,24 @@
     "de": "Sonntag",
     "es": "Domingo"
   },
+  "Sunrise": {
+    "zh-Hans": "日出",
+    "zh-Hant": "日出",
+    "ja": "日の出",
+    "ko": "일출",
+    "fr": "Lever du soleil",
+    "de": "Sonnenaufgang",
+    "es": "Amanecer"
+  },
+  "Sunset": {
+    "zh-Hans": "日落",
+    "zh-Hant": "日落",
+    "ja": "日の入",
+    "ko": "일몰",
+    "fr": "Coucher du soleil",
+    "de": "Sonnenuntergang",
+    "es": "Atardecer"
+  },
   "System": {
     "zh-Hans": "跟随系统",
     "zh-Hant": "跟隨系統",
@@ -1611,8 +2088,8 @@
     "es": "Verde azulado"
   },
   "The check did not go through: {why}": {
-    "zh-Hans": "检查未完成：{why}",
-    "zh-Hant": "檢查未完成：{why}",
+    "zh-Hans": "检查失败：{why}",
+    "zh-Hant": "檢查失敗：{why}",
     "ja": "確認できませんでした：{why}",
     "ko": "확인하지 못했습니다: {why}",
     "fr": "La vérification a échoué : {why}",
@@ -1628,9 +2105,18 @@
     "de": "Am Vortag um {time}",
     "es": "El día anterior a las {time}"
   },
+  "The Mac's ({zone})": {
+    "zh-Hans": "跟随系统（{zone}）",
+    "zh-Hant": "跟隨系統（{zone}）",
+    "ja": "システム（{zone}）",
+    "ko": "시스템({zone})",
+    "fr": "Celui du Mac ({zone})",
+    "de": "Wie der Mac ({zone})",
+    "es": "El del Mac ({zone})"
+  },
   "The reminder could not be changed: {why}": {
-    "zh-Hans": "无法更改提醒事项：{why}",
-    "zh-Hant": "無法更改提醒事項：{why}",
+    "zh-Hans": "无法修改待办：{why}",
+    "zh-Hant": "無法修改待辦：{why}",
     "ja": "リマインダーを変更できませんでした：{why}",
     "ko": "미리 알림을 변경할 수 없음: {why}",
     "fr": "Impossible de modifier le rappel : {why}",
@@ -1638,13 +2124,22 @@
     "es": "No se pudo cambiar el recordatorio: {why}"
   },
   "The update did not go through: {e}": {
-    "zh-Hans": "更新未完成：{e}",
-    "zh-Hant": "更新未完成：{e}",
+    "zh-Hans": "更新失败：{e}",
+    "zh-Hant": "更新失敗：{e}",
     "ja": "アップデートできませんでした：{e}",
     "ko": "업데이트하지 못했습니다: {e}",
     "fr": "La mise à jour a échoué : {e}",
     "de": "Das Update ist fehlgeschlagen: {e}",
     "es": "La actualización no se completó: {e}"
+  },
+  "This day's measured weather usually comes a few days later.": {
+    "zh-Hans": "这一天的实测天气通常要过几天才有。",
+    "zh-Hant": "這一天的實測天氣通常要過幾天才有。",
+    "ja": "この日の観測データは、通常数日後に届きます。",
+    "ko": "이날의 관측 날씨는 보통 며칠 뒤에 들어옵니다.",
+    "fr": "La météo mesurée de ce jour arrive en général quelques jours plus tard.",
+    "de": "Das gemessene Wetter dieses Tages kommt meist ein paar Tage später.",
+    "es": "El tiempo medido de este día suele llegar unos días después."
   },
   "This Event": {
     "zh-Hans": "仅此一次",
@@ -1656,22 +2151,49 @@
     "es": "Solo este"
   },
   "This is a repeating event.": {
-    "zh-Hans": "这是一个重复日程。",
-    "zh-Hant": "這是一個重複行程。",
+    "zh-Hans": "这是重复日程。",
+    "zh-Hant": "這是重複行程。",
     "ja": "これは繰り返しの予定です。",
     "ko": "반복되는 일정입니다.",
     "fr": "Cet événement se répète.",
     "de": "Dieses Ereignis wiederholt sich.",
     "es": "Este evento se repite."
   },
-  "Time": {
-    "zh-Hans": "时间",
-    "zh-Hant": "時間",
-    "ja": "時刻",
-    "ko": "시간",
-    "fr": "Heure",
-    "de": "Uhrzeit",
-    "es": "Hora"
+  "This is a repeating reminder.": {
+    "zh-Hans": "这是重复待办。",
+    "zh-Hant": "這是重複待辦。",
+    "ja": "これは繰り返しのリマインダーです。",
+    "ko": "반복되는 미리 알림입니다.",
+    "fr": "Ce rappel se répète.",
+    "de": "Diese Erinnerung wiederholt sich.",
+    "es": "Este recordatorio se repite."
+  },
+  "This year": {
+    "zh-Hans": "今年",
+    "zh-Hant": "今年",
+    "ja": "今年",
+    "ko": "올해",
+    "fr": "Cette année",
+    "de": "Dieses Jahr",
+    "es": "Este año"
+  },
+  "Thunderstorms": {
+    "zh-Hans": "雷雨",
+    "zh-Hant": "雷雨",
+    "ja": "雷雨",
+    "ko": "뇌우",
+    "fr": "Orages",
+    "de": "Gewitter",
+    "es": "Tormentas"
+  },
+  "Timed": {
+    "zh-Hans": "定时",
+    "zh-Hant": "定時",
+    "ja": "時刻指定",
+    "ko": "시간 지정",
+    "fr": "Horaire",
+    "de": "Mit Uhrzeit",
+    "es": "Con hora"
   },
   "Today": {
     "zh-Hans": "今天",
@@ -1692,8 +2214,8 @@
     "es": "Hoy (⌘T)"
   },
   "Toki shows your events on their days.": {
-    "zh-Hans": "Toki 在日历上显示你的日程。",
-    "zh-Hant": "Toki 在行事曆上顯示你的行程。",
+    "zh-Hans": "Toki 会在日历中显示你的日程。",
+    "zh-Hant": "Toki 會在行事曆中顯示你的行程。",
     "ja": "Tokiは予定をその日に表示します。",
     "ko": "Toki가 이벤트를 해당 날짜에 표시합니다.",
     "fr": "Toki affiche vos événements à leur date.",
@@ -1701,8 +2223,8 @@
     "es": "Toki muestra tus eventos en sus días."
   },
   "Toki shows your reminders and ticks them off when you do.": {
-    "zh-Hans": "Toki 显示你的提醒事项，并在你勾选时将其标为完成。",
-    "zh-Hant": "Toki 顯示你的提醒事項，並在你勾選時將其標為完成。",
+    "zh-Hans": "Toki 会显示你的待办，勾选后标为已完成。",
+    "zh-Hant": "Toki 會顯示你的待辦，勾選後標為已完成。",
     "ja": "Tokiはリマインダーを表示し、チェックすると完了にします。",
     "ko": "Toki가 미리 알림을 표시하고, 체크하면 완료로 표시합니다.",
     "fr": "Toki affiche vos rappels et les marque comme terminés quand vous les cochez.",
@@ -1718,6 +2240,24 @@
     "de": "Morgen",
     "es": "Mañana"
   },
+  "UK": {
+    "zh-Hans": "英制",
+    "zh-Hant": "英制",
+    "ja": "英国",
+    "ko": "영국식",
+    "fr": "Royaume-Uni",
+    "de": "UK",
+    "es": "Reino Unido"
+  },
+  "Units": {
+    "zh-Hans": "单位",
+    "zh-Hant": "單位",
+    "ja": "単位",
+    "ko": "단위",
+    "fr": "Unités",
+    "de": "Einheiten",
+    "es": "Unidades"
+  },
   "Unsubscribe": {
     "zh-Hans": "取消订阅",
     "zh-Hant": "取消訂閱",
@@ -1727,9 +2267,18 @@
     "de": "Abo beenden",
     "es": "Cancelar suscripción"
   },
+  "until {day}": {
+    "zh-Hans": "至 {day}",
+    "zh-Hant": "至 {day}",
+    "ja": "{day} まで",
+    "ko": "{day}까지",
+    "fr": "jusqu’au {day}",
+    "de": "bis {day}",
+    "es": "hasta el {day}"
+  },
   "Untitled": {
-    "zh-Hans": "无标题",
-    "zh-Hant": "無標題",
+    "zh-Hans": "未命名",
+    "zh-Hant": "未命名",
     "ja": "名称なし",
     "ko": "제목 없음",
     "fr": "Sans titre",
@@ -1772,6 +2321,24 @@
     "de": "Aktualisiere …",
     "es": "Actualizando…"
   },
+  "US": {
+    "zh-Hans": "美制",
+    "zh-Hant": "美制",
+    "ja": "米国",
+    "ko": "미국식",
+    "fr": "États-Unis",
+    "de": "US",
+    "es": "EE. UU."
+  },
+  "UV index": {
+    "zh-Hans": "紫外线",
+    "zh-Hant": "紫外線",
+    "ja": "UV指数",
+    "ko": "자외선 지수",
+    "fr": "Indice UV",
+    "de": "UV-Index",
+    "es": "Índice UV"
+  },
   "Version {version}": {
     "zh-Hans": "版本 {version}",
     "zh-Hant": "版本 {version}",
@@ -1791,8 +2358,8 @@
     "es": "Visualización"
   },
   "View & Edit": {
-    "zh-Hans": "查看和编辑",
-    "zh-Hant": "檢視與編輯",
+    "zh-Hans": "可查看和编辑",
+    "zh-Hant": "可檢視與編輯",
     "ja": "表示と編集",
     "ko": "보기 및 편집",
     "fr": "Lecture et écriture",
@@ -1800,13 +2367,31 @@
     "es": "Ver y editar"
   },
   "View Only": {
-    "zh-Hans": "仅查看",
-    "zh-Hant": "僅檢視",
+    "zh-Hans": "仅可查看",
+    "zh-Hant": "僅可檢視",
     "ja": "表示のみ",
     "ko": "보기만",
     "fr": "Consultation seule",
     "de": "Nur anzeigen",
     "es": "Solo ver"
+  },
+  "Waiting for your answer": {
+    "zh-Hans": "等待你回复",
+    "zh-Hant": "等待你回覆",
+    "ja": "返信待ち",
+    "ko": "답장 대기 중",
+    "fr": "En attente de votre réponse",
+    "de": "Wartet auf deine Antwort",
+    "es": "Esperando tu respuesta"
+  },
+  "Weather": {
+    "zh-Hans": "天气",
+    "zh-Hant": "天氣",
+    "ja": "天気",
+    "ko": "날씨",
+    "fr": "Météo",
+    "de": "Wetter",
+    "es": "Tiempo"
   },
   "Website": {
     "zh-Hans": "网站",
@@ -1844,6 +2429,33 @@
     "de": "Wöchentlich",
     "es": "Semanal"
   },
+  "Weeks": {
+    "zh-Hans": "周",
+    "zh-Hant": "週",
+    "ja": "週間",
+    "ko": "주",
+    "fr": "semaines",
+    "de": "Wochen",
+    "es": "semanas"
+  },
+  "When it is due": {
+    "zh-Hans": "到期时",
+    "zh-Hant": "到期時",
+    "ja": "期限の時刻",
+    "ko": "마감 시간에",
+    "fr": "À l’échéance",
+    "de": "Zur Fälligkeit",
+    "es": "Al vencer"
+  },
+  "Wind": {
+    "zh-Hans": "风",
+    "zh-Hant": "風",
+    "ja": "風",
+    "ko": "바람",
+    "fr": "Vent",
+    "de": "Wind",
+    "es": "Viento"
+  },
   "Window": {
     "zh-Hans": "窗口",
     "zh-Hant": "視窗",
@@ -1853,14 +2465,14 @@
     "de": "Fenster",
     "es": "Ventana"
   },
-  "With solar terms and Chinese festivals.": {
-    "zh-Hans": "包括节气和节日。",
-    "zh-Hant": "包括節氣和節日。",
-    "ja": "二十四節気と中国の祝祭日も表示します。",
-    "ko": "절기와 중국 명절도 함께 표시합니다.",
-    "fr": "Avec les périodes solaires et les fêtes chinoises.",
-    "de": "Mit Sonnenperioden und chinesischen Festtagen.",
-    "es": "Con los términos solares y las fiestas chinas."
+  "Year": {
+    "zh-Hans": "年",
+    "zh-Hant": "年",
+    "ja": "年",
+    "ko": "년",
+    "fr": "Année",
+    "de": "Jahr",
+    "es": "Año"
   },
   "Yearly": {
     "zh-Hans": "每年",
@@ -1898,6 +2510,15 @@
     "de": "Ihr Bild und Name",
     "es": "Tu foto y tu nombre"
   },
+  "{name} invited you": {
+    "zh-Hans": "{name} 邀请了你",
+    "zh-Hant": "{name} 邀請了你",
+    "ja": "{name}さんからの招待",
+    "ko": "{name}님이 초대함",
+    "fr": "{name} vous a invité",
+    "de": "{name} hat dich eingeladen",
+    "es": "{name} te invitó"
+  },
   "{n} days before": {
     "zh-Hans": "{n} 天前",
     "zh-Hant": "{n} 天前",
@@ -1907,6 +2528,24 @@
     "de": "{n} Tage vorher",
     "es": "{n} días antes"
   },
+  "{n} days before at {time}": {
+    "zh-Hans": "{n} 天前 {time}",
+    "zh-Hant": "{n} 天前 {time}",
+    "ja": "{n} 日前 {time}",
+    "ko": "{n}일 전 {time}",
+    "fr": "{n} jours avant à {time}",
+    "de": "{n} Tage vorher um {time}",
+    "es": "{n} días antes a las {time}"
+  },
+  "{n} events": {
+    "zh-Hans": "{n} 个日程",
+    "zh-Hant": "{n} 個行程",
+    "ja": "{n} 件の予定",
+    "ko": "일정 {n}개",
+    "fr": "{n} événements",
+    "de": "{n} Termine",
+    "es": "{n} eventos"
+  },
   "{n} hours before": {
     "zh-Hans": "{n} 小时前",
     "zh-Hant": "{n} 小時前",
@@ -1915,6 +2554,24 @@
     "fr": "{n} heures avant",
     "de": "{n} Stunden vorher",
     "es": "{n} horas antes"
+  },
+  "{n} in": {
+    "zh-Hans": "{n} 英寸",
+    "zh-Hant": "{n} 英寸",
+    "ja": "{n} in",
+    "ko": "{n}in",
+    "fr": "{n} po",
+    "de": "{n} in",
+    "es": "{n} in"
+  },
+  "{n} km/h": {
+    "zh-Hans": "{n} 公里/时",
+    "zh-Hant": "{n} 公里/時",
+    "ja": "{n} km/h",
+    "ko": "{n}km/h",
+    "fr": "{n} km/h",
+    "de": "{n} km/h",
+    "es": "{n} km/h"
   },
   "{n} minutes after": {
     "zh-Hans": "{n} 分钟后",
@@ -1934,6 +2591,15 @@
     "de": "{n} Minuten vorher",
     "es": "{n} minutos antes"
   },
+  "{n} mm": {
+    "zh-Hans": "{n} 毫米",
+    "zh-Hant": "{n} 毫米",
+    "ja": "{n} mm",
+    "ko": "{n}mm",
+    "fr": "{n} mm",
+    "de": "{n} mm",
+    "es": "{n} mm"
+  },
   "{n} more": {
     "zh-Hans": "还有 {n} 项",
     "zh-Hant": "還有 {n} 項",
@@ -1943,6 +2609,42 @@
     "de": "{n} weitere",
     "es": "{n} más"
   },
+  "{n} mph": {
+    "zh-Hans": "{n} 英里/时",
+    "zh-Hant": "{n} 英里/時",
+    "ja": "{n} mph",
+    "ko": "{n}mph",
+    "fr": "{n} mph",
+    "de": "{n} mph",
+    "es": "{n} mph"
+  },
+  "{n} people": {
+    "zh-Hans": "{n} 位参与者",
+    "zh-Hant": "{n} 位參與者",
+    "ja": "参加者 {n} 人",
+    "ko": "참석자 {n}명",
+    "fr": "{n} participants",
+    "de": "{n} Teilnehmende",
+    "es": "{n} participantes"
+  },
+  "{n} weeks before": {
+    "zh-Hans": "{n} 周前",
+    "zh-Hant": "{n} 週前",
+    "ja": "{n} 週間前",
+    "ko": "{n}주 전",
+    "fr": "{n} semaines avant",
+    "de": "{n} Wochen vorher",
+    "es": "{n} semanas antes"
+  },
+  "{n} weeks before at {time}": {
+    "zh-Hans": "{n} 周前 {time}",
+    "zh-Hant": "{n} 週前 {time}",
+    "ja": "{n} 週間前 {time}",
+    "ko": "{n}주 전 {time}",
+    "fr": "{n} semaines avant à {time}",
+    "de": "{n} Wochen vorher um {time}",
+    "es": "{n} semanas antes a las {time}"
+  },
   "{studio} presents": {
     "zh-Hans": "{studio} 出品",
     "zh-Hant": "{studio} 出品",
@@ -1951,5 +2653,32 @@
     "fr": "{studio} présente",
     "de": "{studio} präsentiert",
     "es": "{studio} presenta"
+  },
+  "°C, km/h and mm": {
+    "zh-Hans": "°C、公里/时、毫米",
+    "zh-Hant": "°C、公里/時、毫米",
+    "ja": "°C、km/h、mm",
+    "ko": "°C, km/h, mm",
+    "fr": "°C, km/h et mm",
+    "de": "°C, km/h und mm",
+    "es": "°C, km/h y mm"
+  },
+  "°C, mph and mm": {
+    "zh-Hans": "°C、英里/时、毫米",
+    "zh-Hant": "°C、英里/時、毫米",
+    "ja": "°C、mph、mm",
+    "ko": "°C, mph, mm",
+    "fr": "°C, mph et mm",
+    "de": "°C, mph und mm",
+    "es": "°C, mph y mm"
+  },
+  "°F, mph and inches": {
+    "zh-Hans": "°F、英里/时、英寸",
+    "zh-Hant": "°F、英里/時、英寸",
+    "ja": "°F、mph、インチ",
+    "ko": "°F, mph, 인치",
+    "fr": "°F, mph et pouces",
+    "de": "°F, mph und Zoll",
+    "es": "°F, mph y pulgadas"
   }
 }

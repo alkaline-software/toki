@@ -204,6 +204,14 @@ pub fn set_card(c: &FontConfig, system: &SharedString) -> Font {
     f
 }
 
+/// The system's own face, with nothing of the calendar's behind it: its
+/// Chinese face is the system's too.
+pub fn system_font(cx: &App) -> Font {
+    let mut f = font(gpui_component::Theme::global(cx).font_family.clone());
+    f.fallbacks = Some(FontFallbacks::from_fonts(Vec::new()));
+    f
+}
+
 /// What a character is, for the face it is set in. Room between two
 /// stretches goes with the one before it.
 #[derive(Clone, Copy, PartialEq, Debug)]

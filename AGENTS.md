@@ -11,9 +11,14 @@ This file is the map: what the product is, the rules in a line each, and which d
 - Nothing jumps, a hover and a press included: `widgets::hover_layer` and `lit`, never gpui's `hover` style.
 - A card that floats is solid before its shadow comes (`widgets::lift`).
 - Only what is on top answers the pointer.
+- A hover lights all of what a press acts on, edge to edge, with its corners: never a plate set in from it, never a strip through it.
+- A window draws only its own menu: `Menus::drawn`, never `open` and `gone` apart.
+- What opens over the main window is its child (`sys::hold_over`); only the card and what opens from it float.
+- The card stays on its desktop and goes when the person moves to another, pinned or not (`Toki::desktop_moved`).
 - A press moves nothing. (`docs/probing.md`)
-- No sharp corners. (`docs/probing.md`)
+- No sharp corners: what reaches a rounded box's edge (a band, a header, a hover, a picture) takes the box's radius less its border on its own corners, since `overflow_hidden` clips square; a rounded box a child fills to an edge is checked enlarged before it is called done. (`docs/probing.md`)
 - A motion that repeats runs on a clock of the window's own, never `Animation::repeat`.
+- What the system announces is heard, never polled: a new day, a time zone, a desktop, the calendar's store.
 - A motion keeps no id.
 - Nothing slow is asked while a frame is built, and the main thread never waits. (`docs/probing.md`, `docs/optimize.md`)
 - Every scroller that goes up and down names itself to the router as it is drawn (`Scrollers::name`), or a flick in it scrolls whatever the pointer reaches next.

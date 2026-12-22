@@ -75,6 +75,23 @@ pub struct Sharee {
     pub status: Answer,
 }
 
+/// An invitation to an event, as the person stands to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Invite {
+    pub reply: Reply,
+    /// Who asked them, by name or address.
+    pub from: Option<String>,
+}
+
+/// How the person answered an invitation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Waiting,
+    Accepted,
+    Maybe,
+    Declined,
+}
+
 /// Where someone stands with an invitation to a calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -112,6 +129,26 @@ impl SourceChange {
     pub fn is_empty(&self) -> bool {
         *self == SourceChange::default()
     }
+}
+
+/// Calendars or lists as the system's Calendar shows them: by their
+/// account, iCloud's first, then the others by name, those of no account
+/// last; in an account, those the person dragged in the order they left
+/// them (`order`), then the rest, the one named as its account first and
+/// the others by name.
+pub fn in_order(sources: &mut [Source], order: &[String]) {
+    let account = |s: &Source| {
+        let rank = if s.account.eq_ignore_ascii_case("icloud") { 0 } else if s.account.is_empty() { 2 } else { 1 };
+        (rank, s.account.to_lowercase())
+    };
+    let place = |s: &Source| order.iter().position(|o| *o == s.id).unwrap_or(usize::MAX);
+    sources.sort_by(|a, b| {
+        account(a)
+            .cmp(&account(b))
+            .then(place(a).cmp(&place(b)))
+            .then((a.title != a.account).cmp(&(b.title != b.account)))
+            .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
 }
 
 impl Source {
@@ -162,12 +199,97 @@ pub struct Event {
     pub canceled: bool,
     /// Its place has coordinates of its own.
     pub on_map: bool,
-    /// The first of its alarms that is counted from its start, in minutes
-    /// before it (`edit::EventDraft::alert`).
-    pub alert: Option<i32>,
+    /// Its alarms counted from its start, in minutes before it, at most
+    /// three (`edit::EventDraft::alerts`).
+    pub alerts: Vec<i32>,
     /// Not for Toki to change: its calendar is only followed, or it has
     /// people invited, whom a change would be sent to.
     pub fixed: bool,
+    /// The person is invited to it: how they answered, and who asked.
+    /// The time zone it is set in, as the system names it (`Asia/Tokyo`);
+    /// none for one that floats, at the same hour in every zone.
+    pub zone: Option<String>,
+    pub invite: Option<Invite>,
+    /// The people it is with, the one who asked first; none for one the
+    /// person keeps alone.
+    pub people: Vec<Person>,
+    /// The online meeting it is held at, found once as it is read
+    /// (`find_meeting`).
+    pub meeting: Option<Meeting>,
+}
+
+/// Someone an event is with: by name, or by address where it has none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Person {
+    pub name: String,
+    /// Their address, without `mailto:`.
+    pub address: Option<String>,
+    pub reply: Reply,
+    /// The one who asked the others.
+    pub organizer: bool,
+    /// The person themselves.
+    pub me: bool,
+}
+
+/// An online meeting an event is held at: whose it is, and the address
+/// that joins it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Meeting {
+    pub service: &'static str,
+    pub url: String,
+}
+
+/// The services an online meeting is held on, each by what its joining
+/// addresses hold, the more particular first. A page of help a meeting's
+/// note also links to holds none of these.
+const MEETINGS: &[(&str, &str)] = &[
+    ("teams.microsoft.com/l/meetup-join", "Microsoft Teams"),
+    ("teams.microsoft.com/meet/", "Microsoft Teams"),
+    ("teams.live.com/meet/", "Microsoft Teams"),
+    ("zoom.us/j/", "Zoom"),
+    ("zoom.us/my/", "Zoom"),
+    ("zoom.us/w/", "Zoom"),
+    ("zoommtg://", "Zoom"),
+    ("meet.google.com/", "Google Meet"),
+    ("webex.com/meet", "Webex"),
+    ("webex.com/join", "Webex"),
+    (".webex.com/", "Webex"),
+    ("facetime.apple.com/join", "FaceTime"),
+    ("whereby.com/", "Whereby"),
+    ("meet.jit.si/", "Jitsi Meet"),
+    ("chime.aws/", "Amazon Chime"),
+    ("gotomeeting.com/join", "GoTo Meeting"),
+    ("meet.goto.com/", "GoTo Meeting"),
+    ("bluejeans.com/", "BlueJeans"),
+    ("slack.com/huddle", "Slack"),
+    ("discord.gg/", "Discord"),
+    ("meeting.tencent.com/", "腾讯会议"),
+    ("voovmeeting.com/", "VooV Meeting"),
+    ("feishu.cn/", "飞书"),
+    ("larksuite.com/", "Lark"),
+    ("dingtalk.com/", "钉钉"),
+];
+
+impl Event {
+    /// The online meeting it is held at, from its address, its place or
+    /// its notes, in that order: the first address of a meeting's service.
+    /// Teams links both a meeting's page and its join; the join comes
+    /// first in what Teams writes, and either opens it.
+    pub fn find_meeting(&self) -> Option<Meeting> {
+        let texts = [self.url.as_deref(), self.location.as_deref(), self.notes.as_deref()];
+        for text in texts.into_iter().flatten() {
+            let mut found: Vec<String> = links(text).into_iter().map(|l| l.url).collect();
+            // A page's source keeps its addresses in its tags.
+            found.extend(notes(text).1.into_iter().map(|l| l.url));
+            for url in found {
+                let low = url.to_ascii_lowercase();
+                if let Some((_, service)) = MEETINGS.iter().find(|(mark, _)| low.contains(mark)) {
+                    return Some(Meeting { service, url });
+                }
+            }
+        }
+        None
+    }
 }
 
 impl Event {
@@ -210,6 +332,19 @@ impl Due {
     pub fn minute(self) -> Option<u16> {
         self.time.map(|(h, m)| u16::from(h) * 60 + u16::from(m))
     }
+
+    /// Its next time, repeating every `n` of `every`, at the same hour.
+    pub fn next(self, every: Every, n: u32) -> Due {
+        let n = n.max(1) as i32;
+        let on = self.on();
+        let day = match every {
+            Every::Day => on.plus(n),
+            Every::Week => on.plus(7 * n),
+            Every::Month => on.plus_months(n),
+            Every::Year => on.plus_months(12 * n),
+        };
+        Due { year: day.year, month: day.month, day: day.day, time: self.time }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -232,6 +367,8 @@ pub struct Reminder {
     pub due: Option<Due>,
     /// How often it repeats, and every how many.
     pub repeats: Option<(Every, u32)>,
+    /// Minutes before the time it is due that the system tells the person.
+    pub alert: Option<i32>,
     /// Ticked off.
     pub done: bool,
 }
@@ -508,6 +645,9 @@ pub fn notes(raw: &str) -> (String, Vec<Link>) {
     let (words, urls) = page_words(&raw);
     let mut lines: Vec<&str> = Vec::new();
     for l in words.trim().lines().map(str::trim_end) {
+        // A rule drawn in marks (the lines of underscores a Teams or Zoom
+        // invitation writes) reads as nothing; it is an empty line.
+        let l = if l.trim().chars().count() >= 8 && l.trim().chars().all(|c| matches!(c, '_' | '-' | '=' | '─' | '—' | '*')) { "" } else { l };
         if !(l.trim().is_empty() && lines.last().is_some_and(|p| p.trim().is_empty())) {
             lines.push(l);
         }
@@ -639,4 +779,15 @@ mod addresses {
         assert_eq!(name_of_url("https://example.com/cal/us_holidays.ics"), "us holidays");
         assert_eq!(name_of_url("https://calendar.example.org"), "calendar.example.org");
     }
+}
+
+/// Whether every one of `words` is in one of the texts, case aside: what a
+/// search finds.
+pub fn matches(texts: &[Option<&str>], words: &[String]) -> bool {
+    !words.is_empty() && words.iter().all(|w| texts.iter().flatten().any(|t| t.to_lowercase().contains(w.as_str())))
+}
+
+/// What is typed in a search, as the words it looks for.
+pub fn search_words(typed: &str) -> Vec<String> {
+    typed.split_whitespace().map(str::to_lowercase).collect()
 }

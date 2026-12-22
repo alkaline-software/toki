@@ -11,4 +11,5 @@ mod packs;
 pub mod paths;
 pub mod process;
 pub mod update;
+pub mod weather;
 pub mod you;

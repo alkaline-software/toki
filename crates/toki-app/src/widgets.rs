@@ -16,8 +16,7 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
+use gpui_component::{h_flex, ActiveTheme as _, Icon, Sizable as _};
 
 /// A menu or a list coming in, and going out.
 pub const MENU_IN: Duration = Duration::from_millis(140);
@@ -141,8 +140,6 @@ pub fn lift(t: f32) -> (f32, f32) {
     ((t / BODY).min(1.), ((t - BODY) / (1. - BODY)).clamp(0., 1.))
 }
 
-/// How strong a strip's button stands where it has nothing to act on.
-const PALE: f32 = 0.4;
 
 /// What a button is, which is how its pill is drawn.
 #[derive(Clone, Copy, PartialEq)]
@@ -151,6 +148,12 @@ pub enum Press {
     Quiet,
     /// The one thing a page waits on: filled with the accent.
     Primary,
+    /// What cannot be taken back (a delete): an outline, its words and
+    /// icon in the danger's red.
+    Danger,
+    /// The one thing a thing of a calendar's waits on (a meeting's Join):
+    /// filled with that calendar's color, as the accent fills `Primary`.
+    Tinted(Hsla),
 }
 
 /// The window's button: a pill with an icon before its word. Every
@@ -161,24 +164,13 @@ pub fn choice_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Int
     pill_of(id, icon, label.into().into_any_element(), kind, off, theme)
 }
 
-/// A pill whose words change with what it does, one width for every one
-/// of them: each is laid in the same place, the widest taking the room,
-/// and each stands at its weight, so the change fades through them where
-/// they stand and moves no edge (`docs/design.md`, A press moves nothing).
-pub fn steady_pill(id: impl Into<ElementId>, icon: &'static str, labels: Vec<(SharedString, f32)>, kind: Press, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
-    pill_of(id, icon, steady_words(labels, 16.).into_any_element(), kind, off, theme)
-}
-
-/// Words that stand in one place, as many as there are, the box as wide
-/// as the widest and one line tall (`steady_pill`).
-pub fn steady_words(labels: Vec<(SharedString, f32)>, line: f32) -> Div {
-    v_flex().h(px(line)).items_center().children(labels.into_iter().map(move |(words, weight)| div().h(px(0.)).line_height(px(line)).whitespace_nowrap().opacity(weight).child(words)))
-}
-
 fn pill_of(id: impl Into<ElementId>, icon: &'static str, label: AnyElement, kind: Press, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
     let ink = match kind {
         Press::Primary => theme.primary_foreground,
         Press::Quiet => theme.foreground,
+        Press::Danger => theme.danger,
+        // White on a color dark enough for it, else the ink.
+        Press::Tinted(c) => if c.l > 0.62 { gpui::black().opacity(0.85) } else { gpui::white() },
     };
     let id: ElementId = id.into();
     let key = format!("pill-{id}");
@@ -188,6 +180,8 @@ fn pill_of(id: impl Into<ElementId>, icon: &'static str, label: AnyElement, kind
         // An edge of the ink, not the border's color: on a card the
         // border is the card's own shade and the pill had no outline.
         Press::Quiet => ((lit > 0.).then(|| theme.foreground.opacity(0.06 * lit)), theme.foreground.opacity(0.16)),
+        Press::Danger => ((lit > 0.).then(|| theme.danger.opacity(0.1 * lit)), theme.danger.opacity(0.35)),
+        Press::Tinted(c) => (Some(mix(c, c.opacity(0.85), lit)), c),
     };
     h_flex()
         .id(id)
@@ -550,45 +544,6 @@ impl Motion {
     /// every page. Not `live`, it has nothing to act on in this one: pale
     /// in its place and deaf, fading between the two.
     #[allow(clippy::too_many_arguments)]
-    pub fn strip_button<V: 'static>(&self, id: &'static str, icon: &'static str, words: &'static str, on: bool, live: bool, press: fn(&mut V, &mut Window, &mut Context<V>), cx: &mut Context<V>) -> AnyElement {
-        const SIDE: f32 = 28.;
-        const MARK: f32 = 14.;
-        let theme = cx.theme().clone();
-        let lit_by = if live { lit(&format!("strip-{id}")).0 } else { 0. };
-        let (ink, wash) = (theme.foreground, theme.foreground.opacity(0.07 * lit_by));
-        let fading = self.amount(&format!("{id}-live"), live, cx);
-        let drawing = self.amount(&format!("{id}-on"), on && live, cx);
-        let at = |moving: Option<f32>, there: bool| moving.unwrap_or(if there { 1. } else { 0. });
-        let line = MARK * at(drawing, on && live);
-        h_flex()
-            .id(id)
-            .relative()
-            .size(px(SIDE))
-            .flex_shrink_0()
-            .items_center()
-            .justify_center()
-            .rounded(px(7.))
-            .bg(wash)
-            .text_color(if on && live { ink } else { mix(theme.muted_foreground.opacity(PALE + (1. - PALE) * at(fading, live)), ink, lit_by) })
-            // Pale too, a press on it is no press on the strip, which
-            // moves the window.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_move(|ev, _, cx| {
-                if ev.pressed_button == Some(MouseButton::Left) {
-                    cx.stop_propagation();
-                }
-            })
-            .when(live, |d| {
-                d.cursor_pointer().child(hover_layer(format!("strip-{id}"))).managed_tooltip(move |window, cx| tip(words, window, cx)).on_click(cx.listener(move |this, _, window, cx| {
-                    swallow_click(window, cx);
-                    press(this, window, cx);
-                }))
-            })
-            .child(Icon::default().path(icon).with_size(px(15.)))
-            .when(line > 0., |d| d.child(div().absolute().bottom(px(1.)).left(px((SIDE - line) / 2.)).w(px(line)).h(px(2.)).rounded(px(1.)).bg(theme.primary)))
-            .when(fading.is_some() || drawing.is_some(), |d| d.child(next_frame()))
-            .into_any_element()
-    }
 
     /// A switch, for what is on or off: the track fills with the accent
     /// and the knob slides to its end, both over a moment. A press
@@ -702,7 +657,13 @@ impl Motion {
     /// the width it is given among the choices.
     #[allow(clippy::type_complexity)]
     pub fn segmented<V: 'static>(&self, control: &'static str, options: Vec<(&'static str, &'static str, SharedString)>, current: &'static str, fill: bool, on: Rc<dyn Fn(&mut V, &'static str, &mut Window, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
-        let (pad, seg_h, seg_px, seg_text, round) = (px(3.), px(22.), px(11.), px(12.5), px(6.));
+        self.segmented_sized(control, options, current, fill, false, on, cx)
+    }
+
+    /// The same, a size larger: the main window's views.
+    #[allow(clippy::too_many_arguments)]
+    pub fn segmented_sized<V: 'static>(&self, control: &'static str, options: Vec<(&'static str, &'static str, SharedString)>, current: &'static str, fill: bool, large: bool, on: Rc<dyn Fn(&mut V, &'static str, &mut Window, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
+        let (pad, seg_h, seg_px, seg_text, round) = if large { (px(3.), px(28.), px(18.), px(13.5), px(8.)) } else { (px(3.), px(22.), px(11.), px(12.5), px(6.)) };
         let theme = cx.theme().clone();
         let dark = theme.mode.is_dark();
         let track_bg = if dark { theme.tab_bar_segmented } else { theme.muted };

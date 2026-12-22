@@ -49,12 +49,12 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", features = ["exception"] }
 # The system's calendars and reminders (`sys/store.rs`).
-objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "EKAlarm", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKRecurrenceEnd", "EKRecurrenceRule", "EKReminder", "EKSource", "EKTypes", "bitflags", "block2", "objc2-app-kit"] }
+objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "EKAlarm", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKParticipant", "EKRecurrenceEnd", "EKRecurrenceRule", "EKReminder", "EKSource", "EKTypes", "bitflags", "block2", "objc2-app-kit"] }
 objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSColor", "NSColorPanel", "NSPanel", "NSFontManager", "NSButton", "NSControl", "NSColorSpace", "NSImageRep", "NSBitmapImageRep", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "NSEvent", "NSScreen", "NSRunningApplication", "NSWorkspace", "NSAppearance", "NSVisualEffectView", "NSGraphics", "objc2-quartz-core", "objc2-core-foundation", "objc2-core-graphics"] }
 # The blur and the shadow under the calendar (`sys/backing.rs`).
 objc2-core-foundation = "0.3"
 objc2-core-graphics = { version = "0.3", features = ["CGPath", "CGColor"] }
-objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAShapeLayer", "CATransaction", "objc2-core-graphics", "objc2-core-foundation"] }
+objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAShapeLayer", "CAGradientLayer", "CATransaction", "objc2-core-graphics", "objc2-core-foundation"] }
 # The machine's own fonts, for Settings' list of them.
 core-text = "21"
 objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSNotification", "NSGeometry", "NSDate", "NSCalendar", "NSError", "NSPredicate", "NSURL", "NSOperation", "NSFormatter", "NSDateFormatter", "NSDateComponentsFormatter", "NSLocale", "NSTimeZone", "NSRegularExpression", "NSTextCheckingResult", "NSRange", "NSPathUtilities", "block2"] }

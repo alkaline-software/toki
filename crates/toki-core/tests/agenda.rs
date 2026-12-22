@@ -1,6 +1,6 @@
 //! What stands on a day and in the list of reminders, on made-up ones.
 
-use toki_core::agenda::{call_link, groups, links, map_link, not_a_phone, notes, on_day, place_links, with_links, web_link, Due, Event, Every, Group, Item, Link, Moment, Reminder};
+use toki_core::agenda::{call_link, groups, in_order, links, map_link, not_a_phone, notes, on_day, place_links, with_links, web_link, Due, Event, Every, Group, Item, Link, Moment, Reminder, Source};
 use toki_core::almanac::{festivals, solar_term, traditional, Lunar};
 use toki_core::day::Day;
 
@@ -8,12 +8,12 @@ const TODAY: Day = Day::new(2026, 12, 20);
 
 fn event(id: &str, from: (Day, u16), to: (Day, u16), all_day: bool) -> Event {
     let at = |(day, minute)| Moment { day, minute };
-    Event { id: id.into(), source: "a".into(), title: id.into(), location: None, notes: None, url: None, all_day, start: 0., end: 0., from: at(from), to: at(to), repeats: None, canceled: false, on_map: false, alert: None, fixed: false }
+    Event { id: id.into(), source: "a".into(), title: id.into(), location: None, notes: None, url: None, all_day, start: 0., end: 0., from: at(from), to: at(to), repeats: None, canceled: false, on_map: false, alerts: Vec::new(), fixed: false, zone: None, invite: None, people: Vec::new(), meeting: None }
 }
 
 fn reminder(id: &str, due: Option<(Day, Option<(u8, u8)>)>, repeats: Option<(Every, u32)>) -> Reminder {
     let due = due.map(|(d, time)| Due { year: d.year, month: d.month, day: d.day, time });
-    Reminder { id: id.into(), source: "b".into(), title: id.into(), notes: None, url: None, priority: 0, due, repeats, done: false }
+    Reminder { id: id.into(), source: "b".into(), title: id.into(), notes: None, url: None, priority: 0, due, repeats, alert: None, done: false }
 }
 
 fn names(items: &[Item]) -> Vec<String> {
@@ -182,4 +182,42 @@ fn links_over_each_other_are_one() {
     let l = |at: std::ops::Range<usize>, url: &str| Link { at, url: url.into() };
     let all = with_links(vec![l(5..9, "a")], vec![l(0..4, "b"), l(8..12, "c"), l(12..14, "d")]);
     assert_eq!(all.iter().map(|l| l.url.as_str()).collect::<Vec<_>>(), ["b", "a", "d"]);
+}
+
+#[test]
+fn a_repeating_due_moves_to_its_next_time() {
+    let due = Due { year: 2027, month: 1, day: 31, time: Some((9, 30)) };
+    assert_eq!(due.next(Every::Day, 1), Due { year: 2027, month: 2, day: 1, time: Some((9, 30)) });
+    assert_eq!(due.next(Every::Week, 2), Due { year: 2027, month: 2, day: 14, time: Some((9, 30)) });
+    assert_eq!(due.next(Every::Month, 1), Due { year: 2027, month: 2, day: 28, time: Some((9, 30)) });
+    assert_eq!(due.next(Every::Year, 3), Due { year: 2030, month: 1, day: 31, time: Some((9, 30)) });
+}
+
+#[test]
+fn calendars_stand_by_account_as_the_system_shows_them() {
+    let s = |id: &str, title: &str, account: &str| Source { id: id.into(), title: title.into(), account: account.into(), ..Source::default() };
+    let mut all = vec![s("f", "家庭", "iCloud"), s("w", "GWU", "GWU"), s("g", "Gmail", "Gmail"), s("fam", "Family", "Gmail"), s("i", "iCloud", "iCloud"), s("h", "Holidays", "")];
+    in_order(&mut all, &[]);
+    let titles: Vec<&str> = all.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["iCloud", "家庭", "Gmail", "Family", "GWU", "Holidays"]);
+    // Dragged: 家庭 above iCloud, in its account alone.
+    in_order(&mut all, &["f".into(), "i".into()]);
+    let titles: Vec<&str> = all.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["家庭", "iCloud", "Gmail", "Family", "GWU", "Holidays"]);
+}
+
+#[test]
+fn an_online_meeting_is_found_where_it_is_written() {
+    let day = Day::new(2026, 12, 8);
+    let mut e = event("call", (day, 480), (day, 540), false);
+    assert_eq!(e.find_meeting(), None);
+    e.location = Some("Microsoft Teams Meeting".into());
+    e.notes = Some("Microsoft Teams meeting\nJoin: https://teams.microsoft.com/meet/2419280979574?p=rA22Wd8s\nNeed help?<https://aka.ms/JoinTeamsMeeting?omkt=en-US>".into());
+    let m = e.find_meeting().unwrap();
+    assert_eq!((m.service, m.url.as_str()), ("Microsoft Teams", "https://teams.microsoft.com/meet/2419280979574?p=rA22Wd8s"));
+    // A page's source, its address in a tag.
+    e.notes = Some("<p>Join <a href=\"https://us02web.zoom.us/j/8123456789?pwd=abc\">here</a></p>".into());
+    assert_eq!(e.find_meeting().map(|m| m.service), Some("Zoom"));
+    e.url = Some("https://meet.google.com/abc-defg-hij".into());
+    assert_eq!(e.find_meeting().map(|m| m.url), Some("https://meet.google.com/abc-defg-hij".into()));
 }

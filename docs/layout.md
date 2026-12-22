@@ -4,7 +4,7 @@ Where each part is, a line a file.
 
 ```
 Cargo.toml                 the workspace and the one version
-crates/toki-core/       everything without a window: paths, config, process, update, the faces fetched (faces.rs, packs.rs), the person kept once for every app of the studio (you.rs, the standards' copy), the CLI
+crates/toki-core/       everything without a window: paths, config, process, update, the faces fetched (faces.rs, packs.rs), the person kept once for every app of the studio (you.rs, the standards' copy), the weather fetched from MET Norway and summed by day (weather.rs), the CLI
 crates/toki-app/        the window
   src/main.rs                key bindings, menus, the menu bar item, a script's copy
   src/toki.rs                the app's one state: the days, what they hold, ticking, updates
@@ -12,10 +12,15 @@ crates/toki-app/        the window
   src/detail.rs              a row's details, in a window beside it
   src/edit.rs                the editor in that window, a right click's menus, the writes and their ⌘Z
   src/avatar.rs              the person's picture and name, the studio's (`toki_core::you`), at the sidebar's foot and in General
-  src/shell.rs               the main window: its frame, the sidebar, the strip, the day's panel
+  src/shell.rs               the main window: its frame, the sidebar, the head's line, the panel
   src/sources.rs             the calendars and lists themselves: made, renamed, colored, shared, followed, put away
   src/info.rs                a calendar's or a list's info in the details' window, and the card that makes one
-  src/views.rs               the main window's month, week and day
+  src/views.rs               the main window's month and day, and the hours they share
+  src/week.rs                the main window's week
+  src/pages.rs               the main window's year and the search
+  src/panel.rs               the panel beside the calendar's pages: the week's and the year's sums
+  src/second.rs              the second calendar: the Chinese lunar (toki-core's almanac) or another the system keeps, under a day, beside it and beside the year
+  src/weather.rs             the weather heading the panel: the day's card, the week's lines, its symbols drawn in layers (assets/icons/weather/)
   src/tasks.rs               the main window's reminders
   src/bubble.rs              the outline of both: a card with an arrow; how they fade and grow
   src/settings.rs            the settings window: rail, group, line, line_noted, passing

@@ -71,6 +71,23 @@ pub struct CalendarConfig {
     /// The main window's day and week beside its month; until the person
     /// says, they are there.
     pub day_and_week: Option<bool>,
+    /// The time zone the calendar is shown and written in, by its name
+    /// (`Asia/Shanghai`); none for the Mac's own.
+    pub time_zone: Option<String>,
+    /// The zones chosen last, the latest first, for the calendar or an
+    /// event: the short list offers them before the whole table.
+    pub recent_zones: Vec<String>,
+    /// The calendars and lists in the order the person dragged them to in
+    /// the sidebar, by their identifiers (`agenda::in_order`).
+    pub order: Vec<String>,
+    /// The weather beside the calendar, for the city of the zone it is
+    /// shown in; until the person says, it is there.
+    pub weather: Option<bool>,
+    /// The second calendar's kind, when it is shown (`lunar`): `chinese`
+    /// until the person picks another.
+    pub second: Option<String>,
+    /// The weather's units: `system`, `metric`, `us` or `uk`.
+    pub units: Option<String>,
 }
 
 impl Default for AppConfig {

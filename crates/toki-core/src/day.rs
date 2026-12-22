@@ -69,3 +69,23 @@ pub fn grid(month: Day, first: u8) -> Vec<Day> {
     let weeks = (before + days + 6) / 7;
     (0..weeks * 7).map(|i| start.plus(i - before)).collect()
 }
+
+/// The lane each span of days takes in a week, the first free from the
+/// top, each `(from, to)` in the order given: two that share a day are
+/// never in one lane.
+pub fn lanes(spans: &[(usize, usize)]) -> Vec<usize> {
+    let mut ends: Vec<usize> = Vec::new();
+    spans
+        .iter()
+        .map(|&(from, to)| match ends.iter().position(|&end| end < from) {
+            Some(l) => {
+                ends[l] = to;
+                l
+            }
+            None => {
+                ends.push(to);
+                ends.len() - 1
+            }
+        })
+        .collect()
+}

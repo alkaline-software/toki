@@ -20,7 +20,7 @@ use objc2::{MainThreadMarker, MainThreadOnly as _};
 use objc2_app_kit::{NSAppearance, NSAppearanceCustomization as _, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions, NSColor, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode};
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGColor, CGMutablePath};
-use objc2_quartz_core::{kCAFillRuleEvenOdd, CALayer, CAShapeLayer, CATransaction};
+use objc2_quartz_core::{kCAFillRuleEvenOdd, CAGradientLayer, CALayer, CAShapeLayer, CATransaction};
 
 use crate::bubble::Piece;
 
@@ -41,6 +41,13 @@ pub struct Backing {
     /// A soft wide shadow a little under the shape, and a close one that
     /// holds its edge, each cut out where the shape is.
     shadows: [(Retained<CALayer>, Retained<CAShapeLayer>); 2],
+    /// What of the shadows is let through: all of them but beyond the
+    /// arrow, where the window ends close to the shape and the shadow,
+    /// cut at its edge, stood on what is under it as a band. There they
+    /// fade to nothing at the window's edge.
+    shown: Retained<CALayer>,
+    whole: Retained<CALayer>,
+    fade: Retained<CAGradientLayer>,
     blur: Retained<NSVisualEffectView>,
     cut: Retained<CAShapeLayer>,
     face: Retained<NSView>,
@@ -80,6 +87,17 @@ impl Backing {
             }
             (layer, out)
         });
+        let (shown, whole, fade) = (CALayer::new(), CALayer::new(), CAGradientLayer::new());
+        let (opaque, clear) = (CGColor::new_srgb(0., 0., 0., 1.), CGColor::new_srgb(0., 0., 0., 0.));
+        whole.setBackgroundColor(Some(&opaque));
+        shown.addSublayer(&whole);
+        shown.addSublayer(&fade);
+        // A color is the object the system bridges it to.
+        let object = |c: &CFRetained<CGColor>| unsafe { &*(CFRetained::as_ptr(c).as_ptr() as *const objc2::runtime::AnyObject) };
+        unsafe { fade.setColors(Some(&objc2_foundation::NSArray::from_slice(&[object(&opaque), object(&clear)]))) };
+        if let Some(root) = shade.layer() {
+            unsafe { root.setMask(Some(&shown)) };
+        }
         let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), CGRect::ZERO);
         blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
         blur.setMaterial(NSVisualEffectMaterial::Popover);
@@ -95,7 +113,7 @@ impl Backing {
         content.addSubview_positioned_relativeTo(&face, NSWindowOrderingMode::Below, None);
         content.addSubview_positioned_relativeTo(&blur, NSWindowOrderingMode::Below, None);
         content.addSubview_positioned_relativeTo(&shade, NSWindowOrderingMode::Below, None);
-        Some(Self { shade, shadows, blur, cut, face, ground, edge, laid: RefCell::new(None) })
+        Some(Self { shade, shadows, shown, whole, fade, blur, cut, face, ground, edge, laid: RefCell::new(None) })
     }
 
     /// The shape as it is now.
@@ -124,6 +142,22 @@ impl Backing {
             layer.setShadowRadius(radius);
             out.setPath(Some(&round));
         }
+        // The fade runs from the shape's side to the window's edge beyond
+        // the arrow; a card under the menu bar has room all round.
+        let b = now.bubble;
+        let (shape_left, shape_right) = (f64::from(b.x), f64::from(b.x + b.w));
+        let (kept, faded, from_left) = match b.side {
+            crate::bubble::Side::Left => (CGRect { origin: CGPoint { x: shape_left, y: 0. }, size: CGSize { width: w - shape_left, height: h } }, CGRect { origin: CGPoint::ZERO, size: CGSize { width: shape_left, height: h } }, false),
+            crate::bubble::Side::Right => (CGRect { origin: CGPoint::ZERO, size: CGSize { width: shape_right, height: h } }, CGRect { origin: CGPoint { x: shape_right, y: 0. }, size: CGSize { width: w - shape_right, height: h } }, true),
+            crate::bubble::Side::Top => (bounds, CGRect::ZERO, true),
+        };
+        self.shown.setFrame(bounds);
+        self.whole.setFrame(kept);
+        self.fade.setFrame(faded);
+        // Opaque at the shape, clear at the window's edge.
+        let (start, end) = if from_left { (0., 1.) } else { (1., 0.) };
+        self.fade.setStartPoint(CGPoint { x: start, y: 0.5 });
+        self.fade.setEndPoint(CGPoint { x: end, y: 0.5 });
         self.face.setFrame(frame);
         // Drawn as finely as the screen: a layer made by hand is one point
         // a pixel until told.

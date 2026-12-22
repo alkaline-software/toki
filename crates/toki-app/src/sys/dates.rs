@@ -1,8 +1,8 @@
 //! Dates and times written as the system writes them in the window's
 //! language: the names of the months and of the days, their order, the
 //! marks between them. The language is the window's and the region the
-//! system's, so English in Australia puts the day before the month. Whether
-//! the clock goes to 12 or 24 is the person's setting.
+//! system's, so English in Australia puts the day before the month. The
+//! clock goes to 12, whatever the system's setting.
 //!
 //! The days handed here have no time zone, and neither do the formatters:
 //! each is at UTC, where a day begins at its number times 86400.
@@ -25,6 +25,8 @@ struct Kept {
     locale: Option<Retained<NSLocale>>,
     formatters: HashMap<Shape, Retained<NSDateFormatter>>,
     written: HashMap<(Shape, i64), String>,
+    /// Formatters of another calendar, by its identifier and the template.
+    others: HashMap<(&'static str, &'static str), Retained<NSDateFormatter>>,
 }
 
 thread_local! {
@@ -47,16 +49,6 @@ fn locale() -> Retained<NSLocale> {
     })
 }
 
-/// Whether the person's clock goes to 24: "j" stands for the hour as they
-/// have it, and comes back with an "a" for a clock of 12. A script says
-/// which (`TOKI_CLOCK=12`).
-fn to_24() -> bool {
-    if let Ok(clock) = std::env::var("TOKI_CLOCK") {
-        return clock != "12";
-    }
-    NSDateFormatter::dateFormatFromTemplate_options_locale(&NSString::from_str("j"), 0, Some(&NSLocale::currentLocale())).is_some_and(|f| !f.to_string().contains('a'))
-}
-
 fn formatter(shape: Shape) -> Retained<NSDateFormatter> {
     if let Some(f) = KEPT.with_borrow(|k| k.formatters.get(&shape).cloned()) {
         return f;
@@ -71,10 +63,12 @@ fn formatter(shape: Shape) -> Retained<NSDateFormatter> {
         Shape::Medium => "yMMMEd",
         Shape::Short => "MMMd",
         Shape::ShortYear => "yyMMMd",
-        Shape::Time if to_24() => "Hmm",
         Shape::Time => "hmm",
+        Shape::Hour => "h",
         Shape::Weekday => "EEEE",
         Shape::WeekdayShort => "EEE",
+        Shape::Year => "y",
+        Shape::MonthName => "MMMM",
     }));
     KEPT.with_borrow_mut(|k| k.formatters.insert(shape, f.clone()));
     f
@@ -95,6 +89,47 @@ pub fn day(shape: Shape, day: Day) -> String {
 
 pub fn time(minute: u16) -> String {
     written(Shape::Time, i64::from(minute) * 60)
+}
+
+/// The system's calendar of an identifier, at UTC, where every day here is.
+fn calendar_of(id: &'static str) -> Option<Retained<NSCalendar>> {
+    let c = NSCalendar::calendarWithIdentifier(&NSString::from_str(id))?;
+    c.setTimeZone(&NSTimeZone::timeZoneForSecondsFromGMT(0));
+    Some(c)
+}
+
+/// A day in another calendar (`islamic-umalqura`, `persian`), as the system
+/// writes it in the window's language from a template (`d`, `MMM`,
+/// `GyMMMMd`).
+pub fn other(id: &'static str, template: &'static str, day: Day) -> String {
+    let f = KEPT.with_borrow(|k| k.others.get(&(id, template)).cloned()).or_else(|| {
+        let f = NSDateFormatter::new();
+        f.setLocale(Some(&locale()));
+        let cal = calendar_of(id)?;
+        f.setCalendar(Some(&cal));
+        f.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));
+        f.setLocalizedDateFormatFromTemplate(&NSString::from_str(template));
+        KEPT.with_borrow_mut(|k| k.others.insert((id, template), f.clone()));
+        Some(f)
+    });
+    f.map_or_else(String::new, |f| f.stringFromDate(&NSDate::dateWithTimeIntervalSince1970(f64::from(day.number()) * 86400.)).to_string())
+}
+
+/// A day's number in its month in another calendar.
+pub fn other_day(id: &'static str, day: Day) -> Option<i64> {
+    use objc2_foundation::NSCalendarUnit;
+    Some(calendar_of(id)?.component_fromDate(NSCalendarUnit::Day, &NSDate::dateWithTimeIntervalSince1970(f64::from(day.number()) * 86400.)) as i64)
+}
+
+/// An hour alone, its half of the day with it: 6 AM, 上午6时.
+pub fn hour(hour: u16) -> String {
+    written(Shape::Hour, i64::from(hour % 24) * 3600)
+}
+
+/// The words for the two halves of the day: AM and PM, 上午 and 下午.
+pub fn halves() -> (String, String) {
+    let f = formatter(Shape::Time);
+    (f.AMSymbol().to_string(), f.PMSymbol().to_string())
 }
 
 /// The letter over each column of a month, from Sunday.
