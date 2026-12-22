@@ -107,9 +107,8 @@ fn key_bindings() -> Vec<KeyBinding> {
 }
 
 /// The menus at the screen's top, there while the settings are open and
-/// Toki is in the Dock, made again when the language changes. The day and
-/// the week are there while the setting has them.
-pub(crate) fn app_menus(day_and_week: bool) -> Vec<Menu> {
+/// Toki is in the Dock, made again when the language changes.
+pub(crate) fn app_menus() -> Vec<Menu> {
     let mac = cfg!(target_os = "macos");
     let mut app_items = vec![MenuItem::action(t("Settings…"), OpenSettings), MenuItem::separator()];
     if mac {
@@ -124,7 +123,7 @@ pub(crate) fn app_menus(day_and_week: bool) -> Vec<Menu> {
             disabled: false,
             items: [
                 vec![MenuItem::action(t("Calendar"), shell::ShowCalendar), MenuItem::action(t("Reminders"), shell::ShowReminders), MenuItem::separator()],
-                if day_and_week { vec![MenuItem::action(t("Day"), shell::ShowDay), MenuItem::action(t("Week"), shell::ShowWeek)] } else { vec![] },
+                vec![MenuItem::action(t("Day"), shell::ShowDay), MenuItem::action(t("Week"), shell::ShowWeek)],
                 vec![MenuItem::action(t("Month"), shell::ShowMonth), MenuItem::action(t("Year"), shell::ShowYear), MenuItem::separator()],
                 vec![MenuItem::action(t("Today"), shell::GoToday), MenuItem::action(t("Search"), shell::Search), MenuItem::separator(), MenuItem::action(t("Sidebar"), shell::ToggleSidebar)],
             ]
@@ -260,7 +259,7 @@ fn main() {
             m.update(cx, |m, cx| m.open_settings(None, cx));
         });
         cx.bind_keys(key_bindings());
-        cx.set_menus(app_menus(cfg.calendar.day_and_week.unwrap_or(true)));
+        cx.set_menus(app_menus());
 
         // A window closed by any way (its button, ⌘W, Escape).
         cx.on_window_closed(|cx, id| {
@@ -317,7 +316,11 @@ fn main() {
         // The main window, as an app with one opens; opened at login, Toki
         // starts in the menu bar alone (as Onyx does). Its first launch
         // asks for the calendar from there.
-        if !sys::launched_at_login() {
+        // Either way the calendar is read once at launch: by the main
+        // window as it opens, or so the card's first opening has its days.
+        if sys::launched_at_login() {
+            model.update(cx, |m, cx| m.read(true, cx));
+        } else {
             model.update(cx, |m, cx| m.open_main(cx));
         }
         let mut ui = ui_state::UiState::load();

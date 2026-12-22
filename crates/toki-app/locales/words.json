@@ -134,6 +134,15 @@
     "de": "Notizen hinzufügen",
     "es": "Añadir notas"
   },
+  "Add or Manage Accounts…": {
+    "zh-Hans": "添加或管理账户…",
+    "zh-Hant": "新增或管理帳號…",
+    "ja": "アカウントを追加・管理…",
+    "ko": "계정 추가 또는 관리…",
+    "fr": "Ajouter ou gérer des comptes…",
+    "de": "Accounts hinzufügen oder verwalten …",
+    "es": "Añadir o gestionar cuentas…"
+  },
   "Address": {
     "zh-Hans": "地址",
     "zh-Hant": "網址",
@@ -288,10 +297,10 @@
     "es": "Cambiar"
   },
   "Chinese lunar": {
-    "zh-Hans": "农历",
-    "zh-Hant": "農曆",
+    "zh-Hans": "中国农历",
+    "zh-Hant": "中國農曆",
     "ja": "中国の旧暦",
-    "ko": "음력",
+    "ko": "중국 음력",
     "fr": "Lunaire chinois",
     "de": "Chinesischer Mondkalender",
     "es": "Lunar chino"
@@ -556,15 +565,6 @@
     "fr": "Jour",
     "de": "Tag",
     "es": "Día"
-  },
-  "Day and week views": {
-    "zh-Hans": "日视图和周视图",
-    "zh-Hant": "日視圖和週視圖",
-    "ja": "日表示と週表示",
-    "ko": "일 보기 및 주 보기",
-    "fr": "Vues jour et semaine",
-    "de": "Tages- und Wochenansicht",
-    "es": "Vistas de día y semana"
   },
   "Days": {
     "zh-Hans": "天",
@@ -881,15 +881,6 @@
     "de": "Schrift",
     "es": "Fuente"
   },
-  "For the city of the calendar's time zone, from MET Norway.": {
-    "zh-Hans": "按日历所用时区的城市，数据来自挪威气象局。",
-    "zh-Hant": "按日曆所用時區的城市，資料來自挪威氣象局。",
-    "ja": "カレンダーのタイムゾーンの都市の天気。データはノルウェー気象研究所。",
-    "ko": "캘린더 시간대의 도시 날씨, 노르웨이 기상청 제공.",
-    "fr": "Pour la ville du fuseau horaire du calendrier, d’après MET Norway.",
-    "de": "Für die Stadt der Zeitzone des Kalenders, von MET Norway.",
-    "es": "Para la ciudad de la zona horaria del calendario, de MET Norway."
-  },
   "Free {time}": {
     "zh-Hans": "空闲 {time}",
     "zh-Hant": "空閒 {time}",
@@ -1060,15 +1051,6 @@
     "fr": "Écriture impossible : {why}",
     "de": "Konnte nicht geschrieben werden: {why}",
     "es": "No se pudo guardar: {why}"
-  },
-  "Its dates under the days; the Chinese with its solar terms and festivals.": {
-    "zh-Hans": "在日期下显示它的日子；农历另有节气和节日。",
-    "zh-Hant": "在日期下顯示它的日子；農曆另有節氣和節日。",
-    "ja": "日付の下にその暦の日を表示。中国の旧暦は二十四節気と祝日も。",
-    "ko": "날짜 아래에 그 달력의 날짜를 표시합니다. 음력은 절기와 명절도 함께.",
-    "fr": "Ses dates sous les jours ; le chinois avec ses termes solaires et ses fêtes.",
-    "de": "Seine Daten unter den Tagen; der chinesische mit Sonnenperioden und Festen.",
-    "es": "Sus fechas bajo los días; el chino con sus términos solares y fiestas."
   },
   "Jade": {
     "zh-Hans": "翡翠",
@@ -1303,15 +1285,6 @@
     "fr": "Jamais",
     "de": "Nie",
     "es": "Nunca"
-  },
-  "New (⌘N)": {
-    "zh-Hans": "新建 (⌘N)",
-    "zh-Hant": "新增 (⌘N)",
-    "ja": "新規 (⌘N)",
-    "ko": "새로 만들기 (⌘N)",
-    "fr": "Nouveau (⌘N)",
-    "de": "Neu (⌘N)",
-    "es": "Nuevo (⌘N)"
   },
   "New Calendar": {
     "zh-Hans": "新建日历",
@@ -2213,24 +2186,6 @@
     "de": "Heute (⌘T)",
     "es": "Hoy (⌘T)"
   },
-  "Toki shows your events on their days.": {
-    "zh-Hans": "Toki 会在日历中显示你的日程。",
-    "zh-Hant": "Toki 會在行事曆中顯示你的行程。",
-    "ja": "Tokiは予定をその日に表示します。",
-    "ko": "Toki가 이벤트를 해당 날짜에 표시합니다.",
-    "fr": "Toki affiche vos événements à leur date.",
-    "de": "Toki zeigt deine Ereignisse an ihren Tagen.",
-    "es": "Toki muestra tus eventos en sus días."
-  },
-  "Toki shows your reminders and ticks them off when you do.": {
-    "zh-Hans": "Toki 会显示你的待办，勾选后标为已完成。",
-    "zh-Hant": "Toki 會顯示你的待辦，勾選後標為已完成。",
-    "ja": "Tokiはリマインダーを表示し、チェックすると完了にします。",
-    "ko": "Toki가 미리 알림을 표시하고, 체크하면 완료로 표시합니다.",
-    "fr": "Toki affiche vos rappels et les marque comme terminés quand vous les cochez.",
-    "de": "Toki zeigt deine Erinnerungen und hakt sie ab, wenn du es tust.",
-    "es": "Toki muestra tus recordatorios y los completa cuando los marcas."
-  },
   "Tomorrow": {
     "zh-Hans": "明天",
     "zh-Hant": "明天",
@@ -2645,6 +2600,15 @@
     "de": "{n} Wochen vorher um {time}",
     "es": "{n} semanas antes a las {time}"
   },
+  "{shown} / {all} shown": {
+    "zh-Hans": "{shown} / {all} 显示",
+    "zh-Hant": "{shown} / {all} 顯示",
+    "ja": "{shown} / {all} 表示",
+    "ko": "{shown} / {all} 표시",
+    "fr": "{shown} / {all} affichés",
+    "de": "{shown} / {all} sichtbar",
+    "es": "{shown} / {all} visibles"
+  },
   "{studio} presents": {
     "zh-Hans": "{studio} 出品",
     "zh-Hant": "{studio} 出品",
@@ -2653,32 +2617,5 @@
     "fr": "{studio} présente",
     "de": "{studio} präsentiert",
     "es": "{studio} presenta"
-  },
-  "°C, km/h and mm": {
-    "zh-Hans": "°C、公里/时、毫米",
-    "zh-Hant": "°C、公里/時、毫米",
-    "ja": "°C、km/h、mm",
-    "ko": "°C, km/h, mm",
-    "fr": "°C, km/h et mm",
-    "de": "°C, km/h und mm",
-    "es": "°C, km/h y mm"
-  },
-  "°C, mph and mm": {
-    "zh-Hans": "°C、英里/时、毫米",
-    "zh-Hant": "°C、英里/時、毫米",
-    "ja": "°C、mph、mm",
-    "ko": "°C, mph, mm",
-    "fr": "°C, mph et mm",
-    "de": "°C, mph und mm",
-    "es": "°C, mph y mm"
-  },
-  "°F, mph and inches": {
-    "zh-Hans": "°F、英里/时、英寸",
-    "zh-Hant": "°F、英里/時、英寸",
-    "ja": "°F、mph、インチ",
-    "ko": "°F, mph, 인치",
-    "fr": "°F, mph et pouces",
-    "de": "°F, mph und Zoll",
-    "es": "°F, mph y pulgadas"
   }
 }

@@ -71,7 +71,7 @@ impl Toki {
         let grid_h = f32::from(self.main.grid.get().size.height);
         let square_h = if grid_h > 0. { grid_h / weeks as f32 } else { 110. };
         let room = (((square_h - SQUARE_HEAD - 4.) / CHIP_H).floor() as usize).max(1);
-        let names = h_flex().h(px(34.)).flex_shrink_0().border_b_1().border_color(line(&theme)).children(days.iter().take(7).map(|d| div().flex_1().h_full().px(px(10.)).flex().items_center().when_some(weekend(*d, &theme), |e, w| e.bg(w)).text_size(px(13.)).text_color(theme.muted_foreground).child(words(day_text(Shape::WeekdayShort, *d)))));
+        let names = h_flex().h(px(34.)).flex_shrink_0().border_b_1().border_color(line(&theme)).children(days.iter().take(7).map(|d| div().flex_1().h_full().px(px(10.)).flex().items_center().text_size(px(13.)).text_color(theme.muted_foreground).child(words(day_text(Shape::WeekdayShort, *d)))));
         let (t_page, way, moving) = self.turning();
         let rows: Vec<AnyElement> = days
             .chunks(7)

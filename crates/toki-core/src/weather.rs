@@ -188,8 +188,10 @@ fn http_date(s: &str) -> Option<i64> {
 /// The place of a time zone: its city's latitude and longitude, from the
 /// system's table of zones.
 pub fn place_of(zone: &str) -> Option<(f64, f64)> {
-    let table = std::fs::read_to_string("/usr/share/zoneinfo/zone.tab").ok()?;
-    place_in(&table, zone)
+    // The table comes with the system and does not change while the app
+    // runs: read once.
+    static TABLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    place_in(TABLE.get_or_init(|| std::fs::read_to_string("/usr/share/zoneinfo/zone.tab").unwrap_or_default()), zone)
 }
 
 /// The same, from the table's words.

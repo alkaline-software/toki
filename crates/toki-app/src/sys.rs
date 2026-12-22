@@ -214,10 +214,10 @@ pub fn time_text(minute: u16) -> String {
 #[cfg(target_os = "macos")]
 pub fn fahrenheit() -> bool {
     use objc2_foundation::{NSString, NSUserDefaults};
-    match NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str("AppleTemperatureUnit")) {
+    kept("fahrenheit", "", || match NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str("AppleTemperatureUnit")) {
         Some(unit) => unit.to_string() == "Fahrenheit",
         None => matches!(region().as_deref(), Some("US" | "LR" | "MM" | "BS" | "BZ" | "KY" | "PW")),
-    }
+    })
 }
 #[cfg(not(target_os = "macos"))]
 pub fn fahrenheit() -> bool {
@@ -229,7 +229,7 @@ pub fn fahrenheit() -> bool {
 pub fn region() -> Option<String> {
     use objc2_foundation::{NSLocale, NSLocaleCountryCode, NSString};
     // SAFETY: the key is the system's own constant.
-    NSLocale::currentLocale().objectForKey(unsafe { NSLocaleCountryCode }).and_then(|c| c.downcast::<NSString>().ok()).map(|c| c.to_string())
+    kept("region", "", || NSLocale::currentLocale().objectForKey(unsafe { NSLocaleCountryCode }).and_then(|c| c.downcast::<NSString>().ok()).map(|c| c.to_string()))
 }
 #[cfg(not(target_os = "macos"))]
 pub fn region() -> Option<String> {
@@ -260,7 +260,7 @@ pub fn day_halves() -> (String, String) {
 /// The letter of each day of the week, from Sunday.
 #[cfg(target_os = "macos")]
 pub fn weekday_letters() -> Vec<String> {
-    dates::weekday_letters()
+    kept("weekday letters", "", dates::weekday_letters)
 }
 #[cfg(not(target_os = "macos"))]
 pub fn weekday_letters() -> Vec<String> {
@@ -270,7 +270,7 @@ pub fn weekday_letters() -> Vec<String> {
 /// How long something lasts, in words.
 #[cfg(target_os = "macos")]
 pub fn lasting_text(seconds: f64) -> Option<String> {
-    dates::lasting(seconds)
+    kept("lasting", &(seconds.round() as i64).to_string(), || dates::lasting(seconds))
 }
 #[cfg(not(target_os = "macos"))]
 pub fn lasting_text(seconds: f64) -> Option<String> {
@@ -280,7 +280,7 @@ pub fn lasting_text(seconds: f64) -> Option<String> {
 /// The day a week starts on in the system's settings, 0 for Sunday.
 #[cfg(target_os = "macos")]
 pub fn first_weekday() -> u8 {
-    dates::first_weekday()
+    kept("first weekday", "", dates::first_weekday)
 }
 #[cfg(not(target_os = "macos"))]
 pub fn first_weekday() -> u8 {
@@ -292,9 +292,31 @@ pub fn first_weekday() -> u8 {
 #[cfg(target_os = "macos")]
 pub fn forget_dates() {
     dates::forget();
+    ANSWERS.take();
 }
 #[cfg(not(target_os = "macos"))]
-pub fn forget_dates() {}
+pub fn forget_dates() {
+    ANSWERS.take();
+}
+
+thread_local! {
+    /// What the system answered (a zone's name, its city, the languages,
+    /// the first day of the week), by the question and what it was about:
+    /// a frame asks the same many times over, and each answer is a call
+    /// into the system. Let go with the dates (`forget_dates`), when the
+    /// day, the zone, the language or the system's settings change.
+    static ANSWERS: std::cell::RefCell<std::collections::HashMap<(&'static str, String), Box<dyn std::any::Any>>> = std::cell::RefCell::default();
+}
+
+/// The system's answer to `what` about `key`, asked once until forgotten.
+fn kept<T: Clone + 'static>(what: &'static str, key: &str, ask: impl FnOnce() -> T) -> T {
+    if let Some(v) = ANSWERS.with_borrow(|a| a.get(&(what, key.to_string())).and_then(|v| v.downcast_ref::<T>()).cloned()) {
+        return v;
+    }
+    let v = ask();
+    ANSWERS.with_borrow_mut(|a| a.insert((what, key.to_string()), Box::new(v.clone())));
+    v
+}
 
 /// Now, in seconds since 1970.
 pub fn now() -> f64 {
@@ -439,15 +461,22 @@ pub const ZONES: [&str; 30] = [
 /// the link the system keeps (`/etc/localtime`, into `zoneinfo/`).
 #[cfg(target_os = "macos")]
 pub(crate) fn mac_zone() -> Option<String> {
-    let to = std::fs::read_link("/etc/localtime").ok()?;
-    let to = to.to_string_lossy();
-    to.split_once("zoneinfo/").map(|(_, z)| z.to_string())
+    kept("mac zone", "", || {
+        let to = std::fs::read_link("/etc/localtime").ok()?;
+        let to = to.to_string_lossy();
+        to.split_once("zoneinfo/").map(|(_, z)| z.to_string())
+    })
 }
 
 /// How far a zone (or the Mac's, with none) is ahead of UTC now, in
 /// seconds, its summer time counted.
 #[cfg(target_os = "macos")]
 pub fn zone_offset(name: Option<&str>) -> i64 {
+    // Kept for the hour: summer time begins with no notice.
+    kept("zone offset", &format!("{name:?} {}", now() as i64 / 3600), || zone_offset_asked(name))
+}
+#[cfg(target_os = "macos")]
+fn zone_offset_asked(name: Option<&str>) -> i64 {
     use objc2_foundation::{NSString, NSTimeZone};
     let zone = match name {
         Some(n) => NSTimeZone::timeZoneWithName(&NSString::from_str(n)),
@@ -464,6 +493,10 @@ pub fn zone_offset(_: Option<&str>) -> i64 {
 /// exemplar city, as the system names it: 悉尼, Sydney).
 #[cfg(target_os = "macos")]
 pub fn zone_city(name: Option<&str>) -> String {
+    kept("zone city", &format!("{name:?}"), || zone_city_asked(name))
+}
+#[cfg(target_os = "macos")]
+fn zone_city_asked(name: Option<&str>) -> String {
     use objc2_foundation::{NSDate, NSDateFormatter, NSLocale, NSString, NSTimeZone};
     let zone = match name {
         Some(n) => NSTimeZone::timeZoneWithName(&NSString::from_str(n)),
@@ -525,6 +558,10 @@ pub fn set_time_zone(_name: Option<&str>) {}
 /// Mac's own with none.
 #[cfg(target_os = "macos")]
 pub fn zone_name(name: Option<&str>) -> String {
+    kept("zone name", &format!("{name:?}"), || zone_name_asked(name))
+}
+#[cfg(target_os = "macos")]
+fn zone_name_asked(name: Option<&str>) -> String {
     use objc2_foundation::{NSLocale, NSString, NSTimeZone, NSTimeZoneNameStyle};
     let zone = match name {
         Some(n) => NSTimeZone::timeZoneWithName(&NSString::from_str(n)),
@@ -683,14 +720,15 @@ pub fn on_desktop_moved(told: impl Fn() + 'static) {
 pub fn on_desktop_moved(_told: impl Fn() + 'static) {}
 
 /// `told` each time the day changes, at midnight, or at waking when it
-/// changed while the Mac slept; and each time the time zone changes. The
+/// changed while the Mac slept; each time the time zone changes; and each
+/// time the system's region or its formats change (Language & Region). The
 /// system says so: nothing is asked of the clock meanwhile.
 #[cfg(target_os = "macos")]
 pub fn on_day_changed(told: impl Fn() + 'static) {
-    use objc2_foundation::{NSCalendarDayChangedNotification, NSNotificationCenter, NSSystemTimeZoneDidChangeNotification};
+    use objc2_foundation::{NSCalendarDayChangedNotification, NSCurrentLocaleDidChangeNotification, NSNotificationCenter, NSSystemTimeZoneDidChangeNotification};
     let told = std::rc::Rc::new(told);
     let center = NSNotificationCenter::defaultCenter();
-    for name in unsafe { [NSCalendarDayChangedNotification, NSSystemTimeZoneDidChangeNotification] } {
+    for name in unsafe { [NSCalendarDayChangedNotification, NSSystemTimeZoneDidChangeNotification, NSCurrentLocaleDidChangeNotification] } {
         let told = told.clone();
         hear(&center, name, move || told());
     }
@@ -1066,8 +1104,10 @@ mod languages {
 /// was given of its own.
 #[cfg(target_os = "macos")]
 pub fn system_languages() -> Vec<String> {
-    let all = languages::system();
-    if all.is_empty() { sys_locale::get_locales().collect() } else { all }
+    kept("system languages", "", || {
+        let all = languages::system();
+        if all.is_empty() { sys_locale::get_locales().collect() } else { all }
+    })
 }
 #[cfg(not(target_os = "macos"))]
 pub fn system_languages() -> Vec<String> {

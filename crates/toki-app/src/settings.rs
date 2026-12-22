@@ -99,7 +99,7 @@ impl Render for SettingsView {
 pub fn open(toki: WeakEntity<Toki>, cx: &mut App) {
     let Some(m) = toki.upgrade() else { return };
     // In the Dock before the window opens, so it opens in front.
-    cx.set_menus(crate::app_menus(m.read(cx).day_and_week()));
+    cx.set_menus(crate::app_menus());
     if let Some(handle) = m.read(cx).settings {
         if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
             cx.activate(true);
@@ -195,6 +195,11 @@ pub(crate) fn group(title: Option<SharedString>, aside: Option<AnyElement>, rows
     });
     v_flex().gap(px(6.)).children(head).child(card(rows, theme)).into_any_element()
 }
+
+/// A calendar's pill's height on its account's card.
+const PILL_H: f32 = 30.;
+/// The account's column at the left of its card.
+const ACCOUNT_W: f32 = 120.;
 
 /// The ground of a group: a card a shade off the page, with a hairline
 /// between its rows. A row that paints its own ground rounds it where it
@@ -493,6 +498,7 @@ impl Toki {
         let ground = card_ground(&theme);
         let swatches = h_flex().gap(px(10.)).children(crate::look::ACCENTS.iter().map(|a| {
             let key = a.key;
+            let name = a.name;
             let color = Rgba::try_from(crate::look::accent_hex(key, dark)).map(Hsla::from).unwrap_or(theme.primary);
             div()
                 .id(SharedString::from(format!("accent-{key}")))
@@ -506,6 +512,8 @@ impl Toki {
                 // The chosen one is marked by a ring inside it, so every
                 // disc is one size and the row's ends are its first and last.
                 .when(key == chosen, |d| d.child(div().size(px(14.)).rounded_full().border_2().border_color(ground)))
+                // Its name where the pointer rests, the row saying none.
+                .managed_tooltip(move |window, cx| tip(t(name), window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.cfg.app.accent = key.to_string();
                     let _ = Config::edit(|c| c.app.accent = key.to_string());
@@ -515,7 +523,6 @@ impl Toki {
                     cx.notify();
                 }))
         }));
-        let accent_name = t(crate::look::accent(&self.cfg.app.accent).name);
         // How much shows through the calendar, which comes while this is
         // moved. The way back to where it began is there while it is
         // elsewhere, in room the row always has.
@@ -556,7 +563,7 @@ impl Toki {
             )
         });
         let glass = h_flex().gap(px(10.)).items_center().child(reset).child(div().w(px(38.)).text_right().text_size(px(12.5)).text_color(theme.muted_foreground).child(format!("{at}%"))).child(slider);
-        vec![line(t("Appearance").into(), None, looks.into_any_element(), &theme), line(t("Accent").into(), Some(accent_name.into()), swatches.into_any_element(), &theme), line(t("Frosted glass").into(), None, glass.into_any_element(), &theme)]
+        vec![line(t("Appearance").into(), None, looks.into_any_element(), &theme), line(t("Accent").into(), None, swatches.into_any_element(), &theme), line(t("Frosted glass").into(), None, glass.into_any_element(), &theme)]
     }
 
     fn general_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -573,7 +580,6 @@ impl Toki {
             Rc::new(|this: &mut Self, key, _, cx| this.edit(|c| c.calendar.week_start = key.to_string(), false, cx)),
             cx,
         ));
-        let scales = self.motion.switch("day-and-week", self.day_and_week(), Rc::new(|this: &mut Self, on, _, cx| this.set_day_and_week(on, cx)), cx);
         // The weather's units: the system's, or one of the three ways
         // forecasts are told; under its name, what the one chosen is.
         let units_key = match self.cfg.calendar.units.as_deref() {
@@ -581,11 +587,6 @@ impl Toki {
             Some("us") => "us",
             Some("uk") => "uk",
             _ => "system",
-        };
-        let units_said = match crate::weather::Units::of(units_key) {
-            crate::weather::Units::Metric => t("°C, km/h and mm"),
-            crate::weather::Units::Us => t("°F, mph and inches"),
-            crate::weather::Units::Uk => t("°C, mph and mm"),
         };
         let units = div().w(CONTROL_W).child(self.motion.segmented(
             "units",
@@ -685,10 +686,9 @@ impl Toki {
                 None,
                 vec![
                     line(t("Week starts on").into(), None, week.into_any_element(), &theme),
-                    line(t("Day and week views").into(), None, scales, &theme),
-                    line(t("Second calendar").into(), Some(t("Its dates under the days; the Chinese with its solar terms and festivals.").into()), h_flex().gap(px(10.)).items_center().child(second_pill).child(lunar).into_any_element(), &theme),
-                    line(t("Weather").into(), Some(t("For the city of the calendar's time zone, from MET Norway.").into()), weather, &theme),
-                    line(t("Units").into(), Some(units_said.into()), units, &theme),
+                    line(t("Second calendar").into(), None, h_flex().gap(px(10.)).items_center().child(second_pill).child(lunar).into_any_element(), &theme),
+                    line(t("Weather").into(), None, weather, &theme),
+                    line(t("Units").into(), None, units, &theme),
                     line(t("Show in menu bar").into(), None, bar, &theme),
                     line(t("Open at login").into(), None, login, &theme),
                 ],
@@ -699,8 +699,8 @@ impl Toki {
                 Some(t("Permissions").into()),
                 None,
                 vec![
-                    line(t("Calendars").into(), Some(t("Toki shows your events on their days.").into()), Self::permit(Kind::Events, self.events_access, cx), &theme),
-                    line(t("Reminders").into(), Some(t("Toki shows your reminders and ticks them off when you do.").into()), Self::permit(Kind::Reminders, self.reminders_access, cx), &theme),
+                    line(t("Calendars").into(), None, Self::permit(Kind::Events, self.events_access, cx), &theme),
+                    line(t("Reminders").into(), None, Self::permit(Kind::Reminders, self.reminders_access, cx), &theme),
                 ],
                 &theme,
             ),
@@ -741,53 +741,92 @@ impl Toki {
             .into_any_element()
     }
 
-    /// Which calendars and which lists of reminders are shown, a tick each
-    /// in its color, or where the system has to be asked first, the way to.
+    /// Which calendars and which lists of reminders are shown, or where the
+    /// system has to be asked first, the way to. Each account on a card of
+    /// its own, in the sidebar's order: a head with the account's sign, its
+    /// name and how many of its own are shown, then its calendars two to a
+    /// row, each a tile washed in its color while it is shown.
     fn calendar_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let (calendars, lists) = (self.calendars.clone(), self.lists.clone());
-        let mut kind = |kind: Kind, name: &'static str, why: &'static str, given: Access, all: Vec<Source>| {
-            let body = if given != Access::Given {
-                line(t(name).into(), Some(t(why).into()), Self::permit(kind, given, cx), &theme)
-            } else {
-                // Each account's together under its name, which two accounts
-                // with a calendar of one name are told apart by; with one
-                // account there is nothing to tell. Two to a row, so most
-                // people's fit the page.
-                let mut accounts: Vec<(&str, Vec<&Source>)> = Vec::new();
-                for s in &all {
-                    match accounts.iter_mut().find(|(a, _)| *a == s.account) {
-                        Some((_, list)) => list.push(s),
-                        None => accounts.push((&s.account, vec![s])),
-                    }
+        let mut kind = |kind: Kind, name: &'static str, given: Access, all: Vec<Source>| {
+            if given != Access::Given {
+                return group(None, None, vec![line(t(name).into(), None, Self::permit(kind, given, cx), &theme)], &theme);
+            }
+            let hidden = if kind == Kind::Events { &self.cfg.calendar.hidden_calendars } else { &self.cfg.calendar.hidden_lists };
+            let mut accounts: Vec<(String, Vec<&Source>)> = Vec::new();
+            for s in &all {
+                match accounts.iter_mut().find(|(a, _)| *a == s.account) {
+                    Some((_, list)) => list.push(s),
+                    None => accounts.push((s.account.clone(), vec![s])),
                 }
-                accounts.sort_by_key(|(a, _)| a.to_lowercase());
-                let several = accounts.len() > 1;
-                let mut rows: Vec<Div> = Vec::new();
-                for (account, list) in accounts {
-                    if several {
-                        rows.push(div().px(px(8.)).pt(px(if rows.is_empty() { 6. } else { 10. })).pb(px(2.)).text_size(px(11.5)).text_color(theme.muted_foreground).truncate().child(account.to_string()));
-                    }
-                    for pair in list.chunks(2) {
-                        let ticks: Vec<AnyElement> = pair.iter().map(|s| self.source_tick(kind, s, cx)).collect();
-                        rows.push(h_flex().gap(px(8.)).children(ticks).when(pair.len() == 1, |d| d.child(div().flex_1())));
-                    }
-                }
-                v_flex().p(px(6.)).min_h(px(46.)).children(rows).into_any_element()
-            };
-            group((given == Access::Given).then(|| t(name).into()), None, vec![body], &theme)
+            }
+            let cards = accounts.into_iter().map(|(account, list)| {
+                let shown = list.iter().filter(|s| !hidden.contains(&s.id)).count();
+                let sign = if list.iter().all(|s| s.subscribed) {
+                    "icons/rss.svg"
+                } else if account.eq_ignore_ascii_case("icloud") {
+                    "icons/weather/cloud.svg"
+                } else if list.iter().all(|s| s.fixed || !s.writable) && list.iter().all(|s| s.url.is_none()) && !list.iter().any(|s| s.can_share) {
+                    "icons/calendar.svg"
+                } else {
+                    "icons/at.svg"
+                };
+                // The account at the left, its sign and name over how many
+                // of its own are shown; its calendars at the right as pills,
+                // as many to a line as fit.
+                let side = v_flex()
+                    .w(px(ACCOUNT_W))
+                    .flex_shrink_0()
+                    .pt(px(5.))
+                    .gap(px(3.))
+                    .child(h_flex().gap(px(6.)).items_center().text_color(theme.muted_foreground).child(Icon::default().path(sign).with_size(px(14.))).child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(account.clone())))
+                    .child(div().text_size(px(11.5)).text_color(theme.muted_foreground).child(tf("{shown} / {all} shown", &[("shown", &shown.to_string()), ("all", &list.len().to_string())])));
+                let pills: Vec<AnyElement> = list.iter().map(|s| self.source_tick(kind, s, cx)).collect();
+                h_flex()
+                    .px(px(16.))
+                    .py(px(14.))
+                    .gap(px(16.))
+                    .items_start()
+                    .rounded(CARD_R)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(card_ground(&theme))
+                    .child(side)
+                    .child(h_flex().flex_1().min_w_0().flex_wrap().gap(px(8.)).children(pills))
+                    .into_any_element()
+            });
+            // The accounts are the system's: Toki cannot add one or take
+            // one away, so the way to where they are, beside the calendars'
+            // name. The lists are in the same accounts.
+            let accounts_pill = (kind == Kind::Events).then(|| {
+                small_pill("accounts", "icons/external-link.svg", t("Add or Manage Accounts…"), Press::Quiet, false, &theme)
+                    .on_click(|_, _, _| crate::sys::open("x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension"))
+                    .into_any_element()
+            });
+            v_flex()
+                .gap(px(6.))
+                .child(h_flex().min_h(px(20.)).px(px(14.)).items_center().justify_between().child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(t(name))).children(accounts_pill))
+                .child(v_flex().gap(px(10.)).children(cards))
+                .into_any_element()
         };
         vec![
-            kind(Kind::Events, phrase("Calendars"), phrase("Toki shows your events on their days."), self.events_access, calendars),
-            kind(Kind::Reminders, phrase("Reminders"), phrase("Toki shows your reminders and ticks them off when you do."), self.reminders_access, lists),
+            kind(Kind::Events, phrase("Calendars"), self.events_access, calendars),
+            kind(Kind::Reminders, phrase("Reminders"), self.reminders_access, lists),
         ]
     }
 
+    /// A calendar on its account's card, a pill a press shows it or hides
+    /// with: shown, filled with its color, its dot and name in the ink that
+    /// reads on it; hidden, edged in its color on the page's ground, its
+    /// dot its color and its name quiet. The fill, the edge and the inks
+    /// turn together.
     fn source_tick(&self, kind: Kind, s: &Source, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let hidden = if kind == Kind::Events { &self.cfg.calendar.hidden_calendars } else { &self.cfg.calendar.hidden_lists };
         let on = !hidden.contains(&s.id);
         let ink = crate::card::seen(color(s), &theme);
+        let over = crate::card::on_color(ink);
         let filled = self.motion.amount(&format!("shown-{}", s.id), on, cx);
         let at = filled.unwrap_or(if on { 1. } else { 0. });
         let id = s.id.clone();
@@ -795,15 +834,18 @@ impl Toki {
         h_flex()
             .id(ElementId::Name(format!("source-{}", s.id).into()))
             .relative()
-            .flex_1()
-            .min_w_0()
-            .h(px(32.))
-            .px(px(8.))
-            .gap(px(9.))
+            .max_w_full()
+            .h(px(PILL_H))
+            .pl(px(10.))
+            .pr(px(13.))
+            .gap(px(7.))
             .items_center()
-            .rounded(px(7.))
+            .rounded(px(PILL_H / 2.))
+            .border(px(1.5))
+            .border_color(mix(ink.opacity(0.55), ink, at))
+            .bg(mix(theme.background, ink, at))
             .cursor_pointer()
-            .bg(theme.foreground.opacity(0.05 * lit(&hover).0))
+            .child(div().absolute().inset_0().rounded(px(PILL_H / 2.)).bg(theme.foreground.opacity(0.07 * lit(&hover).0)))
             .child(hover_layer(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let id = id.clone();
@@ -821,18 +863,9 @@ impl Toki {
                     cx,
                 );
             }))
-            .child(
-                div()
-                    .relative()
-                    .flex_shrink_0()
-                    .size(px(16.))
-                    .rounded(px(5.))
-                    .border_2()
-                    .border_color(ink)
-                    .child(div().absolute().top(px(-2.)).left(px(-2.)).size(px(16.)).rounded(px(5.)).bg(ink).opacity(at).flex().items_center().justify_center().child(Icon::default().path("icons/check.svg").with_size(px(12.)).text_color(crate::card::on_color(ink))))
-                    .when(filled.is_some(), |d| d.child(crate::widgets::next_frame())),
-            )
-            .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(if on { theme.foreground } else { theme.muted_foreground }).child(s.title.clone()))
+            .child(div().relative().flex_shrink_0().size(px(8.)).rounded_full().bg(mix(ink, over, at)))
+            .child(div().relative().min_w_0().truncate().text_size(px(13.)).text_color(mix(theme.muted_foreground, over, at)).child(s.title.clone()))
+            .when(filled.is_some(), |d| d.child(crate::widgets::next_frame()))
             .into_any_element()
     }
 
@@ -1012,7 +1045,7 @@ impl Toki {
             crate::sys::set_own_language(if code == "system" { None } else { crate::i18n::LANGS.iter().find(|(c, _, _)| *c == code).map(|(_, _, bundle)| *bundle).or(Some("en")) });
             crate::i18n::set(&code);
             crate::sys::forget_dates();
-            cx.set_menus(crate::app_menus(self.day_and_week()));
+            cx.set_menus(crate::app_menus());
             self.name_menu();
             self.arrange();
             self.lang_at = Some(Instant::now());

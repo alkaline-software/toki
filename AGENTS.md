@@ -11,6 +11,7 @@ This file is the map: what the product is, the rules in a line each, and which d
 - Nothing jumps, a hover and a press included: `widgets::hover_layer` and `lit`, never gpui's `hover` style.
 - A card that floats is solid before its shadow comes (`widgets::lift`).
 - Only what is on top answers the pointer.
+- What the app can do is done in the app, never by sending the person to another; only what it cannot (a permission, the system's accounts) goes straight to System Settings' pane for it. (`docs/principles.md`)
 - A hover lights all of what a press acts on, edge to edge, with its corners: never a plate set in from it, never a strip through it.
 - A window draws only its own menu: `Menus::drawn`, never `open` and `gone` apart.
 - What opens over the main window is its child (`sys::hold_over`); only the card and what opens from it float.

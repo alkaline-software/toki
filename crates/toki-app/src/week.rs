@@ -144,7 +144,6 @@ impl Toki {
                     .cursor_pointer()
                     .border_l_1()
                     .border_color(line(&theme))
-                    .when_some(weekend(day, &theme), |d, w| d.bg(w))
                     .child(div().absolute().inset_0().bg(theme.primary.opacity(if today { 0.08 } else { 0. } + 0.05 * on)))
                     .child(div().absolute().inset_0().bg(theme.foreground.opacity(0.03 * lit(&key).0)))
                     .child(hover_layer(key))
@@ -153,7 +152,7 @@ impl Toki {
                         swallow_click(window, cx);
                         this.main_choose(day, cx);
                         if e.click_count() == 2 {
-                            this.main_show(if this.day_and_week() { "day" } else { "month" }, cx);
+                            this.main_show("day", cx);
                         }
                     }))
                     .child(div().max_w_full().truncate().text_size(px(12.)).line_height(px(15.)).text_color(if today { theme.primary } else { theme.muted_foreground }).child(words(day_text(Shape::WeekdayShort, day))))

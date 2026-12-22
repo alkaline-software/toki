@@ -81,6 +81,34 @@ pub fn hover_layer(key: impl Into<SharedString>) -> AnyElement {
 }
 
 thread_local! {
+    /// The place under the pointer in each group drawn as one (`point_at`).
+    static POINTED: RefCell<HashMap<SharedString, SharedString>> = RefCell::default();
+}
+
+/// The place under the pointer among a group drawn as one element (the
+/// days of a month painted on a canvas), for `lit` as `hover_layer` gives
+/// it for one: `key` comes on and the group's last goes; with none, the
+/// last goes.
+pub fn point_at(group: &str, key: Option<SharedString>, window: &mut Window) {
+    let was = POINTED.with_borrow(|p| p.get(group).cloned());
+    if was == key {
+        return;
+    }
+    HOVERS.with(|h| {
+        let mut all = h.borrow_mut();
+        for (k, on) in was.into_iter().map(|k| (k, false)).chain(key.clone().map(|k| (k, true))) {
+            let from = all.get(&k).map_or(0., |&(was, at, from)| fade_to(was, at, from).0);
+            all.insert(k, (on, Instant::now(), from));
+        }
+    });
+    POINTED.with_borrow_mut(|p| match key {
+        Some(k) => p.insert(group.into(), k),
+        None => p.remove(group),
+    });
+    window.refresh();
+}
+
+thread_local! {
     /// Each thing a press turns on or off, by its key: whether it is on,
     /// since when, and how far on it stood then.
     static CHOSEN: RefCell<HashMap<SharedString, (bool, Instant, f32)>> = RefCell::default();
@@ -663,7 +691,7 @@ impl Motion {
     /// The same, a size larger: the main window's views.
     #[allow(clippy::too_many_arguments)]
     pub fn segmented_sized<V: 'static>(&self, control: &'static str, options: Vec<(&'static str, &'static str, SharedString)>, current: &'static str, fill: bool, large: bool, on: Rc<dyn Fn(&mut V, &'static str, &mut Window, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
-        let (pad, seg_h, seg_px, seg_text, round) = if large { (px(3.), px(28.), px(18.), px(13.5), px(8.)) } else { (px(3.), px(22.), px(11.), px(12.5), px(6.)) };
+        let (pad, seg_h, seg_px, seg_text, round) = if large { (px(3.), px(24.), px(15.), px(13.), px(6.)) } else { (px(3.), px(22.), px(11.), px(12.5), px(6.)) };
         let theme = cx.theme().clone();
         let dark = theme.mode.is_dark();
         let track_bg = if dark { theme.tab_bar_segmented } else { theme.muted };

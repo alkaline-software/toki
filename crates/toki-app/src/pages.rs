@@ -16,7 +16,22 @@ use crate::fonts::words;
 use crate::i18n::t;
 use crate::sys::{day_text, time_text, Shape};
 use crate::toki::{color, Toki};
-use crate::widgets::{hover_layer, lit, next_frame, swallow_click};
+use crate::widgets::{hover_layer, lit, next_frame, point_at, swallow_click};
+
+/// A day of the year's page as it is painted: its place in the month's
+/// grid, its number and ink, its disc (today, chosen, or under the
+/// pointer) and the colors of what is on it.
+/// The room between a month's weeks on the year's page.
+const ROW_GAP: f32 = 2.;
+
+struct YearCell {
+    at: usize,
+    number: SharedString,
+    ink: Hsla,
+    bold: bool,
+    disc: Option<Hsla>,
+    dots: Vec<Hsla>,
+}
 
 impl Toki {
     // -- the year ----------------------------------------------------------------------------
@@ -55,11 +70,13 @@ impl Toki {
         let dots = self.main.year_dots.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
         let letters = crate::sys::weekday_letters();
         let (t_page, way, moving) = self.turning();
-        let to_day = if self.day_and_week() { "day" } else { "month" };
+        let to_day = "day";
         // Its weeks as tall as the page has room for, the whole year in
         // view: the wheel turns the year, so nothing scrolls.
         let page_h = f32::from(self.main.page_at.get().size.height);
-        let row_h = if page_h > 0. { ((page_h - 28. - 36. - 3. * 46.) / 18.).clamp(16., 30.) } else { 25. };
+        // Three rows of months, each six weeks with five gaps between them.
+        let row_h = if page_h > 0. { ((page_h - 28. - 36. - 3. * 46. - 3. * 5. * ROW_GAP) / 18.).clamp(16., 30.) } else { 25. };
+        let pitch = row_h + ROW_GAP;
         let disc_d = (row_h - 3.).min(24.);
         let month = |this: &mut Self, m: u8, cx: &mut Context<Self>| -> AnyElement {
             let first = Day::new(year, m, 1);
@@ -85,41 +102,100 @@ impl Toki {
                 }))
                 .child(words(day_text(Shape::MonthName, first)));
             let week = h_flex().children((0..7).map(|n| div().flex_1().flex().justify_center().text_size(px(11.)).text_color(theme.muted_foreground).child(words(letters.get((n + usize::from(week_start)) % 7).cloned().unwrap_or_default()))));
+            // The days painted on one canvas, a month at a time: a frame
+            // lays out twelve of them where it laid out five hundred cells.
+            // The pointer's place picks the day it lights and presses.
             let days = grid(first, week_start);
-            let rows = days.chunks(7).enumerate().map(|(r, row)| {
-                h_flex().children(row.iter().enumerate().map(|(c, day)| {
-                    let day = *day;
-                    if day.month != m {
-                        return div().flex_1().h(px(row_h)).into_any_element();
-                    }
-                    let key = format!("main-year-{}", day.number());
+            let weeks = days.len() / 7;
+            let group: SharedString = format!("main-year-grid-{m}").into();
+            let dark = theme.mode.is_dark();
+            let mut lit_moving = false;
+            let cells: Vec<YearCell> = days
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.month == m)
+                .map(|(n, &day)| {
                     let (is_today, is_chosen) = (day == today, day == chosen);
-                    let hover = if is_today || is_chosen { 0. } else { lit(&key).0 };
-                    let disc = |d: Div| d.absolute().top(px(1.)).left(relative(0.5)).ml(px(-disc_d / 2.)).size(px(disc_d)).rounded_full();
-                    div()
-                        .id(ElementId::Name(key.clone().into()))
-                        .relative()
-                        .flex_1()
-                        .h(px(row_h))
-                        .cursor_pointer()
-                        .child(hover_layer(key))
-                        .when(hover > 0., |d| d.child(disc(div()).bg(theme.foreground.opacity(0.07 * hover))))
-                        .when(is_chosen && !is_today, |d| d.child(disc(div()).bg(theme.primary.opacity(if theme.mode.is_dark() { 0.26 } else { 0.16 }))))
-                        .when(is_today, |d| d.child(disc(div()).bg(theme.primary)))
-                        .child(div().absolute().top(px(1.)).left_0().right_0().h(px(disc_d)).flex().items_center().justify_center().text_size(px(12.)).text_color(if is_today { theme.primary_foreground } else { theme.foreground }).when(is_today || is_chosen, |d| d.font_weight(FontWeight::SEMIBOLD)).child(day.day.to_string()))
-                        .child(h_flex().absolute().left_0().right_0().top(px(disc_d - 2.5)).justify_center().gap(px(2.)).children(dots.get(m as usize - 1).and_then(|d| d.get(r * 7 + c)).into_iter().flatten().map(|c| div().size(px(3.)).rounded_full().bg(if is_today { theme.primary_foreground } else { seen(*c, &theme) }))))
-                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                            swallow_click(window, cx);
-                            this.main_choose(day, cx);
-                            if e.click_count() == 2 {
-                                this.main_show(to_day, cx);
-                            }
-                        }))
-                        .into_any_element()
+                    let (hover, moving) = lit(&format!("main-year-{}", day.number()));
+                    lit_moving |= moving;
+                    let disc = if is_today {
+                        Some(theme.primary)
+                    } else if is_chosen {
+                        Some(theme.primary.opacity(if dark { 0.26 } else { 0.16 }))
+                    } else {
+                        (hover > 0.).then(|| theme.foreground.opacity(0.07 * hover))
+                    };
+                    let dots = dots.get(m as usize - 1).and_then(|d| d.get(n)).into_iter().flatten().map(|c| if is_today { theme.primary_foreground } else { seen(*c, &theme) }).collect();
+                    YearCell { at: n, number: day.day.to_string().into(), ink: if is_today { theme.primary_foreground } else { theme.foreground }, bold: is_today || is_chosen, disc, dots }
+                })
+                .collect();
+            let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+            let day_at = move |b: Bounds<Pixels>, p: Point<Pixels>| -> Option<Day> {
+                if !b.contains(&p) {
+                    return None;
+                }
+                let c = ((f32::from(p.x - b.origin.x) / f32::from(b.size.width) * 7.) as usize).min(6);
+                let r = (f32::from(p.y - b.origin.y) / pitch) as usize;
+                days.get(r * 7 + c).copied().filter(|d| d.month == m)
+            };
+            let (seen_at, moved_at, pressed_at) = (bounds.clone(), bounds.clone(), bounds);
+            let (moved, pressed) = (day_at.clone(), day_at);
+            let left = group.clone();
+            let grid_el = div()
+                .id(ElementId::Name(group.clone()))
+                .relative()
+                .w_full()
+                .h(px(pitch * weeks as f32 - ROW_GAP))
+                .cursor_pointer()
+                .when(lit_moving, |d| d.child(next_frame()))
+                .on_mouse_move(move |e: &MouseMoveEvent, window, _| {
+                    let key = moved(moved_at.get(), e.position).map(|d| SharedString::from(format!("main-year-{}", d.number())));
+                    point_at(&group, key, window);
+                })
+                .on_hover(move |on, window, _| {
+                    if !on {
+                        point_at(&left, None, window);
+                    }
+                })
+                .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                    let Some(day) = pressed(pressed_at.get(), e.position()) else { return };
+                    swallow_click(window, cx);
+                    this.main_choose(day, cx);
+                    if e.click_count() == 2 {
+                        this.main_show(to_day, cx);
+                    }
                 }))
-            });
+                .child(
+                    canvas(
+                        move |b, _, _| seen_at.set(b),
+                        move |b, _, window, cx| {
+                            let w = f32::from(b.size.width) / 7.;
+                            let style = window.text_style();
+                            for cell in &cells {
+                                let (r, c) = (cell.at / 7, cell.at % 7);
+                                let (x, y) = (f32::from(b.origin.x) + c as f32 * w, f32::from(b.origin.y) + r as f32 * pitch);
+                                if let Some(ink) = cell.disc {
+                                    window.paint_quad(fill(Bounds::new(point(px(x + (w - disc_d) / 2.), px(y + 1.)), size(px(disc_d), px(disc_d))), ink).corner_radii(px(disc_d / 2.)));
+                                }
+                                let mut font = style.font();
+                                if cell.bold {
+                                    font.weight = FontWeight::SEMIBOLD;
+                                }
+                                let run = TextRun { len: cell.number.len(), font, color: cell.ink, background_color: None, underline: None, strikethrough: None };
+                                let line = window.text_system().shape_line(cell.number.clone(), px(12.), &[run], None);
+                                let _ = line.paint(point(px(x), px(y + 1.)), px(disc_d), TextAlign::Center, Some(px(w)), window, cx);
+                                let n = cell.dots.len() as f32;
+                                let left = x + (w - (n * 3. + (n - 1.).max(0.) * 2.)) / 2.;
+                                for (k, ink) in cell.dots.iter().enumerate() {
+                                    window.paint_quad(fill(Bounds::new(point(px(left + k as f32 * 5.), px(y + disc_d - 2.5)), size(px(3.), px(3.))), *ink).corner_radii(px(1.5)));
+                                }
+                            }
+                        },
+                    )
+                    .size_full(),
+                );
             let _ = this;
-            v_flex().flex_1().min_w_0().gap(px(2.)).child(name).child(week).children(rows).into_any_element()
+            v_flex().flex_1().min_w_0().gap(px(2.)).child(name).child(week).child(grid_el).into_any_element()
         };
         let mut grid_rows: Vec<AnyElement> = Vec::new();
         for row in 0..3u8 {

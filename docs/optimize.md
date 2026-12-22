@@ -25,6 +25,34 @@ About keeping Toki fast and light: the three aims of a pass, how one is done, an
 
 Newest first.
 
+### v2.0.0, December 22, 2026: the main window
+
+Covered what is new since `v1.7.0` (the main window with its sidebar, its four pages and its panel, the editor, the weather, the calendars' sharing), with the list left at v1.7.0. Looked at: each page's frame with ordinary, hardest (`hard`) and crowded (`crowd=60`) days, the card, the details and the editor; what each frame asks of the system; the calendar's reads; the weather's files and fetches; at rest; memory; the main window opened and closed 40 times. Three readings of the code first, then each suspect timed in release builds, and a profile of the hardest frames with `sample` on a build with line tables. The machine was busy with other builds (load average 10 to 23).
+
+What a frame costs is mostly gpui's layout and the shaping and cutting of its words: a frame costs what it lays out, more than what Toki works out.
+
+Found and fixed:
+
+- **The year laid out 1,800 elements a frame,** five a day. Each month's days are painted on one canvas now (`pages.rs`), the pointer's place picking the day it lights (`widgets::point_at`) and presses: 8.2 ms a frame, median, before, 4.6 after; with the hardest days 11.1 and 6.5. The weeks keep their gap of 2, now counted in their height, so a month of six weeks shows its last.
+- **The month's panel laid out every row of its day,** in sight or not: with 60 events 14.6 ms a frame, 5.2 now, its rows away from what shows boxes of their height as the card's are (`PANEL_AROUND`).
+- **Each frame asked the system the same things many times:** the zone's name and city (a formatter each), its offset, how long things last (a formatter each), the languages (a copy of the global settings, for each day's square), the first day of the week, the units. Each answer is kept now until the system says it may have changed (`sys::kept`, let go in `forget_dates`): at a new day, a new zone, a new language, and now at a change of the region or its formats too (`NSCurrentLocaleDidChangeNotification`), in place of at each opening of the card. The week 4.5 to 3.6 ms, the crowded week 9.8 to 7.2, the crowded day 9.2 to 6.2.
+- **The weather read the system's table of zones from disk** three to five times a frame: read once a run now (`weather::place_of`).
+- **The calendar was read twice at launch,** by the model and by the main window as it opened, and twice at a change of zone: once now.
+
+Left as it is:
+
+- Frames, median: the month 4.4 ms, 6.8 with the hardest days; the week 3.6 and 5.6; the day 3.0 and 4.8; the reminders 3.1; the card 2.3, 3.3 with the hardest day and 3.7 with 500 reminders; the details 0.6; the editor 1.6. What is left is gpui's layout of what shows.
+- At rest: 0.2 to 0.3% CPU with the main window open and no wakeups; 0.3% and 2 a second with the card. Memory: 118 MB with the main window, 70 with the card, in a bare copy. Opened and closed 40 times, the main window leaves one `GPUIView` and one `CAMetalLayer`, and the footprint comes back to 122 MB.
+- The editor's whole table of zones takes 10 ms the first time it opens in a run, the system naming each zone; 0.1 after, from what was kept.
+
+For later:
+
+- A write of Toki's own reads the calendar, and the store's notice of it reads it again.
+- Every read takes every done reminder in the lists, a number that only grows; and works out each event's meeting and people again.
+- The climate's ten years are fetched again each day the year is shown, when only this year's days change.
+- Small files read and written on the main thread at a press: the settings, the window's state as it moves, the person's name as it is typed.
+- A frame of the weather copies the forecast and works out its days again; the avatar looks at its file twice.
+
 ### v1.7.0, December 20, 2026: the first pass
 
 Covered everything, to the commit tagged `v1.7.0`. Looked at: each page's frame, with the hardest made-up days (`hard`); what the main thread asks of the system; start-up; the app at rest with its window shut, open, with details and with the settings; the calendar opened and shut 60 times; every timer. Measured in release builds run as bare copies, on a machine busy with other builds (load average 10 to 40).

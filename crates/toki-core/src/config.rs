@@ -68,9 +68,6 @@ pub struct CalendarConfig {
     /// identifiers. What is not here is shown, so a new one is.
     pub hidden_calendars: Vec<String>,
     pub hidden_lists: Vec<String>,
-    /// The main window's day and week beside its month; until the person
-    /// says, they are there.
-    pub day_and_week: Option<bool>,
     /// The time zone the calendar is shown and written in, by its name
     /// (`Asia/Shanghai`); none for the Mac's own.
     pub time_zone: Option<String>,

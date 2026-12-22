@@ -414,8 +414,6 @@ impl Toki {
         toki.fetch_chosen(cx);
         toki.arrange();
         toki.ask_at_login(cx);
-        // Read once at launch, so the first opening has its days.
-        toki.read(true, cx);
         if !probe {
             toki.check_updates_daily(cx);
         }
@@ -655,8 +653,8 @@ impl Toki {
             self.remember_zone(z, cx);
         }
         self.edit(move |c| c.calendar.time_zone = name.clone(), false, cx);
+        // Which reads the calendar again, in the new zone's days.
         self.day_changed(cx);
-        self.read(true, cx);
     }
 
     /// A zone chosen, first among those the short lists offer.
@@ -1147,24 +1145,30 @@ impl Toki {
         .detach();
     }
 
-    fn sweep(&mut self, moves: usize, cx: &mut Context<Self>) {
-        let Some(w) = self.window.map(AnyWindowHandle::from) else { return };
+    fn sweep(&mut self, moves: usize, beside: bool, cx: &mut Context<Self>) {
+        // With `TOKI_MAIN` the pointer crosses the main window's calendar,
+        // its sidebar and its panel; else it goes down the card's list; in
+        // the details or the editor (`sweepdetail`), down them.
+        let detail = self.detail.as_ref().and_then(|d| d.window).filter(|_| beside).map(AnyWindowHandle::from);
+        let main = self.probed_main().filter(|_| detail.is_none());
+        let Some(w) = detail.or(main).or(self.window.map(AnyWindowHandle::from)) else { return };
         cx.spawn(async move |_, cx| {
-            let mut spent = Duration::ZERO;
-            let mut most = Duration::ZERO;
+            let mut each = Vec::with_capacity(moves);
             for n in 0..moves {
-                let position = point(px(260.), px(420. + ((n * 7) % 240) as f32));
+                let position = if detail.is_some() { point(px(40. + ((n * 37) % 260) as f32), px(30. + ((n * 53) % 420) as f32)) } else if main.is_some() { point(px(40. + ((n * 37) % 1100) as f32), px(90. + ((n * 53) % 640) as f32)) } else { point(px(260.), px(420. + ((n * 7) % 240) as f32)) };
                 let at = Instant::now();
                 let _ = w.update(cx, |_, window, cx| {
                     window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() }), cx);
                     window.refresh();
                     window.draw(cx).clear(cx);
                 });
-                spent += at.elapsed();
-                most = most.max(at.elapsed());
+                each.push(at.elapsed());
                 cx.background_executor().timer(Duration::from_millis(8)).await;
             }
-            eprintln!("toki: a frame {:.1} ms, the longest {:.1}", spent.as_secs_f32() * 1000. / moves as f32, most.as_secs_f32() * 1000.);
+            each.sort();
+            let ms = |d: Duration| d.as_secs_f32() * 1000.;
+            let mean = each.iter().sum::<Duration>() / moves.max(1) as u32;
+            eprintln!("toki: a frame {:.1} ms, the median {:.1}, the longest {:.1}", ms(mean), ms(each[each.len() / 2]), ms(each[each.len() - 1]));
         })
         .detach();
     }
@@ -1292,7 +1296,8 @@ impl Toki {
                 "stress" => self.stress(value.parse().unwrap_or(200), cx),
                 // The pointer down the list and up, so many moves, and what
                 // each cost the processor.
-                "sweep" => self.sweep(value.parse().unwrap_or(120), cx),
+                "sweep" => self.sweep(value.parse().unwrap_or(120), false, cx),
+                "sweepdetail" => self.sweep(value.parse().unwrap_or(120), true, cx),
                 // Where things stand, a line of it.
                 "say" => eprintln!("toki: tab {} month {:?} day {:?} detail {} pinned {} open {} weeks {} menu {} list {} latin {}", self.tab, self.month, self.chosen, self.detail.is_some(), self.pinned, self.is_open(), self.squares.len() / 7, self.menus.open.is_some(), self.faces.open(), self.cfg.font.latin),
                 "reopen" => self.open(cx),
@@ -1340,10 +1345,13 @@ impl Toki {
                 // the nth thing of the day chosen, beside its place).
                 // The main window this wide, in points: `width=900`.
                 "width" => {
-                    if let (Some(h), Ok(w)) = (self.main.window, value.parse::<f32>()) {
+                    // `width=<w>` or `width=<w>,<h>`: the window that size.
+                    let mut n = value.split(',').filter_map(|v| v.trim().parse::<f32>().ok());
+                    if let (Some(h), Some(w)) = (self.main.window, n.next()) {
+                        let tall = n.next();
                         let _ = h.update(cx, |_, window, _| {
                             let now = window.bounds().size;
-                            window.resize(size(px(w), now.height));
+                            window.resize(size(px(w), tall.map_or(now.height, px)));
                         });
                     }
                 }
@@ -1407,7 +1415,6 @@ impl Toki {
                         self.source_menu(false, key.to_string(), at, cx);
                     }
                 }
-                "dayandweek" => self.set_day_and_week(value != "off", cx),
                 // A calendar's (`cal=<n>`) or a list's (`list=<key>`) own:
                 // `info=` its info beside it, `choose=` it chosen as a press
                 // does, `rename=` its name made a field, `renameto=<name>`

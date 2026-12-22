@@ -171,8 +171,6 @@ impl Toki {
 
     fn open_as(&mut self, looking: bool, cx: &mut Context<Self>) {
         self.looking = looking;
-        crate::sys::read_time_zone();
-        crate::sys::forget_dates();
         if self.window.is_some() {
             if std::mem::take(&mut self.going) {
                 // Back from as far as it had gone.
