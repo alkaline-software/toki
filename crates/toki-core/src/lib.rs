@@ -7,6 +7,7 @@ pub mod config;
 pub mod day;
 pub mod edit;
 pub mod faces;
+pub mod ics;
 mod packs;
 pub mod paths;
 pub mod process;

@@ -660,7 +660,7 @@ impl Toki {
         let (calendar, _) = self.defaults.clone();
         let calendar = calendar.filter(|d| self.calendars.iter().any(|s| s.id == *d && s.writable)).or_else(|| self.calendars.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
         let from = toki_core::agenda::Moment { day, minute };
-        let draft = toki_core::edit::EventDraft { calendar, title: String::new(), all_day: false, from, to: toki_core::edit::later(from, toki_core::edit::NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, alerts: Vec::new(), zone: toki_core::edit::EventZone::Shown };
+        let draft = toki_core::edit::EventDraft { calendar, title: String::new(), all_day: false, from, to: toki_core::edit::later(from, toki_core::edit::NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, exact: None, alerts: Vec::new(), zone: toki_core::edit::EventZone::Shown };
         self.open_editor("main:at".into(), crate::edit::Target::NewEvent, None, crate::edit::Draft::Event(draft), cx);
     }
 }

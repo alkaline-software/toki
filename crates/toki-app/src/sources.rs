@@ -286,7 +286,7 @@ impl Toki {
 
     /// The card that makes a calendar or a list, in `account` or the one
     /// the calendar chosen is in; or with `subscribe`, that follows one.
-    pub(crate) fn open_new_source(&mut self, events: bool, account: Option<String>, subscribe: bool, place: String, cx: &mut Context<Self>) {
+    pub(crate) fn open_new_source(&mut self, events: bool, account: Option<String>, subscribe: bool, url: Option<String>, place: String, cx: &mut Context<Self>) {
         let accounts = self.accounts(events);
         let chosen = if events { self.main.calendar.clone() } else { Some(self.main.list.clone()) };
         let near = chosen.and_then(|id| self.source_of(events, &id).map(|s| s.account_id.clone()));
@@ -295,7 +295,7 @@ impl Toki {
         let taken: Vec<[f32; 3]> = (if events { &self.calendars } else { &self.lists }).iter().map(|s| s.color).collect();
         let color = SWATCHES.iter().copied().find(|c| !taken.iter().any(|t| same_color(*t, *c))).unwrap_or(SWATCHES[4]);
         let kind = if subscribe { crate::info::InfoKind::Subscribe } else { crate::info::InfoKind::New };
-        let source = Source { id: String::new(), color, writable: true, account, account_id, subscribed: subscribe, can_share: false, ..Default::default() };
+        let source = Source { id: String::new(), color, writable: true, account, account_id, subscribed: subscribe, can_share: false, url, ..Default::default() };
         let focus = if subscribe { crate::info::InfoFocus::Address } else { crate::info::InfoFocus::Name };
         let seed = crate::info::InfoSeed { events: events || subscribe, kind, source, ask: None, focus, accounts };
         self.open_info_at(place, seed, cx);

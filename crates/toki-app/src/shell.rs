@@ -855,6 +855,14 @@ impl Toki {
                 let _ = me.update(cx, |this, cx| this.main_wheel(e, cx));
             }));
         }
+        // What the system handed over is shown beside something of this
+        // window's, once that is laid out.
+        if !self.arrived.is_empty() {
+            let me = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.show_arrived(cx));
+            });
+        }
         let page = match self.main.view {
             "reminders" => self.render_tasks(window, cx),
             "year" => self.render_year(window, cx),
@@ -927,9 +935,9 @@ impl Toki {
                 this.main_choose(today, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::card::NewThing, _, cx| this.main_new(this.main.view == "reminders", None, cx)))
-            .on_action(cx.listener(|this, _: &NewCalendar, _, cx| this.open_new_source(true, None, false, "main:head-calendars".into(), cx)))
-            .on_action(cx.listener(|this, _: &NewSubscription, _, cx| this.open_new_source(true, None, true, "main:head-calendars".into(), cx)))
-            .on_action(cx.listener(|this, _: &NewList, _, cx| this.open_new_source(false, None, false, "main:head-lists".into(), cx)))
+            .on_action(cx.listener(|this, _: &NewCalendar, _, cx| this.open_new_source(true, None, false, None, "main:head-calendars".into(), cx)))
+            .on_action(cx.listener(|this, _: &NewSubscription, _, cx| this.open_new_source(true, None, true, None, "main:head-calendars".into(), cx)))
+            .on_action(cx.listener(|this, _: &NewList, _, cx| this.open_new_source(false, None, false, None, "main:head-lists".into(), cx)))
             .on_action(cx.listener(|this, _: &crate::card::UndoTick, _, cx| this.undo(cx)))
             .on_action(cx.listener(|this, _: &crate::card::RedoTick, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &crate::toki::Escape, window, cx| {

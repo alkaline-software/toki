@@ -32,6 +32,7 @@ crates/toki-app/        the window
   src/faces.rs               Settings, Font
   src/assets.rs              the icons and pictures built in
   src/i18n.rs                the window's words in eight languages
+  src/licenses.rs            the notices of what the app is made with (assets/licenses.txt), opened from About
   src/sample.rs              made-up days for a script's picture
   src/sys.rs                 per-system calls
   src/sys/store.rs           the system's calendars and reminders (docs/calendar.md)
@@ -45,7 +46,7 @@ crates/toki-app/        the window
   assets/ themes/ locales/   icons, fonts, the app icon; the palette; the words
   macos/ windows/ linux/     what each system's package needs
 vendor/                    the toolkit and the blocks crate, each with an UPSTREAM.md
-scripts/                   the dev build, the icon, the README's picture (make-readme-gif.sh, readme/), the release, the checks on a press and a corner (press-diff.R, corners.R)
+scripts/                   the dev build, the icon, the README's picture (make-readme-gif.sh, readme/), the release, the checks on a press and a corner (press-diff.R, corners.R), the notices of all that is linked in (licenses.R, the usual texts in licenses/)
 appcast.xml                MiniCalendar's update feed, kept for the copies still installed (release.md)
-docs/                      principles.md (the rules whole), layout.md, running.md, release.md, probing.md, calendar.md (the dates and the system's calendar), design.md (how Toki looks and moves), optimize.md (the optimization passes and their log)
+docs/                      principles.md (the rules whole), layout.md, running.md, release.md, probing.md, calendar.md (the dates and the system's calendar), design.md (how Toki looks and moves), optimize.md (the optimization passes and their log), attribution.md (the code and ideas taken from others)
 ```

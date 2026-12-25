@@ -379,15 +379,15 @@ impl Toki {
             (MenuOn::Card(card), "new-event" | "new-reminder") => self.main_new_in(card == "lists", None, "main:new".into(), cx),
             (MenuOn::Card(card), "new-calendar" | "new-list") => {
                 let place = self.main_anchor.clone().unwrap_or_else(|| "main:new".into());
-                self.open_new_source(card == "calendars", None, false, place, cx)
+                self.open_new_source(card == "calendars", None, false, None, place, cx)
             }
             (MenuOn::Group(events, account), "new-calendar" | "new-list") => {
                 let place = self.main_anchor.clone().unwrap_or_else(|| "main:new".into());
-                self.open_new_source(events, Some(account), false, place, cx)
+                self.open_new_source(events, Some(account), false, None, place, cx)
             }
             (MenuOn::Card(_) | MenuOn::Group(..), "subscribe") => {
                 let place = self.main_anchor.clone().unwrap_or_else(|| "main:new".into());
-                self.open_new_source(true, None, true, place, cx)
+                self.open_new_source(true, None, true, None, place, cx)
             }
             (MenuOn::Source(events, id), "info") => self.open_info(events, &id, None, crate::info::InfoFocus::Name, cx),
             (MenuOn::Source(events, id), "rename") => self.begin_rename(events, id, cx),
@@ -1646,7 +1646,11 @@ impl Detail {
         match (&mut e.draft, what) {
             (Draft::Event(d), "calendar") => d.calendar = id,
             (Draft::Reminder(d), "calendar") => d.list = id,
-            (Draft::Event(d), "repeat") => d.repeat = repeat_of(&id, d.repeat),
+            (Draft::Event(d), "repeat") => {
+                d.repeat = repeat_of(&id, d.repeat);
+                // Another rule than the file's, which goes with its gaps.
+                d.exact = None;
+            }
             (Draft::Reminder(d), "repeat") => d.repeat = repeat_of(&id, d.repeat),
             // An event's alerts, a line each: none takes the line away,
             // and one it has on another line is left as it is.

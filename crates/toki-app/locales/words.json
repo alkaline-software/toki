@@ -206,6 +206,15 @@
     "de": "Erlaubt",
     "es": "Permitido"
   },
+  "Licenses": {
+    "zh-Hans": "许可声明",
+    "zh-Hant": "授權聲明",
+    "ja": "ライセンス",
+    "ko": "라이선스",
+    "fr": "Licences",
+    "de": "Lizenzen",
+    "es": "Licencias"
+  },
   "Periwinkle": {
     "zh-Hans": "长春花蓝",
     "zh-Hant": "長春花藍",
@@ -2617,5 +2626,86 @@
     "fr": "{studio} présente",
     "de": "{studio} präsentiert",
     "es": "{studio} presenta"
+  },
+  "{n} Events": {
+    "zh-Hans": "{n} 个事件",
+    "zh-Hant": "{n} 個行程",
+    "ja": "{n} 件のイベント",
+    "ko": "이벤트 {n}개",
+    "fr": "{n} événements",
+    "de": "{n} Ereignisse",
+    "es": "{n} eventos"
+  },
+  "and {n} more": {
+    "zh-Hans": "还有 {n} 个",
+    "zh-Hant": "還有 {n} 個",
+    "ja": "ほか {n} 件",
+    "ko": "외 {n}개",
+    "fr": "et {n} autres",
+    "de": "und {n} weitere",
+    "es": "y {n} más"
+  },
+  "Add": {
+    "zh-Hans": "添加",
+    "zh-Hant": "加入",
+    "ja": "追加",
+    "ko": "추가",
+    "fr": "Ajouter",
+    "de": "Hinzufügen",
+    "es": "Añadir"
+  },
+  "It is too large.": {
+    "zh-Hans": "文件太大。",
+    "zh-Hant": "檔案太大。",
+    "ja": "ファイルが大きすぎます。",
+    "ko": "파일이 너무 큽니다.",
+    "fr": "Il est trop volumineux.",
+    "de": "Sie ist zu groß.",
+    "es": "Es demasiado grande."
+  },
+  "“{name}” could not be read: {why}": {
+    "zh-Hans": "无法读取“{name}”：{why}",
+    "zh-Hant": "無法讀取「{name}」：{why}",
+    "ja": "“{name}”を読み込めませんでした：{why}",
+    "ko": "“{name}”을(를) 읽을 수 없습니다: {why}",
+    "fr": "Impossible de lire « {name} » : {why}",
+    "de": "„{name}“ konnte nicht gelesen werden: {why}",
+    "es": "No se pudo leer «{name}»: {why}"
+  },
+  "There is no event in “{name}”.": {
+    "zh-Hans": "“{name}”里没有事件。",
+    "zh-Hant": "「{name}」裡沒有行程。",
+    "ja": "“{name}”にイベントはありません。",
+    "ko": "“{name}”에 이벤트가 없습니다.",
+    "fr": "« {name} » ne contient aucun événement.",
+    "de": "„{name}“ enthält kein Ereignis.",
+    "es": "«{name}» no contiene ningún evento."
+  },
+  "“{title}” was called off.": {
+    "zh-Hans": "“{title}”已取消。",
+    "zh-Hant": "「{title}」已取消。",
+    "ja": "“{title}”は取り消されました。",
+    "ko": "“{title}”이(가) 취소되었습니다.",
+    "fr": "« {title} » a été annulé.",
+    "de": "„{title}“ wurde abgesagt.",
+    "es": "«{title}» se ha cancelado."
+  },
+  "“{title}” is already in the calendar.": {
+    "zh-Hans": "“{title}”已经在日历里。",
+    "zh-Hant": "「{title}」已經在行事曆裡。",
+    "ja": "“{title}”はすでにカレンダーにあります。",
+    "ko": "“{title}”은(는) 이미 캘린더에 있습니다.",
+    "fr": "« {title} » est déjà dans le calendrier.",
+    "de": "„{title}“ ist bereits im Kalender.",
+    "es": "«{title}» ya está en el calendario."
+  },
+  "There is no calendar that can be written in.": {
+    "zh-Hans": "没有可以写入的日历。",
+    "zh-Hant": "沒有可以寫入的行事曆。",
+    "ja": "書き込めるカレンダーがありません。",
+    "ko": "쓸 수 있는 캘린더가 없습니다.",
+    "fr": "Aucun calendrier n’est modifiable.",
+    "de": "Es gibt keinen Kalender, in den geschrieben werden kann.",
+    "es": "No hay ningún calendario en el que se pueda escribir."
   }
 }

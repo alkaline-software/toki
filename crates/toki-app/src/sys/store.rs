@@ -18,8 +18,8 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{msg_send, sel, AllocAnyThread as _, Message as _};
 use objc2_app_kit::{NSColor, NSColorSpace};
-use objc2_event_kit::{EKAlarm, EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEvent, EKEventStatus, EKParticipant, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceFrequency, EKRecurrenceRule, EKReminder, EKSpan};
-use objc2_foundation::{NSArray, NSCalendar, NSCopying as _, NSDate, NSDateComponentUndefined, NSDateComponents, NSError, NSNotification, NSNotificationCenter, NSString, NSTimeZone};
+use objc2_event_kit::{EKAlarm, EKAuthorizationStatus, EKCalendar, EKCalendarItem, EKEntityType, EKEvent, EKEventStatus, EKParticipant, EKEventStore, EKEventStoreChangedNotification, EKRecurrenceDayOfWeek, EKRecurrenceEnd, EKRecurrenceFrequency, EKRecurrenceRule, EKReminder, EKSpan, EKWeekday};
+use objc2_foundation::{NSArray, NSCalendar, NSCopying as _, NSDate, NSDateComponentUndefined, NSDateComponents, NSError, NSNotification, NSNotificationCenter, NSNumber, NSString, NSTimeZone};
 use toki_core::agenda::{Access, Answer, Due, Event, Every, Invite, Moment, Person, Reminder, Reply, Sharee, Source, SourceChange};
 use toki_core::edit::{Changed, EventDraft, EventZone, ReminderDraft};
 
@@ -415,7 +415,7 @@ impl Held {
                 e.setURL(link(&draft.url)?.as_deref());
             }
             if changed.repeat {
-                e.setRecurrenceRules(draft.repeat.map(|r| NSArray::from_retained_slice(&[rule(r)])).as_deref());
+                e.setRecurrenceRules(draft.repeat.map(|r| NSArray::from_retained_slice(&[draft.exact.as_ref().map_or_else(|| rule(r), exact_rule)])).as_deref());
             }
             if changed.alert {
                 // The first alarms counted from the start are the ones the
@@ -433,7 +433,15 @@ impl Held {
                 e.setAlarms(Some(&NSArray::from_retained_slice(&alarms)));
             }
             self.0.saveEvent_span_commit_error(&e, if future { EKSpan::FutureEvents } else { EKSpan::ThisEvent }, true).map_err(|e| e.localizedDescription().to_string())?;
-            Ok((e.eventIdentifier().map(|i| i.to_string()).unwrap_or_else(|| e.calendarItemIdentifier().to_string()), e.startDate().timeIntervalSince1970()))
+            let (id, start) = (e.eventIdentifier().map(|i| i.to_string()).unwrap_or_else(|| e.calendarItemIdentifier().to_string()), e.startDate().timeIntervalSince1970());
+            // The times a file says it does not happen at. One it has none
+            // at leaves nothing to put away.
+            for skip in draft.exact.iter().filter(|_| at.is_none()).flat_map(|x| &x.skips) {
+                if let Ok(gap) = self.occurrence(&id, *skip) {
+                    self.0.removeEvent_span_commit_error(&gap, EKSpan::ThisEvent, true).map_err(|e| e.localizedDescription().to_string())?;
+                }
+            }
+            Ok((id, start))
         }
     }
 
@@ -801,6 +809,36 @@ fn rule((every, n): (Every, u32)) -> Retained<EKRecurrenceRule> {
     unsafe { EKRecurrenceRule::initRecurrenceWithFrequency_interval_end(EKRecurrenceRule::alloc(), frequency, n.max(1) as isize, None) }
 }
 
+/// A rule as a calendar file has it: its days, its months and its end. The
+/// system takes each part with the frequencies it is for alone.
+fn exact_rule(x: &toki_core::edit::Exact) -> Retained<EKRecurrenceRule> {
+    let r = &x.rule;
+    // Every day, on some weekdays, is every week on them.
+    let every = if r.every == Every::Day && !r.days.is_empty() && r.interval == 1 { Every::Week } else { r.every };
+    let frequency = match every {
+        Every::Day => EKRecurrenceFrequency::Daily,
+        Every::Week => EKRecurrenceFrequency::Weekly,
+        Every::Month => EKRecurrenceFrequency::Monthly,
+        Every::Year => EKRecurrenceFrequency::Yearly,
+    };
+    let numbers = |all: Vec<i32>| (!all.is_empty()).then(|| NSArray::from_retained_slice(&all.into_iter().map(NSNumber::new_i32).collect::<Vec<_>>()));
+    // SAFETY: plain values handed to the system's own makers.
+    unsafe {
+        let days = (every != Every::Day && !r.days.is_empty()).then(|| {
+            NSArray::from_retained_slice(&r.days.iter().map(|(nth, day)| EKRecurrenceDayOfWeek::dayOfWeek_weekNumber(EKWeekday(isize::from(*day) + 1), if every == Every::Week { 0 } else { isize::from(*nth) })).collect::<Vec<_>>())
+        });
+        let month_days = numbers(if every == Every::Month { r.month_days.iter().map(|d| i32::from(*d)).collect() } else { Vec::new() });
+        let months = numbers(if every == Every::Year { r.months.iter().map(|m| i32::from(*m)).collect() } else { Vec::new() });
+        let picks = numbers(if days.is_some() || month_days.is_some() || months.is_some() { r.picks.clone() } else { Vec::new() });
+        let end = match (&r.end, x.until) {
+            (Some(toki_core::ics::End::After(n)), _) => Some(EKRecurrenceEnd::recurrenceEndWithOccurrenceCount(*n as usize)),
+            (_, Some(until)) => Some(EKRecurrenceEnd::recurrenceEndWithEndDate(&NSDate::dateWithTimeIntervalSince1970(until))),
+            _ => None,
+        };
+        EKRecurrenceRule::initRecurrenceWithFrequency_interval_daysOfTheWeek_daysOfTheMonth_monthsOfTheYear_weeksOfTheYear_daysOfTheYear_setPositions_end(EKRecurrenceRule::alloc(), frequency, r.interval as isize, days.as_deref(), month_days.as_deref(), months.as_deref(), None, None, picks.as_deref(), end.as_deref())
+    }
+}
+
 /// An event's first alarms counted from its start, in minutes before it,
 /// up to three.
 fn alerts(e: &EKEvent) -> Vec<i32> {
@@ -1082,7 +1120,7 @@ fn zone_writes(store: &Store, say: &mut impl FnMut(String)) {
     let span = (super::begins(day) - 86400., super::begins(day.plus(1)) + 86400.);
     let tokyo = Moment { day, minute: 10 * 60 };
     let nine = Moment { day, minute: 9 * 60 };
-    let base = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: tokyo, to: later(tokyo, 60), location: String::new(), notes: String::new(), url: String::new(), repeat: None, alerts: Vec::new(), zone: EventZone::In("Asia/Tokyo".into()) };
+    let base = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: tokyo, to: later(tokyo, 60), location: String::new(), notes: String::new(), url: String::new(), repeat: None, exact: None, alerts: Vec::new(), zone: EventZone::In("Asia/Tokyo".into()) };
     // In Tokyo's zone, at ten there.
     let (d, m) = (base.clone(), made.clone());
     let r = ask(Box::new(move |h| {
@@ -1166,7 +1204,7 @@ fn writes(store: &Store, say: &mut impl FnMut(String)) {
     let made_r = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let span = |from: Moment, days: i32| (super::begins(from.day) - 3600., super::begins(from.day.plus(days)) + 86400.);
     if let Some(calendar) = calendar {
-        let draft = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: at, to: later(at, 30), location: "Test place".into(), notes: String::new(), url: String::new(), repeat: None, alerts: Vec::new(), zone: EventZone::Shown };
+        let draft = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: at, to: later(at, 30), location: "Test place".into(), notes: String::new(), url: String::new(), repeat: None, exact: None, alerts: Vec::new(), zone: EventZone::Shown };
         // Made.
         let (d, m) = (draft.clone(), made.clone());
         let r = ask(Box::new(move |h| {
@@ -1361,4 +1399,33 @@ fn source_writes(store: &Store, say: &mut impl FnMut(String)) {
     let n = left.len();
     let cleared = futures::executor::block_on(store.ask(move |h| left.iter().filter(|id| h.remove_source(id).is_ok()).count())).unwrap_or(0);
     say(format!("left behind by a failed step: {n}, put away {cleared}"));
+}
+
+#[cfg(test)]
+mod rules {
+    use super::exact_rule;
+    use toki_core::{edit::Exact, ics};
+
+    /// The system's own rule made of a file's, by what it says of itself:
+    /// a part it does not take with a frequency stops the app.
+    #[test]
+    fn a_files_rule_is_one_the_system_takes() {
+        let made = |r: &str| {
+            let text = format!("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20270105T100000Z\nRRULE:{r}\nEND:VEVENT\nEND:VCALENDAR");
+            let rule = ics::read(&text)[0].rule.clone().unwrap();
+            let until = matches!(rule.end, Some(ics::End::Until(_))).then_some(1_830_000_000.);
+            exact_rule(&Exact { rule, until, skips: Vec::new() })
+        };
+        // SAFETY: what each of them holds is read.
+        unsafe {
+            let r = made("FREQ=MONTHLY;INTERVAL=2;BYDAY=2TU,-1FR;COUNT=10");
+            assert_eq!((r.interval(), r.daysOfTheWeek().map(|d| d.len()), r.recurrenceEnd().map(|e| e.occurrenceCount())), (2, Some(2), Some(10)));
+            let r = made("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20271231T000000Z");
+            assert_eq!(r.daysOfTheWeek().map(|d| d.len()), Some(5));
+            assert!(r.recurrenceEnd().is_some_and(|e| e.endDate().is_some()));
+            for rest in ["FREQ=YEARLY;BYMONTH=11;BYDAY=4TH", "FREQ=MONTHLY;BYMONTHDAY=-1", "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", "FREQ=DAILY;INTERVAL=3;BYDAY=MO", "FREQ=WEEKLY;BYMONTHDAY=3;BYMONTH=2;BYSETPOS=1", "FREQ=WEEKLY;BYDAY=2MO"] {
+                made(rest);
+            }
+        }
+    }
 }

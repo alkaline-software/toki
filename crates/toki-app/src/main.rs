@@ -8,6 +8,7 @@
 // A release build on Windows has no console window beside it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod arrive;
 mod assets;
 mod avatar;
 mod bubble;
@@ -19,6 +20,7 @@ mod faces;
 mod fonts;
 mod i18n;
 mod info;
+mod licenses;
 mod look;
 mod menu;
 mod pages;
@@ -222,6 +224,12 @@ fn main() {
             m.update(cx, |m, cx| m.open_main(cx));
         }
     });
+    // A calendar file or address the system hands over, before the app has
+    // begun too: it opens the app.
+    let (hand, door) = futures::channel::mpsc::unbounded();
+    app.on_open_urls(move |urls| {
+        let _ = hand.unbounded_send(urls);
+    });
     app.run(move |cx: &mut App| {
         gpui_component::init(cx);
         gpui_component::tooltip::set_label(|text, window, cx| widgets::tip(text, window, cx));
@@ -247,6 +255,7 @@ fn main() {
         let probe = go.is_some() || section.is_some() || shot.is_some();
         let model = cx.new(|cx| Toki::new(probe, cx));
         cx.set_global(toki::Global_(model.clone()));
+        arrive::listen(door, &model, cx);
 
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &CloseWindow, cx| with_active_window(cx, |w| w.remove_window()));

@@ -22,6 +22,9 @@ pub struct EventDraft {
     /// A link kept with it, as it is typed.
     pub url: String,
     pub repeat: Option<(Every, u32)>,
+    /// How it repeats to the letter, as a calendar file had it: `repeat` is
+    /// what of it the editor shows, and another chosen there takes this away.
+    pub exact: Option<Exact>,
     /// Minutes before it starts that the system reminds the person, at
     /// most `MOST_ALERTS`, as the system's Calendar adds them; for one that
     /// lasts all day, before its first midnight, so -540 is 9:00 on the day.
@@ -30,6 +33,16 @@ pub struct EventDraft {
     /// zone of its own (a flight, a ticket bought for a place), or none,
     /// floating at the same hour wherever the person is (a run at nine).
     pub zone: EventZone,
+}
+
+/// A repeating event as a calendar file has it: its rule whole, when it
+/// ends in seconds since 1970 where that is a time, and the times it does
+/// not happen at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exact {
+    pub rule: crate::ics::Rule,
+    pub until: Option<f64>,
+    pub skips: Vec<f64>,
 }
 
 /// The time zone an event's hours are read in, as the system's Calendar
@@ -53,7 +66,7 @@ pub const FIRST_HOUR: u16 = 9 * 60;
 impl EventDraft {
     pub fn of(e: &Event) -> Self {
         let to = if e.all_day { Moment { day: e.last_day(), minute: 0 } } else { e.to };
-        Self { calendar: e.source.clone(), title: e.title.clone(), all_day: e.all_day, from: e.from, to, location: e.location.clone().unwrap_or_default(), notes: e.notes.clone().unwrap_or_default(), url: e.url.clone().unwrap_or_default(), repeat: e.repeats, alerts: e.alerts.iter().copied().take(MOST_ALERTS).collect(), zone: e.zone.clone().map_or(EventZone::Floating, EventZone::In) }
+        Self { calendar: e.source.clone(), title: e.title.clone(), all_day: e.all_day, from: e.from, to, location: e.location.clone().unwrap_or_default(), notes: e.notes.clone().unwrap_or_default(), url: e.url.clone().unwrap_or_default(), repeat: e.repeats, exact: None, alerts: e.alerts.iter().copied().take(MOST_ALERTS).collect(), zone: e.zone.clone().map_or(EventZone::Floating, EventZone::In) }
     }
 
     /// A new event on `day`: today at the next whole hour that has room
@@ -61,7 +74,7 @@ impl EventDraft {
     pub fn new_on(day: Day, now: Moment, calendar: String) -> Self {
         let hour = if day == now.day && now.minute < 23 * 60 { (now.minute / 60 + 1) * 60 } else { FIRST_HOUR };
         let from = Moment { day, minute: hour.min(23 * 60) };
-        Self { calendar, title: String::new(), all_day: false, from, to: later(from, NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, alerts: Vec::new(), zone: EventZone::Shown }
+        Self { calendar, title: String::new(), all_day: false, from, to: later(from, NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, exact: None, alerts: Vec::new(), zone: EventZone::Shown }
     }
 
     /// The start moved, the end with it by as much, so it lasts as long.
@@ -95,7 +108,7 @@ impl EventDraft {
             location: self.location != was.location,
             notes: self.notes != was.notes,
             url: self.url != was.url,
-            repeat: self.repeat != was.repeat,
+            repeat: self.repeat != was.repeat || self.exact != was.exact,
             alert: self.alerts != was.alerts,
         }
     }

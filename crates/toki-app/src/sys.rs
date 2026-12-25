@@ -432,6 +432,17 @@ pub fn seconds_in(m: Moment, _: &str) -> f64 {
     at(m)
 }
 
+/// Whether the system has a zone of that name.
+#[cfg(target_os = "macos")]
+pub fn zone_known(zone: &str) -> bool {
+    use objc2_foundation::{NSString, NSTimeZone};
+    NSTimeZone::timeZoneWithName(&NSString::from_str(zone)).is_some()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn zone_known(_: &str) -> bool {
+    false
+}
+
 /// When an event's start or end, as its draft has it on the clocks of its
 /// zone, is.
 pub fn draft_seconds(m: Moment, zone: &toki_core::edit::EventZone) -> f64 {

@@ -41,6 +41,8 @@ Left to Cargo, a member's new version unlocks the members' own dependencies, and
 
 When the release changes what the README's picture shows (a part, its place, its keys, how it is brought in), change the drawing in `scripts/readme/readme.html` and run `scripts/make-readme-gif.sh`, then commit `.github/readme.gif` with the rest.
 
+When a dependency, a face or a set of icons came or went since the last release, `Rscript scripts/licenses.R` writes the notices again (`crates/toki-app/assets/licenses.txt`); step 3 stops where they are behind.
+
 ### 3. Check it before the tag
 
 Commit the bump and the changelog, then:

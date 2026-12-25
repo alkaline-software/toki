@@ -168,6 +168,8 @@ pub struct Detail {
     /// opens with before.
     pending_info: Option<crate::info::InfoSeed>,
     pub(crate) info: Option<crate::info::Info>,
+    /// The card of several events a file brought.
+    pub(crate) arrival: Option<crate::arrive::Arrival>,
     /// A repeating event to put away: which of its times.
     asking: bool,
     pub(crate) motion: Motion,
@@ -258,6 +260,13 @@ impl Toki {
         self.open_with(key, beside, None, Some(seed), false, cx);
     }
 
+    /// The card of several events a file brought (`arrive.rs`), beside the
+    /// main window's button for something new.
+    pub(crate) fn open_arrival(&mut self, cx: &mut Context<Self>) {
+        let Some(beside) = self.main_beside("main:new", cx) else { return };
+        self.open_with("arrival".into(), beside, None, None, false, cx);
+    }
+
     /// A repeating event's details, asking which of its times to put away.
     pub(crate) fn open_asking(&mut self, key: String, cx: &mut Context<Self>) {
         self.open_panel(key, None, true, cx);
@@ -290,10 +299,11 @@ impl Toki {
         }
         self.close_detail(cx);
         let thing = Thing::of(&key, &self.events, &self.reminders);
-        if thing.is_none() && edit.is_none() && info.is_none() {
+        let arrival = self.arriving.take().map(crate::arrive::Arrival::new);
+        if thing.is_none() && edit.is_none() && info.is_none() && arrival.is_none() {
             return;
         }
-        let editing = edit.is_some() || info.as_ref().is_some_and(|i| i.focus != crate::info::InfoFocus::Nothing);
+        let editing = edit.is_some() || arrival.is_some() || info.as_ref().is_some_and(|i| i.focus != crate::info::InfoFocus::Nothing);
         let informing = info.is_some();
         let focus_on = self.edit_focus.take();
         self.detail_editing = editing;
@@ -310,7 +320,7 @@ impl Toki {
         let weak = cx.entity().downgrade();
         let wrote = thing.clone();
         let said = cx.background_spawn(async move { wrote.as_ref().map(Said::of).unwrap_or_default() });
-        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, editor: None, pending_info: info, info: None, asking, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), anchors: Default::default(), sources_window: None, shut_by_press: false });
+        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, editor: None, pending_info: info, info: None, arrival, asking, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), anchors: Default::default(), sources_window: None, shut_by_press: false });
         let most = MOST_H.min(screen.1 - screen.0);
         let place = view.read(cx).frame(most, screen.0);
         let bounds = Bounds::new(place.origin - b.origin, place.size);
@@ -452,7 +462,7 @@ impl Toki {
 impl Detail {
     /// Whether it holds anything the person wrote and has not saved.
     fn holds(&self, cx: &App) -> bool {
-        self.editor.as_ref().is_some_and(|e| e.written(cx)) || self.info.as_ref().is_some_and(|i| i.written(cx))
+        self.editor.as_ref().is_some_and(|e| e.written(cx)) || self.info.as_ref().is_some_and(|i| i.written(cx)) || self.arrival.is_some()
     }
 
     /// Whether its editor is one for such a thing: both new, or both not,
@@ -708,13 +718,14 @@ impl Render for Detail {
         if self.editor.as_ref().is_some_and(|e| e.menus.open.is_some()) || self.editor_has_days() || self.editor_has_custom() {
             gpui_component::tooltip::hide_tooltips(window, cx);
         }
-        let content = if self.info.is_some() { self.info_content(&theme, cx) } else if self.editor.is_some() { self.editor_content(&sources, &theme, cx) } else { { let body = self.content(&sources, &theme, cx); body.child(self.foot(&sources, &theme, cx)) } };
+        let content = if self.arrival.is_some() { self.arrival_content(&sources.calendars, &theme, cx) } else if self.info.is_some() { self.info_content(&theme, cx) } else if self.editor.is_some() { self.editor_content(&sources, &theme, cx) } else { { let body = self.content(&sources, &theme, cx); body.child(self.foot(&sources, &theme, cx)) } };
         // The editor's Cancel and Save stand under what scrolls, always in
         // view.
-        let foot = (self.info.is_none() && self.editor.is_some()).then(|| self.editor_foot(&theme, cx));
+        let foot = (self.info.is_none() && self.arrival.is_none() && self.editor.is_some()).then(|| self.editor_foot(&theme, cx));
         let foot_h = if foot.is_some() { crate::edit::EDITOR_FOOT_H } else { 0. };
         let mut overlays = self.editor_overlays(cx);
         overlays.extend(self.info_overlays(cx));
+        overlays.extend(self.arrival_overlays(cx));
         let most = MOST_H.min(self.screen.1 - self.screen.0);
         let holds = self.holds.get();
         let holds = if holds > 0. { holds + foot_h } else { holds };
@@ -818,6 +829,10 @@ impl Detail {
     fn escape(&mut self, cx: &mut Context<Self>) {
         if self.sources_window.is_some() {
             self.shut_sources(cx);
+            return;
+        }
+        if self.arrival.is_some() {
+            self.arrival_end(false, cx);
             return;
         }
         if self.info.is_some() {

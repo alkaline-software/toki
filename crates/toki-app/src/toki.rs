@@ -211,6 +211,11 @@ pub struct Toki {
     pub(crate) name_input: Option<Entity<gpui_component::input::InputState>>,
     /// The person, as the studio keeps them for every app (`avatar.rs`).
     pub(crate) you: toki_core::you::You,
+    /// What the system handed over and is not shown yet (`arrive.rs`), what
+    /// the card opening now is for, and whether one is being looked up.
+    pub(crate) arrived: std::collections::VecDeque<crate::arrive::Arrived>,
+    pub(crate) arriving: Option<crate::arrive::Seed>,
+    pub(crate) showing_arrived: bool,
     /// Why the picture chosen could not be used, for a while.
     pub(crate) avatar_said: Option<String>,
     pub(crate) avatar_said_at: Cell<Said>,
@@ -404,6 +409,9 @@ impl Toki {
             login_said_at: Default::default(),
             name_input: None,
             you: toki_core::you::read(),
+            arrived: Default::default(),
+            arriving: None,
+            showing_arrived: false,
             avatar_said: None,
             avatar_said_at: Default::default(),
             update: UpdateRow::default(),
@@ -470,6 +478,7 @@ impl Toki {
                         this.take_reminders(reminders, cx);
                     }
                     this.arrange();
+                    this.show_arrived(cx);
                     cx.notify();
                 }
                 if let Some(all) = this.again.take() {
@@ -1196,6 +1205,8 @@ impl Toki {
         for step in steps.split(';') {
             let (name, value) = step.split_once('=').unwrap_or((step, ""));
             match name {
+                // `arrive=<path or address>`: as the system hands one over.
+                "arrive" => self.arrive(vec![value.to_string()], cx),
                 "sample" => {
                     crate::sample::fill(self);
                     self.arrange();
@@ -1442,9 +1453,9 @@ impl Toki {
                     }
                 }
                 "newsource" => match value {
-                    "list" => self.open_new_source(false, None, false, "main:head-lists".into(), cx),
-                    "subscribe" => self.open_new_source(true, None, true, "main:head-calendars".into(), cx),
-                    _ => self.open_new_source(true, None, false, "main:head-calendars".into(), cx),
+                    "list" => self.open_new_source(false, None, false, None, "main:head-lists".into(), cx),
+                    "subscribe" => self.open_new_source(true, None, true, None, "main:head-calendars".into(), cx),
+                    _ => self.open_new_source(true, None, false, None, "main:head-calendars".into(), cx),
                 },
                 "groupmenu" => self.group_menu(value.starts_with("cal"), value.split_once(':').map_or(String::new(), |(_, a)| a.to_string()), format!("main:group-{value}"), point(px(120.), px(560.)), cx),
                 // The calendars and the lists as they are now, a line each.
