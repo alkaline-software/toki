@@ -62,26 +62,23 @@
 // The navy and the amber are the studio's and the same in every icon. The
 // violet spark is the mark of a model at work: AT_WORK says whether one
 // works in the product, and a product with none sets it false and draws no
-// spark. ACCENT is the product's accent at its dark shade, in the one
+// spark. ACCENT is the product's color at a light, clear shade, in the one
 // place the subject has for a color of its own. The ground is the studio's
-// cream with a fifth of the accent in it (`ground`): ACCENT_LIGHT and
-// ACCENT_DARK are the accent's base shades in the two appearances
-// (docs/design.md, The accents), and a product sets all three to its own.
-const NAVY = '#2b2556', AMBER = '#ffb83e', VIOLET = '#6a3fd9', ACCENT = '#da93a9';
+// cream with THEME, the same color, in it (`ground`; docs/design.md, The app icon).
+const NAVY = '#2b2556', AMBER = '#ffb83e', VIOLET = '#6a3fd9', ACCENT = '#ffae8a';
 const AT_WORK = false;
-const ACCENT_LIGHT = '#9C4A66', ACCENT_DARK = '#DA93A9';
+const THEME = '#ff904c';   // the product's color in the ground
 const CREAM = ['#fdf8ee', '#f1e4d0'];   // the studio's ground, top left to bottom right
 
-// The ground with the accent in it: each end of the cream mixed with the
-// mean of the accent's two base shades, 16% at the top left and 24% at the
-// bottom right, so the wash deepens toward the shadowed corner.
-function ground(light = ACCENT_LIGHT, dark = ACCENT_DARK) {
+// The ground with the product's color in it: each end of the cream mixed with
+// THEME, 34% at the top left and 48% at the bottom right, so the wash deepens
+// toward the shadowed corner (the standards' rule).
+function ground(theme = THEME) {
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
   const hex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
-  const [l, d] = [rgb(light), rgb(dark)];
-  const accent = l.map((v, i) => (v + d[i]) / 2);
-  const mix = (base, t) => hex(rgb(base).map((v, i) => v + (accent[i] - v) * t));
-  return [mix(CREAM[0], 0.16), mix(CREAM[1], 0.24)];
+  const color = rgb(theme);
+  const mix = (base, t) => hex(rgb(base).map((v, i) => v + (color[i] - v) * t));
+  return [mix(CREAM[0], 0.34), mix(CREAM[1], 0.48)];
 }
 const NAME = 'Toki';
 
@@ -108,7 +105,7 @@ function snap(u, v, w) {
 // the rings are thicker.
 // ---------------------------------------------------------------------------
 const VIEW = { x0: 21, y0: 24, x1: 79, y1: 81, r: 10 };
-const SKY = '#f9e6ea', DAY = '#d98ea5', RANGES = ['#f5d7de', '#f0c9d3', ACCENT];
+const SKY = '#ffefe8', DAY = '#ffa67b', RANGES = ['#ffe2d5', '#ffd2bf', ACCENT];
 
 // A hill across the page: its foot at y, its top h over that at x, w its breadth.
 function hillPath(ctx, y, h, x, w) {
@@ -349,7 +346,7 @@ function drawSubject(ctx, px) {
 const ICONS = [
   {
     id: 'toki', name: CHOSEN.name, desc: CHOSEN.desc,
-    bg: ground(),   // the cream with the accent in it, top left to bottom right
+    bg: ground(),   // the cream with THEME in it, top left to bottom right
     glyph: drawSubject,
   },
 ];

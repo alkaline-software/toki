@@ -816,7 +816,10 @@ impl Toki {
             theme.foreground = rgb(0xF3F1EA).into();
             theme.muted_foreground = rgb(0xA09D94).into();
             theme.mode = gpui_component::theme::ThemeMode::Dark;
-            theme.primary = Rgba::try_from(crate::look::accent_hex(&self.cfg.app.accent, true)).map(Hsla::from).unwrap_or(theme.primary);
+            let (accent, on) = crate::look::on_frame(&self.cfg.app.accent);
+            theme.primary = Rgba::try_from(accent).map(Hsla::from).unwrap_or(theme.primary);
+            theme.primary_foreground = Rgba::try_from(on).map(Hsla::from).unwrap_or(theme.primary_foreground);
+            theme.link = theme.primary;
         }
         theme
     }
@@ -904,7 +907,7 @@ impl Toki {
             .bg(frame)
             .font(self.font.clone())
             .text_size(px(13.))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.close_detail(cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.press_puts_away(cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ShowCalendar, _, cx| this.main_mode(false, cx)))
             .on_action(cx.listener(|this, _: &ShowDay, _, cx| this.main_show("day", cx)))
@@ -1260,7 +1263,7 @@ impl Toki {
             .child(div().flex_1().min_w_0().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(self.user_name()))
             .child(gear);
         // The app's own icon and its name, right of the window's buttons.
-        let brand = h_flex().gap(px(5.)).items_center().child(img("icon/icon-128.png").size(px(31.)).flex_shrink_0()).child(crate::widgets::wordmark("Toki", 23.5, theme.primary, cx));
+        let brand = h_flex().gap(px(5.)).items_center().child(img("icon/icon-128.png").size(px(31.)).flex_shrink_0()).child(crate::widgets::wordmark("Toki", 23.5, theme.link, cx));
         v_flex()
             .w(self.main.side_w)
             .h_full()
@@ -2387,7 +2390,6 @@ impl Toki {
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 if e.click_count() == 2 {
-                    this.end_detail(cx);
                     this.main_edit(pressed.clone(), anchor.clone(), cx);
                 } else {
                     this.main_open(pressed.clone(), anchor.clone(), cx);
@@ -2411,14 +2413,12 @@ impl Toki {
             .into_any_element()
     }
 
-    /// A thing's details beside its place on the page.
+    /// A thing's details beside its place on the page, or, open, put away.
     pub(crate) fn main_open(&mut self, key: String, place: String, cx: &mut Context<Self>) {
-        if self.detail.as_ref().is_some_and(|d| d.key == key) {
-            self.end_detail(cx);
+        if !self.opens(&key, cx) {
             return;
         }
         let Some(beside) = self.main_beside(&place, cx) else { return };
-        self.end_detail(cx);
         self.open_beside(key, beside, None, false, cx);
     }
 

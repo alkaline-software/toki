@@ -670,7 +670,7 @@ impl Toki {
                 .flex_1()
                 .text_align(TextAlign::Center)
                 .text_size(px(10.5))
-                .text_color(if i == now_month { theme.primary } else if i == chosen { theme.foreground } else { theme.muted_foreground })
+                .text_color(if i == now_month { theme.link } else if i == chosen { theme.foreground } else { theme.muted_foreground })
                 .when(i == now_month, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .child(format!("{}", i + 1))
         }));

@@ -93,7 +93,7 @@ impl Toki {
                 .child(hover_layer(key))
                 .text_size(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if now { theme.primary } else { theme.foreground })
+                .text_color(if now { theme.link } else { theme.foreground })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     let day = if month_from(this.main.day, 0) == first { this.main.day } else { first };

@@ -200,6 +200,33 @@ pub struct Detail {
 }
 
 impl Toki {
+    /// A press anywhere in the calendar or the main window puts a thing's
+    /// details away, before the click it becomes is heard. Whose they were is
+    /// kept, so that click on the same thing is their closing and does not
+    /// open them again.
+    pub(crate) fn press_puts_away(&mut self, cx: &mut Context<Self>) {
+        self.pressed = self.detail.as_ref().map(|d| d.key.clone());
+        self.close_detail(cx);
+    }
+
+    /// A click on a thing: whether its details are to open. Open already, a
+    /// second press has them put away (its editor too, while nothing is
+    /// written in it). An editor with words in it stays, whatever is pressed.
+    pub(crate) fn opens(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let shut = self.pressed.take().as_deref() == Some(key);
+        if self.detail_holds(cx) {
+            return false;
+        }
+        let same = self.detail.as_ref().is_some_and(|d| d.key == key);
+        self.end_detail(cx);
+        !shut && !same
+    }
+
+    /// Whether the editor open has anything in it not saved.
+    fn detail_holds(&self, cx: &App) -> bool {
+        self.detail_editing && self.detail.as_ref().is_some_and(|d| d.view.read(cx).holds(cx))
+    }
+
     /// The details of a row, beside it: at the calendar's left, or its
     /// right where the screen has no room there.
     pub(crate) fn open_detail(&mut self, key: String, cx: &mut Context<Self>) {
@@ -207,8 +234,19 @@ impl Toki {
     }
 
     /// The editor beside the place named `place`: a row, a day's square,
-    /// or the top of the list.
+    /// or the top of the list. Asked for again by what opened it, it is put
+    /// away; by another, it gives way; with words in it, it stays.
     pub(crate) fn open_editor(&mut self, place: String, target: Target, was: Option<Draft>, draft: Draft, cx: &mut Context<Self>) {
+        if self.detail_editing {
+            if self.detail_holds(cx) {
+                return;
+            }
+            let same = self.detail.as_ref().is_some_and(|d| d.key == place && d.view.read(cx).edits_as(&target, &draft));
+            self.end_detail(cx);
+            if same {
+                return;
+            }
+        }
         self.open_panel(place, Some((target, was, draft)), false, cx);
     }
 
@@ -412,6 +450,22 @@ impl Toki {
 }
 
 impl Detail {
+    /// Whether it holds anything the person wrote and has not saved.
+    fn holds(&self, cx: &App) -> bool {
+        self.editor.as_ref().is_some_and(|e| e.written(cx)) || self.info.as_ref().is_some_and(|i| i.written(cx))
+    }
+
+    /// Whether its editor is one for such a thing: both new, or both not,
+    /// and of one kind.
+    fn edits_as(&self, target: &Target, draft: &Draft) -> bool {
+        let (at, held) = match (&self.editor, &self.pending) {
+            (Some(e), _) => (&e.target, &e.draft),
+            (None, Some((at, _, held))) => (at, held),
+            _ => return false,
+        };
+        at.is_new() == target.is_new() && std::mem::discriminant(held) == std::mem::discriminant(draft)
+    }
+
     /// The window's place on the screens for a card this tall with its top
     /// here.
     fn frame(&self, h: f32, top: f32) -> Bounds<Pixels> {
@@ -508,7 +562,7 @@ impl Detail {
         let mut when: Vec<AnyElement> = Vec::new();
         match &thing {
             Thing::Event(e) if e.all_day => when.push(big(t("All day").to_string())),
-            Thing::Event(e) if e.end > e.start => when.push(h_flex().gap(px(10.)).items_start().child(clock(e.from.minute)).child(div().h(px(28.)).flex().items_center().child(Icon::default().path("icons/arrow-right.svg").with_size(px(15.)).text_color(theme.primary))).child(clock(e.to.minute)).into_any_element()),
+            Thing::Event(e) if e.end > e.start => when.push(h_flex().gap(px(10.)).items_start().child(clock(e.from.minute)).child(div().h(px(28.)).flex().items_center().child(Icon::default().path("icons/arrow-right.svg").with_size(px(15.)).text_color(theme.link))).child(clock(e.to.minute)).into_any_element()),
             Thing::Event(e) => when.push(clock(e.from.minute)),
             Thing::Reminder(r) => {
                 if let Some(m) = r.due.and_then(|d| d.minute()) {
@@ -520,7 +574,7 @@ impl Detail {
             let last = e.last_day();
             let lasting = if e.all_day { crate::sys::lasting_text(f64::from(last.number() - e.from.day.number() + 1) * 86400.) } else { crate::sys::lasting_text(e.end - e.start).filter(|_| e.end - e.start >= 60.) };
             let until = (last != e.from.day).then(|| crate::i18n::tf("until {day}", &[("day", &format!("{} {}", day_text(Shape::Short, last), day_text(Shape::WeekdayShort, last)))]));
-            when.push(h_flex().gap(px(8.)).items_center().flex_wrap().text_size(px(12.5)).children(lasting.map(|l| div().font_weight(FontWeight::SEMIBOLD).text_color(theme.primary).child(words(l)))).children(until.map(|u| div().text_color(theme.muted_foreground).child(words(u)))).into_any_element());
+            when.push(h_flex().gap(px(8.)).items_center().flex_wrap().text_size(px(12.5)).children(lasting.map(|l| div().font_weight(FontWeight::SEMIBOLD).text_color(theme.link).child(words(l)))).children(until.map(|u| div().text_color(theme.muted_foreground).child(words(u)))).into_any_element());
         }
         when.push(v_flex().pt(px(2.)).gap(px(3.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.foreground.opacity(0.78)).children(head_facts).into_any_element());
         let key = "detail-head";
@@ -604,7 +658,7 @@ impl Detail {
                         Reply::Declined => t("Declined"),
                     };
                     let line = invite.from.as_deref().map_or_else(|| answer.to_string(), |from| format!("{} · {answer}", crate::i18n::tf("{name} invited you", &[("name", &from)])));
-                    rows.push(div().pl(px(22.)).text_size(px(12.)).text_color(if invite.reply == Reply::Waiting { theme.primary } else { theme.muted_foreground }).child(words(line)).into_any_element());
+                    rows.push(div().pl(px(22.)).text_size(px(12.)).text_color(if invite.reply == Reply::Waiting { theme.link } else { theme.muted_foreground }).child(words(line)).into_any_element());
                 }
                 for p in &e.people {
                     let (mark, tint) = match p.reply {

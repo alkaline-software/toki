@@ -119,6 +119,11 @@ impl Info {
         Self { events: seed.events, kind: seed.kind, was: seed.source.clone(), draft: seed.source, accounts: seed.accounts, name, address, notes, person, focus: seed.focus, ask: seed.ask, menus: Menus::default(), anchors: Anchors::default(), done: false }
     }
 
+    /// Whether anything in it was changed and is not saved.
+    pub(crate) fn written(&self, cx: &App) -> bool {
+        !self.done && (self.draft != self.was || !self.person.read(cx).value().trim().is_empty())
+    }
+
     /// The keyboard to the field the card was opened for.
     pub(crate) fn take_focus(&self, window: &mut Window, cx: &mut App) {
         let input = match self.focus {

@@ -50,7 +50,7 @@ impl Target {
         Target::Event { id: e.id.clone(), start: e.start, repeats: e.repeats.is_some() }
     }
 
-    fn is_new(&self) -> bool {
+    pub(crate) fn is_new(&self) -> bool {
         matches!(self, Target::NewEvent | Target::NewReminder)
     }
 
@@ -1193,6 +1193,8 @@ pub(crate) struct Editor {
     pub target: Target,
     pub was: Option<Draft>,
     pub draft: Draft,
+    /// The draft as the editor opened with it.
+    first: Draft,
     title: Entity<InputState>,
     place: Entity<InputState>,
     notes: Entity<TextareaState>,
@@ -1257,7 +1259,21 @@ impl Editor {
         for (clock, field) in [(&from_time, Field::From), (&to_time, Field::To)] {
             watch_clock(clock, field, window, cx);
         }
-        Self { target, was, draft, title, place, notes, link, from_time, to_time, future: false, other: None, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false, adding_alert: false, place_open: false, link_open: false, custom: None, custom_gone: None }
+        Self { target, was, first: draft.clone(), draft, title, place, notes, link, from_time, to_time, future: false, other: None, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false, adding_alert: false, place_open: false, link_open: false, custom: None, custom_gone: None }
+    }
+
+    /// Whether anything in it was changed and is not saved: what is typed in
+    /// a field of a time too, which the draft has only once it is left.
+    pub(crate) fn written(&self, cx: &App) -> bool {
+        let (from, to) = match &self.draft {
+            Draft::Event(d) => (Some(d.from.minute), Some(d.to.minute)),
+            Draft::Reminder(d) => (d.due.and_then(|d| d.minute()), None),
+        };
+        let typed = |clock: &Clock, m: Option<u16>| {
+            let (h, mm) = clock_words(m);
+            m.is_some() && (clock.hour.read(cx).value() != h || clock.minute.read(cx).value() != mm)
+        };
+        !self.done && (self.draft != self.first || typed(&self.from_time, from) || typed(&self.to_time, to))
     }
 
     pub(crate) fn focus_title(&self, window: &mut Window, cx: &mut App) {
@@ -2005,7 +2021,7 @@ impl Detail {
         let set = |id: &'static str, icon: &'static str, value: String| -> Stateful<Div> {
             let key = format!("detail-{id}");
             let on = lit(&key).0;
-            h_flex().id(id).relative().h(px(30.)).px(px(10.)).gap(px(6.)).items_center().rounded(px(9.)).cursor_pointer().bg(theme.primary.opacity(0.11 + 0.06 * on)).text_size(px(13.)).text_color(theme.foreground).child(anchor(&anchors, id)).child(hover_layer(key)).child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.primary)).child(div().whitespace_nowrap().child(words(value)))
+            h_flex().id(id).relative().h(px(30.)).px(px(10.)).gap(px(6.)).items_center().rounded(px(9.)).cursor_pointer().bg(theme.primary.opacity(0.11 + 0.06 * on)).text_size(px(13.)).text_color(theme.foreground).child(anchor(&anchors, id)).child(hover_layer(key)).child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.link)).child(div().whitespace_nowrap().child(words(value)))
         };
         let unset = |id: &'static str, icon: &'static str, name: &'static str| -> Stateful<Div> {
             let key = format!("detail-{id}");
@@ -2033,7 +2049,7 @@ impl Detail {
                 let hours = if all_day {
                     div().h(px(36.)).flex().items_center().text_size(px(22.)).font_weight(FontWeight::BOLD).child(words(t("All day"))).into_any_element()
                 } else {
-                    h_flex().gap(px(8.)).items_center().child(hour(&e.from_time, Field::From, Some(d.from.minute), false, cx)).child(Icon::default().path("icons/arrow-right.svg").with_size(px(15.)).text_color(theme.primary)).child(hour(&e.to_time, Field::To, Some(d.to.minute), false, cx)).into_any_element()
+                    h_flex().gap(px(8.)).items_center().child(hour(&e.from_time, Field::From, Some(d.from.minute), false, cx)).child(Icon::default().path("icons/arrow-right.svg").with_size(px(15.)).text_color(theme.link)).child(hour(&e.to_time, Field::To, Some(d.to.minute), false, cx)).into_any_element()
                 };
                 let lasting = if all_day {
                     let n = d.to.day.number() - d.from.day.number() + 1;
@@ -2071,7 +2087,7 @@ impl Detail {
                             .min_w_0()
                             .gap(px(6.))
                             .child(hours)
-                            .child(h_flex().gap(px(6.)).items_center().flex_wrap().children(lasting.map(|l| div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme.primary).child(words(l)))).child(ends))
+                            .child(h_flex().gap(px(6.)).items_center().flex_wrap().children(lasting.map(|l| div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme.link).child(words(l)))).child(ends))
                             .child(div().pt(px(2.)).child(kept))
                             .child(h_flex().ml(px(-5.)).child(zone)),
                     )
@@ -2398,7 +2414,7 @@ fn days(p: &Picking, chosen: Option<Day>, today: Day, week_start: u8, live: bool
                 .cursor_pointer()
                 .child(hover_layer(key))
                 .child(div().absolute().size(px(24.)).rounded_full().bg(ground))
-                .child(div().relative().text_size(px(12.)).text_color(if on { theme.primary_foreground } else if here { theme.primary } else { theme.foreground }).when(here && !on, |d| d.font_weight(FontWeight::BOLD)).when(!inside && !on, |d| d.opacity(0.4)).child(day.day.to_string()))
+                .child(div().relative().text_size(px(12.)).text_color(if on { theme.primary_foreground } else if here { theme.link } else { theme.foreground }).when(here && !on, |d| d.font_weight(FontWeight::BOLD)).when(!inside && !on, |d| d.opacity(0.4)).child(day.day.to_string()))
                 .when(live, |d| {
                     d.on_click(cx.listener(move |this: &mut Detail, _, window, cx| {
                         swallow_click(window, cx);
@@ -2529,7 +2545,7 @@ pub(crate) fn leaf(day: Day, ink: Hsla, second: Option<crate::second::Second>, t
         .child(div().w_full().py(px(3.)).bg(ink).rounded_t(px(LEAF_R - 1.)).text_center().text_size(px(11.5)).text_color(band_ink).truncate().child(words(month)))
         .child(div().pt(px(4.)).text_size(px(36.)).line_height(px(42.)).font_weight(FontWeight::BOLD).child(day.day.to_string()))
         .child(div().text_size(px(12.)).text_color(theme.muted_foreground).child(words(day_text(Shape::WeekdayShort, day))))
-        .child(div().h(px(18.)).pb(px(4.)).text_size(px(11.)).truncate().children(word.map(|(w, marked)| div().text_color(if marked { theme.primary } else { theme.muted_foreground }).child(words(w)))))
+        .child(div().h(px(18.)).pb(px(4.)).text_size(px(11.)).truncate().children(word.map(|(w, marked)| div().text_color(if marked { theme.link } else { theme.muted_foreground }).child(words(w)))))
         .child(div().h(px(4.)))
 }
 

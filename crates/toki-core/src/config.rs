@@ -89,7 +89,7 @@ pub struct CalendarConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
-        Self { appearance: "system".into(), accent: "rose".into(), language: "system".into(), check_updates: true, glass: GLASS, menu_bar: true, user_name: String::new(), avatar: String::new() }
+        Self { appearance: "system".into(), accent: "peach".into(), language: "system".into(), check_updates: true, glass: GLASS, menu_bar: true, user_name: String::new(), avatar: String::new() }
     }
 }
 

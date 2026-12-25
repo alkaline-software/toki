@@ -27,7 +27,8 @@
 const FPS = 30, LENGTH = 19;   // seconds, looped
 const W = 1920, H = 1008;
 const PAPER = '#F3F1EA', SHEET = '#F8F6F0', INK = '#1F1E1D', MUTED = '#77746B', LINE = '#8E8A80';
-const ROSE = '#9C4A66', TEAL = '#277580', AMBER = '#A86003', MOSS = '#5A723A', GRAPHITE = '#3D3A36';   // look::ACCENTS, the light shades
+const PEACH = '#FE9B7D', PINK = '#CA4166', TEAL = '#277580', ROSE = '#9C4A66', LEAF = '#46764C', GRAPHITE = '#3D3A36';   // look::ACCENTS, the light shades: peach is what is filled, pink what is written
+const SUN = '#D98A3D';
 const SERIF = '"Source Serif 4", "Source Serif Pro", Georgia, "Songti SC", serif';
 const MONO = '"JetBrains Mono", Menlo, monospace';
 const NAME = 'Optima, "Avenir Next", "Source Serif 4", serif';
@@ -120,9 +121,9 @@ const TODAY = 17, PICK = 22;
 const dayOf = n => n === 0 ? 30 : n > 31 ? n - 31 : n;
 const UNDER = '廿二 廿三 廿四 廿五 廿六 廿七 廿八 大雪 三十 冬月 初二 初三 初四 初五 初六 初七 初八 初九 初十 十一 十二 十三 冬至 十五 平安夜 圣诞节 十八 十九 二十 廿一 廿二 廿三 元旦 廿五 廿六'.split(' ');
 const ON = {
-  3: [[TEAL, 'Stand-up']], 8: [[TEAL, 'Stand-up']], 10: [[MOSS, 'Water the ferns'], [TEAL, 'One on one']],
-  15: [[AMBER, 'Concert']], 17: [[TEAL, 'Plan the year']], 22: [[TEAL, 'Design review'], [AMBER, 'Dinner by the harbor']],
-  24: [[ROSE, 'Christmas Eve']], 25: [[ROSE, 'Christmas Day'], [MOSS, 'Family lunch']], 29: [[TEAL, 'Retro']],
+  3: [[TEAL, 'Stand-up']], 8: [[TEAL, 'Stand-up']], 10: [[LEAF, 'Water the ferns'], [TEAL, 'One on one']],
+  15: [[ROSE, 'Concert']], 17: [[TEAL, 'Plan the year']], 22: [[TEAL, 'Design review'], [ROSE, 'Dinner by the harbor']],
+  24: [[PEACH, 'Christmas Eve']], 25: [[PEACH, 'Christmas Day'], [LEAF, 'Family lunch']], 29: [[TEAL, 'Retro']],
 };
 const cell = n => ({ x: PAGE.x + (n % 7) * COL, y: PAGE.y + 24 + Math.floor(n / 7) * WEEK });
 const chip = (n, k) => ({ x: cell(n).x + 5, y: cell(n).y + 34 + k * 22, w: COL - 10, h: 19 });
@@ -202,7 +203,7 @@ function tick(x, y, s, c, w = 1.7) {
 }
 // A sun behind a cloud: the weather's symbol, its parts in their colors.
 function sky(x, y, s) {
-  dot(x + 5 * s, y - 5 * s, 6 * s, hex(AMBER, 0.9));
+  dot(x + 5 * s, y - 5 * s, 6 * s, hex(SUN, 0.9));
   ctx.beginPath(); ctx.arc(x - 4 * s, y + 2 * s, 6 * s, Math.PI * 0.5, Math.PI * 1.5); ctx.arc(x + 2 * s, y - 2 * s, 7 * s, Math.PI, Math.PI * 1.9);
   ctx.arc(x + 8 * s, y + 3 * s, 5 * s, Math.PI * 1.5, Math.PI * 0.5); ctx.closePath();
   ctx.fillStyle = SHEET; ctx.fill(); ctx.strokeStyle = MUTED; ctx.lineWidth = 1.5 * s; ctx.stroke();
@@ -212,7 +213,7 @@ function header() {
   if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, 78, 60, 84, 84);
   words('Toki', 182, 122, `400 54px ${SERIF}`, INK);
   words('時', 182 + 116, 122, `400 46px ${CJK}`, MUTED);
-  words('for macOS', W - 86, 114, `400 30px ${MONO}`, ROSE, 'right');
+  words('for macOS', W - 86, 114, `400 30px ${MONO}`, PINK, 'right');
   words('Your calendar, and the month in your menu bar', 82, 244, `600 70px ${SERIF}`, INK);
 }
 
@@ -259,7 +260,7 @@ function sidebar(t) {
   const x0 = WIN.x;
   for (const i of [0, 1, 2]) ring(x0 + 24 + i * 20, WIN.y + 24, 6, hex(LINE, 0.9), 1.4);
   if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, x0 + SIDE - 104, WIN.y + 10, 28, 28);
-  words('Toki', x0 + SIDE - 70, WIN.y + 33, `400 24px ${NAME}`, ROSE);
+  words('Toki', x0 + SIDE - 70, WIN.y + 33, `400 24px ${NAME}`, PINK);
   // The small month, the day chosen on a pale disc, today on the accent.
   const M = { x: x0 + 12, y: WIN.y + 52, w: SIDE - 24, h: 196 };
   rr(M.x, M.y, M.w, M.h, 14); ctx.fillStyle = hex(LINE, 0.07); ctx.fill(); ctx.strokeStyle = hex(LINE, 0.35); ctx.lineWidth = 1.2; ctx.stroke();
@@ -269,16 +270,16 @@ function sidebar(t) {
   ['M', 'T', 'W', 'T', 'F', 'S', 'S'].forEach((l, i) => words(l, cx(i), M.y + 48, `400 11px ${SERIF}`, MUTED, 'center'));
   const k = picked(t);
   const a = [TODAY % 7, Math.floor(TODAY / 7)], b = [PICK % 7, Math.floor(PICK / 7)];
-  dot(cx(b[0]), cy(b[1]) - 4, 10.5, hex(ROSE, 0.18 * k));
-  dot(cx(a[0]), cy(a[1]) - 4, 10.5, ROSE);
+  dot(cx(b[0]), cy(b[1]) - 4, 10.5, hex(PEACH, 0.18 * k));
+  dot(cx(a[0]), cy(a[1]) - 4, 10.5, PEACH);
   for (let n = 0; n < 35; n++) {
     const out = n === 0 || n > 31;
-    words(String(dayOf(n)), cx(n % 7), cy(Math.floor(n / 7)), `400 12.5px ${SERIF}`, n === TODAY ? '#fff' : out ? hex(INK, 0.35) : INK, 'center');
+    words(String(dayOf(n)), cx(n % 7), cy(Math.floor(n / 7)), `400 12.5px ${SERIF}`, n === TODAY ? INK : out ? hex(INK, 0.35) : INK, 'center');
   }
   // The calendars.
   const y0 = WIN.y + 272;
   words('Calendars', x0 + 22, y0, `600 13px ${SERIF}`, MUTED);
-  [['Home', MOSS], ['Work', TEAL], ['Trips', AMBER], ['Holidays', ROSE]].forEach(([name, c], i) => {
+  [['Home', LEAF], ['Work', TEAL], ['Trips', ROSE], ['Holidays', PEACH]].forEach(([name, c], i) => {
     const y = y0 + 30 + i * 32;
     rr(x0 + 22, y - 12, 15, 15, 4); ctx.fillStyle = c; ctx.fill();
     tick(x0 + 29.5, y - 4.5, 0.75, '#fff', 1.6);
@@ -286,8 +287,8 @@ function sidebar(t) {
   });
   // The person.
   hair(x0, WIN.y + WIN.h - 62, x0 + SIDE, WIN.y + WIN.h - 62, hex(LINE, 0.35), 1);
-  dot(x0 + 34, WIN.y + WIN.h - 31, 15, ROSE);
-  words('P', x0 + 34, WIN.y + WIN.h - 25, `600 15px ${SERIF}`, '#fff', 'center');
+  dot(x0 + 34, WIN.y + WIN.h - 31, 15, PEACH);
+  words('P', x0 + 34, WIN.y + WIN.h - 25, `600 15px ${SERIF}`, INK, 'center');
   words('Pingfan', x0 + 58, WIN.y + WIN.h - 25, `400 19px ${NAME}`, INK);
   ring(x0 + SIDE - 30, WIN.y + WIN.h - 31, 7, MUTED, 1.4); dot(x0 + SIDE - 30, WIN.y + WIN.h - 31, 2.2, MUTED);
 }
@@ -297,8 +298,8 @@ function sidebar(t) {
 function head(t) {
   const y = CARD.y + 30;
   ring(CARD.x + 30, y, 14, hex(LINE, 0.5), 1.2); chevron(CARD.x + 30, y, -1, INK, 4);
-  rr(CARD.x + 50, y - 16, 70, 32, 16); ctx.fillStyle = ROSE; ctx.fill();
-  words('Today', CARD.x + 85, y + 5.5, `600 15px ${SERIF}`, '#fff', 'center');
+  rr(CARD.x + 50, y - 16, 70, 32, 16); ctx.fillStyle = PEACH; ctx.fill();
+  words('Today', CARD.x + 85, y + 5.5, `600 15px ${SERIF}`, INK, 'center');
   ring(CARD.x + 140, y, 14, hex(LINE, 0.5), 1.2); chevron(CARD.x + 140, y, 1, INK, 4);
   const k = yearly(t);
   for (const [name, a] of [['December 2026', 1 - k], ['2026', k]]) {
@@ -327,12 +328,12 @@ function monthPage(t) {
   for (let n = 0; n < 35; n++) {
     const { x, y } = cell(n), out = n === 0 || n > 31;
     const nx = x + 17, ny = y + 18;
-    if (n === TODAY) dot(nx, ny - 5, 12, ROSE);
-    if (n === PICK) dot(nx, ny - 5, 12, hex(ROSE, 0.18 * k));
+    if (n === TODAY) dot(nx, ny - 5, 12, PEACH);
+    if (n === PICK) dot(nx, ny - 5, 12, hex(PEACH, 0.18 * k));
     ctx.save(); if (out) ctx.globalAlpha *= 0.4;
-    words(String(dayOf(n)), nx, ny, `400 14.5px ${SERIF}`, n === TODAY ? '#fff' : INK, 'center');
+    words(String(dayOf(n)), nx, ny, `400 14.5px ${SERIF}`, n === TODAY ? INK : INK, 'center');
     const festive = ['冬至', '平安夜', '圣诞节', '大雪', '元旦'].includes(UNDER[n]);
-    words(UNDER[n], x + 34, ny - 1, `400 10px ${CJK}`, festive ? ROSE : MUTED);
+    words(UNDER[n], x + 34, ny - 1, `400 10px ${CJK}`, festive ? PINK : MUTED);
     (ON[n] || []).forEach(([c, name], i) => {
       const b = chip(n, i);
       const lit = n === PICK && i === 1 ? detail(t) : 0;
@@ -353,13 +354,13 @@ function yearPage(t) {
   const mw = PAGE.w / 4, mh = PAGE.h / 3;
   for (let m = 0; m < 12; m++) {
     const x = PAGE.x + (m % 4) * mw + 8, y = PAGE.y + Math.floor(m / 4) * mh + 4, cw = (mw - 24) / 7;
-    words(names[m], x, y + 14, `600 14px ${SERIF}`, m === 11 ? ROSE : INK);
+    words(names[m], x, y + 14, `600 14px ${SERIF}`, m === 11 ? PINK : INK);
     for (let d = 1; d <= lengths[m]; d++) {
       const n = firsts[m] + d - 1, cx = x + (n % 7) * cw + cw / 2, cy = y + 36 + Math.floor(n / 7) * 21;
       const today = m === 11 && d === TODAY, chosen = m === 11 && d === PICK;
-      if (today) dot(cx, cy - 3.5, 8.5, ROSE);
-      if (chosen) dot(cx, cy - 3.5, 8.5, hex(ROSE, 0.18));
-      words(String(d), cx, cy, `400 10px ${SERIF}`, today ? '#fff' : INK, 'center');
+      if (today) dot(cx, cy - 3.5, 8.5, PEACH);
+      if (chosen) dot(cx, cy - 3.5, 8.5, hex(PEACH, 0.18));
+      words(String(d), cx, cy, `400 10px ${SERIF}`, today ? INK : INK, 'center');
     }
   }
 }
@@ -393,14 +394,14 @@ function panel(t) {
       if (b < 0.01) continue;
       ctx.save(); ctx.globalAlpha *= b;
       words('December 2026', x, y, `400 13px ${SERIF}`, MUTED);
-      const wide = words(part ? '22' : '17', x - 2, y + 50, `600 48px ${SERIF}`, part ? INK : ROSE);
+      const wide = words(part ? '22' : '17', x - 2, y + 50, `600 48px ${SERIF}`, part ? INK : PINK);
       words(part ? 'Tuesday' : 'Thursday', x + wide + 8, y + 48, `400 16px ${SERIF}`, MUTED);
       words(part ? '冬月十四 · 冬至' : '冬月初九', x, y + 76, `400 13px ${CJK}`, MUTED);
       ctx.restore();
     }
     // The weather: closed to its head, then open to its hours.
     const open = unfolded(t), wh = 56 + 82 * open;
-    rr(WEATHER.x, WEATHER.y, WEATHER.w, wh, 14); ctx.fillStyle = hex(AMBER, 0.08); ctx.fill(); ctx.strokeStyle = hex(AMBER, 0.3); ctx.lineWidth = 1.2; ctx.stroke();
+    rr(WEATHER.x, WEATHER.y, WEATHER.w, wh, 14); ctx.fillStyle = hex(SUN, 0.08); ctx.fill(); ctx.strokeStyle = hex(SUN, 0.3); ctx.lineWidth = 1.2; ctx.stroke();
     sky(WEATHER.x + 30, WEATHER.y + 29, 1.1);
     words('24°', WEATHER.x + 54, WEATHER.y + 36, `400 26px ${SERIF}`, INK);
     words('Partly cloudy', WEATHER.x + 108, WEATHER.y + 25, `400 12.5px ${SERIF}`, INK);
@@ -408,11 +409,11 @@ function panel(t) {
     chevron(WEATHER.x + WEATHER.w - 18, WEATHER.y + 28, 1, MUTED, 3.5);
     if (open > 0.01) {
       ctx.save(); ctx.globalAlpha *= open;
-      hair(WEATHER.x + 12, WEATHER.y + 58, WEATHER.x + WEATHER.w - 12, WEATHER.y + 58, hex(AMBER, 0.3), 1);
+      hair(WEATHER.x + 12, WEATHER.y + 58, WEATHER.x + WEATHER.w - 12, WEATHER.y + 58, hex(SUN, 0.3), 1);
       [['Now', '24°'], ['11 AM', '25°'], ['12 PM', '26°'], ['1 PM', '27°'], ['2 PM', '27°']].forEach(([h, v], i) => {
         const hx = WEATHER.x + 22 + i * (WEATHER.w - 44) / 4;
         words(h, hx, WEATHER.y + 80, `400 10.5px ${SERIF}`, MUTED, 'center');
-        dot(hx, WEATHER.y + 95, 5, hex(AMBER, i < 2 ? 0.45 : 0.85));
+        dot(hx, WEATHER.y + 95, 5, hex(SUN, i < 2 ? 0.45 : 0.85));
         words(v, hx, WEATHER.y + 122, `400 12.5px ${SERIF}`, INK, 'center');
       });
       ctx.restore();
@@ -422,7 +423,7 @@ function panel(t) {
     for (const [part, b] of [[0, 1 - k], [1, k]]) {
       if (b < 0.01) continue;
       ctx.save(); ctx.globalAlpha *= b;
-      if (part) { row(x - 2, ry, rw, TEAL, null, 'Design review', '10:00 – 10:45 AM'); row(x - 2, ry + 46, rw, AMBER, null, 'Dinner by the harbor', '6:30 – 8:30 PM'); }
+      if (part) { row(x - 2, ry, rw, TEAL, null, 'Design review', '10:00 – 10:45 AM'); row(x - 2, ry + 46, rw, ROSE, null, 'Dinner by the harbor', '6:30 – 8:30 PM'); }
       else row(x - 2, ry, rw, TEAL, null, 'Plan the year', 'All day');
       ctx.restore();
     }
@@ -431,14 +432,14 @@ function panel(t) {
   dayPart(1 - Math.min(1, yr * 2));
   if (yr > 0.5) {
     ctx.save(); ctx.globalAlpha *= (yr - 0.5) * 2;
-    words('2026', x - 2, y + 44, `600 48px ${SERIF}`, ROSE);
+    words('2026', x - 2, y + 44, `600 48px ${SERIF}`, PINK);
     words('丙午马年', x, y + 72, `400 13px ${CJK}`, MUTED);
     // The year's temperatures by month: highs warm, lows cool.
     const c = { x: x, y: y + 104, w: PANEL - 40, h: 120 };
     rr(c.x - 6, c.y - 8, c.w + 12, c.h + 40, 12); ctx.fillStyle = hex(LINE, 0.06); ctx.fill();
     const high = [26, 26, 24, 21, 18, 15, 14, 16, 18, 20, 23, 25], low = [15, 16, 14, 11, 9, 7, 6, 7, 8, 10, 12, 14];
     const px = i => c.x + 8 + i * (c.w - 16) / 11, py = v => c.y + c.h - 10 - (v - 4) / 24 * (c.h - 20);
-    for (const [vals, ink] of [[high, AMBER], [low, TEAL]]) {
+    for (const [vals, ink] of [[high, SUN], [low, TEAL]]) {
       ctx.strokeStyle = ink; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.beginPath();
       vals.forEach((v, i) => i ? ctx.lineTo(px(i), py(v)) : ctx.moveTo(px(i), py(v))); ctx.stroke();
       vals.forEach((v, i) => dot(px(i), py(v), i === 11 ? 3.5 : 2, ink));
@@ -456,11 +457,11 @@ function details(t) {
   const x = DINNER.x + DINNER.w + 14, y = DINNER.y + DINNER.h / 2 - point;
   ctx.save(); ctx.globalAlpha *= k; ctx.translate(x + (1 - k) * -8, y);
   bubble(w, h, { left: point });
-  rr(18, 21, 4, 18, 2); ctx.fillStyle = AMBER; ctx.fill();
+  rr(18, 21, 4, 18, 2); ctx.fillStyle = SUN; ctx.fill();
   words('Dinner by the harbor', 32, 36, `600 18px ${SERIF}`, INK);
   words('Tuesday, December 22, 6:30 – 8:30 PM', 18, 64, `400 13.5px ${SERIF}`, MUTED);
   hair(18, 80, w - 18, 80, hex(LINE, 0.4), 1);
-  const link = (text, x, y) => { const wide = words(text, x, y, `400 14.5px ${SERIF}`, ROSE); hair(x, y + 4, x + wide, y + 4, hex(ROSE, 0.45), 1); };
+  const link = (text, x, y) => { const wide = words(text, x, y, `400 14.5px ${SERIF}`, PINK); hair(x, y + 4, x + wide, y + 4, hex(PINK, 0.45), 1); };
   link('12 Harbor Road', 18, 106);
   words('The table is by the window.', 18, 136, `400 14.5px ${SERIF}`, INK);
   const said = words('Running late? Call ', 18, 160, `400 14.5px ${SERIF}`, INK);
@@ -515,8 +516,8 @@ function mtabs(t) {
   ring(pin, 19, 4, MUTED, 1.4); hair(pin - 6, 24, pin + 6, 24, MUTED, 1.4); hair(pin, 24, pin, 31, MUTED, 1.4);
   for (const [i, name] of ['Calendar', 'Reminders'].entries()) {
     const on = i === 0 ? 1 - k : k, x = gap * 2 + side + i * (tw + gap);
-    rr(x, 8, tw, 30, 6); ctx.fillStyle = hex(ROSE, 0.13 * on); ctx.fill();
-    const ink = mixHex(INK, ROSE, on);
+    rr(x, 8, tw, 30, 6); ctx.fillStyle = hex(PEACH, 0.13 * on); ctx.fill();
+    const ink = mixHex(INK, PINK, on);
     // Its mark before its word: a page of the calendar, a ring with its tick.
     const ix = x + tw / 2 - 44;
     if (i === 0) { ctx.strokeStyle = ink; ctx.lineWidth = 1.3; rr(ix - 6, 17, 12, 11, 2); ctx.stroke(); hair(ix - 6, 21, ix + 6, 21, ink, 1.1); }
@@ -527,21 +528,21 @@ function mtabs(t) {
 }
 
 function msquare(n) { return P(14 + (n % 7) * 48 + 24, MHEAD + 62 + Math.floor(n / 7) * 44 + 22); }
-const DOTS = { 3: [TEAL], 8: [TEAL], 10: [MOSS, TEAL], 15: [AMBER], 17: [TEAL], 22: [TEAL, AMBER], 24: [ROSE], 25: [ROSE, MOSS], 29: [TEAL] };
+const DOTS = { 3: [TEAL], 8: [TEAL], 10: [LEAF, TEAL], 15: [ROSE], 17: [TEAL], 22: [TEAL, ROSE], 24: [PEACH], 25: [PEACH, LEAF], 29: [TEAL] };
 
 function mmonth() {
   words('December 2026', 182, MHEAD + 28, `600 17px ${SERIF}`, INK, 'center');
   chevron(182 - 148, MHEAD + 23, -1, MUTED, 4); chevron(182 + 148, MHEAD + 23, 1, MUTED, 4);
   ['M', 'T', 'W', 'T', 'F', 'S', 'S'].forEach((l, i) => words(l, 38 + i * 48, MHEAD + 57, `400 12px ${SERIF}`, MUTED, 'center'));
   const a = msquare(TODAY);
-  dot(a.x, a.y, 21, hex(ROSE, 0.2)); dot(a.x, a.y, 18.5, ROSE);
+  dot(a.x, a.y, 21, hex(PEACH, 0.2)); dot(a.x, a.y, 18.5, PEACH);
   for (let n = 0; n < 35; n++) {
     const { x, y } = msquare(n), out = n === 0 || n > 31, today = n === TODAY;
     ctx.save(); if (out) ctx.globalAlpha *= 0.4;
-    words(String(dayOf(n)), x, y - 2, `400 15px ${SERIF}`, today ? '#fff' : INK, 'center');
-    words(UNDER[n], x, y + 10, `400 9px ${CJK}`, today ? '#fff' : MUTED, 'center');
+    words(String(dayOf(n)), x, y - 2, `400 15px ${SERIF}`, today ? INK : INK, 'center');
+    words(UNDER[n], x, y + 10, `400 9px ${CJK}`, today ? INK : MUTED, 'center');
     const ds = DOTS[n] || [];
-    ds.forEach((c, i) => dot(x + (i - (ds.length - 1) / 2) * 5.5, y + 16.5, 1.7, today ? '#fff' : c));
+    ds.forEach((c, i) => dot(x + (i - (ds.length - 1) / 2) * 5.5, y + 16.5, 1.7, today ? INK : c));
     ctx.restore();
   }
   const y = MHEAD + MMONTH;
@@ -549,18 +550,18 @@ function mmonth() {
   words('Thursday, December 17', 14, y + 26, `600 14px ${SERIF}`, INK);
   words('冬月初九', 350, y + 26, `400 12px ${CJK}`, MUTED, 'right');
   row(MROW.x, MLIST, MROW.w, TEAL, ['All day'], 'Plan the year', 'Three lines, no more');
-  row(MROW.x, MLIST + 44, MROW.w, ROSE, ['5:00 PM'], 'Call the library', 'The book on tides', 1);
+  row(MROW.x, MLIST + 44, MROW.w, PEACH, ['5:00 PM'], 'Call the library', 'The book on tides', 1);
 }
 
 function mreminders(t) {
   const y = MHEAD + 14, gone = folded(t), up = -44 * gone;
   words('One-time', 14, y + 12, `600 13px ${SERIF}`, MUTED);
-  ctx.save(); ctx.globalAlpha *= 1 - gone; row(MROW.x, y + 24, MROW.w, ROSE, ['Dec 17', '5:00 PM'], 'Call the library', 'The book on tides', 1 + ticked(t)); ctx.restore();
+  ctx.save(); ctx.globalAlpha *= 1 - gone; row(MROW.x, y + 24, MROW.w, PEACH, ['Dec 17', '5:00 PM'], 'Call the library', 'The book on tides', 1 + ticked(t)); ctx.restore();
   ctx.save(); ctx.translate(0, up);
-  row(MROW.x, y + 68, MROW.w, ROSE, ['Dec 19'], 'Frame the print', 'Walnut, if they have it', 1);
+  row(MROW.x, y + 68, MROW.w, PEACH, ['Dec 19'], 'Frame the print', 'Walnut, if they have it', 1);
   words('Weekly', 14, y + 132, `600 13px ${SERIF}`, MUTED);
-  row(MROW.x, y + 144, MROW.w, MOSS, ['Dec 18'], 'Water the ferns', 'Every Friday', 1);
-  row(MROW.x, y + 188, MROW.w, MOSS, ['Dec 20'], 'Write to Grandma', 'Every Sunday', 1);
+  row(MROW.x, y + 144, MROW.w, LEAF, ['Dec 18'], 'Water the ferns', 'Every Friday', 1);
+  row(MROW.x, y + 188, MROW.w, LEAF, ['Dec 20'], 'Write to Grandma', 'Every Sunday', 1);
   ctx.restore();
 }
 
@@ -599,7 +600,7 @@ function list(t) {
     const alpha = lit ? 1 : begun ? 0.36 + 0.42 * reset : 0.36;
     const y = 372 + i * 100;
     ctx.save(); ctx.globalAlpha = alpha;
-    words(row.word, X, y, `400 30px ${MONO}`, lit ? ROSE : INK);
+    words(row.word, X, y, `400 30px ${MONO}`, lit ? PINK : INK);
     words(row.says, X, y + 44, `italic 400 28px ${SERIF}`, lit ? INK : MUTED);
     ctx.restore();
   });

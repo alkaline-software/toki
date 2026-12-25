@@ -44,11 +44,11 @@ Toki is the calendar and the reminders at full size in a window of its own (`she
 
 ## The accent
 
-Rose, the one the family had free, and near the red MiniCalendar had for today. It marks today (a whole disc) and the chosen day (a pale one, a little larger, so a chosen today shows both). The person can choose another.
+Peach and pink, a sunrise's two colors over the icon's hills. What is filled is peach (`#FE9B7D` light, `#FFA790` dark) with the ink on it: Today, the disc on today (a whole one) and on the chosen day (a pale one, a little larger, so a chosen today shows both), a switch. What is written is pink (`#CA4166` light, `#FD9EB0` dark): the day's number, a holiday's name, a tick (`theme.link`, never `theme.primary`). A peach deep enough for white words was tried first and was rust. The person can choose another of the studio's seven, shown from peach on in their one order round the ring (`look::offered`).
 
 ## The icon
 
-A calendar's page drawn as a landscape: three ranges of hills at its foot in the accent, the nearer the deeper, and the days in the sky over them, today in the studio's amber. There is no spark, since no model works in Toki. `scripts/icon/icon.html` draws it (`VARIANT` 0) and `scripts/make-icon.sh --menubar` renders every size. Below 32 pixels the days are one row of three.
+A calendar's page drawn as a landscape: on the studio's cream with peach in it (`#fed5b7` to `#f8bc91`), three ranges of hills at its foot in peach (`#ffae8a`), the nearer the deeper, and the days in the sky over them, today in the studio's amber. There is no spark, since no model works in Toki. `scripts/icon/icon.html` draws it (`VARIANT` 0) and `scripts/make-icon.sh --menubar` renders every size. Below 32 pixels the days are one row of three.
 
 The menu bar's item is plainer than the icon and no copy of it, since all it has to say at 18 points is a calendar: a page with a solid head and two short rings, a hill and the sun in it (`icons/menubar.png`), drawn on a grid of 36 so every edge is sharp. While the calendar is open it is turned inside out, the sky solid and the hill and the sun cut out (`menubar-open.png`).
 

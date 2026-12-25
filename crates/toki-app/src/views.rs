@@ -164,7 +164,7 @@ impl Toki {
             .gap(px(6.))
             .items_center()
             .child(number)
-            .children(word.map(|(w, marked)| div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(if marked { theme.primary } else { theme.muted_foreground }).child(words(w))));
+            .children(word.map(|(w, marked)| div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(if marked { theme.link } else { theme.muted_foreground }).child(words(w))));
         let ground = theme.primary.opacity(0.06 * on).blend(theme.foreground.opacity(0.03 * lit(&key).0));
         div()
             .id(ElementId::Name(key.clone().into()))
@@ -254,7 +254,6 @@ impl Toki {
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         swallow_click(window, cx);
                         if ev.click_count() == 2 {
-                            this.end_detail(cx);
                             this.main_edit(pressed.clone(), anchor.clone(), cx);
                         } else {
                             this.main_open(pressed.clone(), anchor.clone(), cx);
@@ -315,7 +314,6 @@ impl Toki {
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 if e.click_count() == 2 {
-                    this.end_detail(cx);
                     this.main_edit(pressed.clone(), anchor.clone(), cx);
                 } else {
                     this.main_open(pressed.clone(), anchor.clone(), cx);
@@ -615,7 +613,6 @@ impl Toki {
                             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                                 swallow_click(window, cx);
                                 if e.click_count() == 2 {
-                                    this.end_detail(cx);
                                     this.main_edit(pressed.clone(), anchor.clone(), cx);
                                 } else {
                                     this.main_open(pressed.clone(), anchor.clone(), cx);

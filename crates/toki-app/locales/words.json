@@ -206,14 +206,68 @@
     "de": "Erlaubt",
     "es": "Permitido"
   },
-  "Amber": {
-    "zh-Hans": "琥珀",
-    "zh-Hant": "琥珀",
-    "ja": "アンバー",
-    "ko": "앰버",
-    "fr": "Ambre",
-    "de": "Bernstein",
-    "es": "Ámbar"
+  "Periwinkle": {
+    "zh-Hans": "长春花蓝",
+    "zh-Hant": "長春花藍",
+    "ja": "ペリウィンクル",
+    "ko": "페리윙클",
+    "fr": "Pervenche",
+    "de": "Immergrün",
+    "es": "Pervinca"
+  },
+  "Orchid": {
+    "zh-Hans": "兰花紫",
+    "zh-Hant": "蘭花紫",
+    "ja": "オーキッド",
+    "ko": "오키드",
+    "fr": "Orchidée",
+    "de": "Orchidee",
+    "es": "Orquídea"
+  },
+  "Rose": {
+    "zh-Hans": "玫瑰",
+    "zh-Hant": "玫瑰",
+    "ja": "ローズ",
+    "ko": "로즈",
+    "fr": "Rose",
+    "de": "Rosé",
+    "es": "Rosa"
+  },
+  "Peach": {
+    "zh-Hans": "蜜桃",
+    "zh-Hant": "蜜桃",
+    "ja": "ピーチ",
+    "ko": "피치",
+    "fr": "Pêche",
+    "de": "Pfirsich",
+    "es": "Melocotón"
+  },
+  "Moon": {
+    "zh-Hans": "月色",
+    "zh-Hant": "月色",
+    "ja": "ムーン",
+    "ko": "문",
+    "fr": "Lune",
+    "de": "Mond",
+    "es": "Luna"
+  },
+  "Leaf": {
+    "zh-Hans": "叶绿",
+    "zh-Hant": "葉綠",
+    "ja": "リーフ",
+    "ko": "리프",
+    "fr": "Feuille",
+    "de": "Blatt",
+    "es": "Hoja"
+  },
+  "Teal": {
+    "zh-Hans": "青绿",
+    "zh-Hant": "青綠",
+    "ja": "ティール",
+    "ko": "틸",
+    "fr": "Bleu canard",
+    "de": "Petrol",
+    "es": "Verde azulado"
   },
   "Appearance": {
     "zh-Hans": "外观",
@@ -1052,15 +1106,6 @@
     "de": "Konnte nicht geschrieben werden: {why}",
     "es": "No se pudo guardar: {why}"
   },
-  "Jade": {
-    "zh-Hans": "翡翠",
-    "zh-Hant": "翡翠",
-    "ja": "ジェイド",
-    "ko": "제이드",
-    "fr": "Jade",
-    "de": "Jade",
-    "es": "Jade"
-  },
   "Join": {
     "zh-Hans": "加入",
     "zh-Hant": "加入",
@@ -1231,15 +1276,6 @@
     "fr": "Autre…",
     "de": "Andere…",
     "es": "Otra…"
-  },
-  "Moss": {
-    "zh-Hans": "苔绿",
-    "zh-Hant": "苔綠",
-    "ja": "モス",
-    "ko": "모스",
-    "fr": "Mousse",
-    "de": "Moos",
-    "es": "Musgo"
   },
   "Mostly clear": {
     "zh-Hans": "晴间少云",
@@ -1475,15 +1511,6 @@
     "de": "Toki öffnen (⌘O)",
     "es": "Abrir Toki (⌘O)"
   },
-  "Orchid": {
-    "zh-Hans": "兰花紫",
-    "zh-Hant": "蘭花紫",
-    "ja": "オーキッド",
-    "ko": "오키드",
-    "fr": "Orchidée",
-    "de": "Orchidee",
-    "es": "Orquídea"
-  },
   "Organizer": {
     "zh-Hans": "组织者",
     "zh-Hant": "召集人",
@@ -1510,15 +1537,6 @@
     "fr": "Partiellement nuageux",
     "de": "Teilweise bewölkt",
     "es": "Parcialmente nublado"
-  },
-  "Periwinkle": {
-    "zh-Hans": "长春花蓝",
-    "zh-Hant": "長春花藍",
-    "ja": "ペリウィンクル",
-    "ko": "페리윙클",
-    "fr": "Pervenche",
-    "de": "Immergrün",
-    "es": "Pervinca"
   },
   "Permissions": {
     "zh-Hans": "权限",
@@ -1708,15 +1726,6 @@
     "fr": "Réinitialiser",
     "de": "Zurücksetzen",
     "es": "Restablecer"
-  },
-  "Rose": {
-    "zh-Hans": "玫瑰",
-    "zh-Hant": "玫瑰",
-    "ja": "ローズ",
-    "ko": "로즈",
-    "fr": "Rose",
-    "de": "Rosé",
-    "es": "Rosa"
   },
   "Sans serif": {
     "zh-Hans": "无衬线",
@@ -2050,15 +2059,6 @@
     "fr": "Système",
     "de": "System",
     "es": "Sistema"
-  },
-  "Teal": {
-    "zh-Hans": "青绿",
-    "zh-Hant": "青綠",
-    "ja": "ティール",
-    "ko": "틸",
-    "fr": "Bleu canard",
-    "de": "Petrol",
-    "es": "Verde azulado"
   },
   "The check did not go through: {why}": {
     "zh-Hans": "检查失败：{why}",

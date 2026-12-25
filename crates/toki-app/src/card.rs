@@ -96,9 +96,6 @@ const WHEN_W: f32 = 70.;
 const WHEN_MOST: f32 = 128.;
 const WHEN_PX: f32 = 11.;
 const TICK: f32 = 16.;
-/// A click on the item this soon after the calendar went for another
-/// window is the one that took the keyboard from it: it stays shut.
-const JUST_SHUT: Duration = Duration::from_millis(300);
 /// The wheel's way to the first month of a gesture, and to each after it:
 /// a flick goes a month, and a long one goes on.
 pub(crate) const FIRST_STEP: f32 = 36.;
@@ -129,7 +126,7 @@ impl Toki {
     pub(crate) fn toggle(&mut self, cx: &mut Context<Self>) {
         if self.is_open() {
             self.close(cx);
-        } else if !self.shut.is_some_and(|at| at.elapsed() < JUST_SHUT) {
+        } else if !self.shut.is_some_and(|at| crate::sys::by_this_press(at.elapsed())) {
             self.open(cx);
         }
     }
@@ -595,8 +592,7 @@ impl Toki {
             // A press anywhere on the card puts a row's details away, and the
             // same press on their own row does not open them again.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                this.pressed = this.detail.as_ref().map(|d| d.key.clone());
-                this.close_detail(cx);
+                this.press_puts_away(cx);
             }))
             .on_action(cx.listener(|this, _: &TogglePin, _, cx| this.toggle_pin(cx)))
             .on_action(cx.listener(|this, _: &Today, _, cx| {
@@ -674,7 +670,7 @@ impl Toki {
     /// each with its icon before its name.
     fn render_head(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let (accent, ink, pinned) = (theme.primary, theme.foreground, self.pinned);
+        let (accent, ink, pinned) = (theme.link, theme.foreground, self.pinned);
         let round = px(RADIUS - TAB_IN);
         let tab = |key: &'static str, icon: &'static str, label: &'static str, cx: &mut Context<Self>| {
             let on = self.tab == key;
@@ -1055,7 +1051,7 @@ impl Toki {
     /// a switch away from the other.
     fn render_foot(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let both = [(false, "card-new-event", "icons/calendar-plus.svg", t("New Event")), (true, "card-new-reminder", "icons/circle-plus.svg", t("New Reminder"))];
-        let ink = seen(theme.primary, theme);
+        let ink = seen(theme.link, theme);
         let buttons: Vec<AnyElement> = both
             .into_iter()
             .filter(|(reminder, ..)| self.writable(*reminder))
@@ -1312,9 +1308,8 @@ impl Toki {
                 // Twice: the editor on it.
                 if e.click_count() == 2 {
                     this.pressed = None;
-                    this.end_detail(cx);
                     this.begin_edit(pressed.clone(), cx);
-                } else if this.pressed.take().as_ref() != Some(&pressed) {
+                } else if this.opens(&pressed, cx) {
                     this.open_detail(pressed.clone(), cx);
                 }
             }))

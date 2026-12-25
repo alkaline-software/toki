@@ -182,7 +182,6 @@ impl Toki {
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 if e.click_count() == 2 {
-                    this.end_detail(cx);
                     this.main_edit(pressed.clone(), anchor.clone(), cx);
                 } else {
                     this.main_open(pressed.clone(), anchor.clone(), cx);

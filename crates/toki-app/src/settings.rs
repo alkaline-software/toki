@@ -496,7 +496,7 @@ impl Toki {
         let dark = theme.mode.is_dark();
         let chosen = crate::look::accent(&self.cfg.app.accent).key;
         let ground = card_ground(&theme);
-        let swatches = h_flex().gap(px(10.)).children(crate::look::ACCENTS.iter().map(|a| {
+        let swatches = h_flex().gap(px(10.)).children(crate::look::offered().map(|a| {
             let key = a.key;
             let name = a.name;
             let color = Rgba::try_from(crate::look::accent_hex(key, dark)).map(Hsla::from).unwrap_or(theme.primary);
@@ -893,7 +893,7 @@ impl Toki {
             .child(weave(&t("{studio} presents"), vec![("studio", studio)], h_flex().text_size(px(14.)).text_color(theme.muted_foreground).gap(px(0.))))
             // The icon and the name open the source, as the GitHub pill does.
             .child(div().id("about-icon").relative().mt(px(18.)).cursor_pointer().opacity(1. - 0.18 * lit("set-about-icon").0).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(hover_layer("set-about-icon")).child(img("icon/icon-512.png").size(px(88.))))
-            .child(h_flex().id("about-name").relative().mt(px(6.)).items_center().cursor_pointer().opacity(1. - 0.18 * lit("set-about-name").0).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(hover_layer("set-about-name")).child(wordmark("Toki", 42., theme.primary, cx)).when_some(KANJI, |d, k| d.child(kanji(k, 42., theme.primary, cx))))
+            .child(h_flex().id("about-name").relative().mt(px(6.)).items_center().cursor_pointer().opacity(1. - 0.18 * lit("set-about-name").0).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(hover_layer("set-about-name")).child(wordmark("Toki", 42., theme.link, cx)).when_some(KANJI, |d, k| d.child(kanji(k, 42., theme.primary, cx))))
             .child(div().mt(px(4.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(tf("Version {version}", &[("version", &update::current_version())])));
         let pills = h_flex()
             .w_full()

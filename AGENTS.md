@@ -17,6 +17,8 @@ This file is the map: what the product is, the rules in a line each, and which d
 - What opens over the main window is its child (`sys::hold_over`); only the card and what opens from it float.
 - The card stays on its desktop and goes when the person moves to another, pinned or not (`Toki::desktop_moved`).
 - A press moves nothing. (`docs/probing.md`)
+- A second press closes what the first opened (`Toki::opens`, `widgets::press_off`). (`docs/principles.md`)
+- The accent fills with `theme.primary` and writes with `theme.link`.
 - No sharp corners: what reaches a rounded box's edge (a band, a header, a hover, a picture) takes the box's radius less its border on its own corners, since `overflow_hidden` clips square; a rounded box a child fills to an edge is checked enlarged before it is called done. (`docs/probing.md`)
 - A motion that repeats runs on a clock of the window's own, never `Animation::repeat`.
 - What the system announces is heard, never polled: a new day, a time zone, a desktop, the calendar's store.

@@ -155,7 +155,7 @@ impl Toki {
                             this.main_show("day", cx);
                         }
                     }))
-                    .child(div().max_w_full().truncate().text_size(px(12.)).line_height(px(15.)).text_color(if today { theme.primary } else { theme.muted_foreground }).child(words(day_text(Shape::WeekdayShort, day))))
+                    .child(div().max_w_full().truncate().text_size(px(12.)).line_height(px(15.)).text_color(if today { theme.link } else { theme.muted_foreground }).child(words(day_text(Shape::WeekdayShort, day))))
                     .child(
                         h_flex()
                             .max_w_full()
@@ -174,7 +174,7 @@ impl Toki {
                                     .when(today, |d| d.bg(theme.primary).text_color(theme.primary_foreground))
                                     .child(day.day.to_string()),
                             )
-                            .children(word.map(|(w, marked)| div().min_w_0().truncate().text_size(px(12.)).text_color(if marked { theme.primary } else { theme.muted_foreground }).child(words(w)))),
+                            .children(word.map(|(w, marked)| div().min_w_0().truncate().text_size(px(12.)).text_color(if marked { theme.link } else { theme.muted_foreground }).child(words(w)))),
                     )
                     .into_any_element()
             })

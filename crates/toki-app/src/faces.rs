@@ -625,7 +625,7 @@ impl Toki {
                             .when(ix != at, |d| d.bg(over.opacity(over.a * lit(&hover).0)))
                             .child(hover_layer(hover))
                             .child(div().flex_1().min_w_0().truncate().child(families.shown(&family)))
-                            .when(on, |d| d.child(Icon::new(gpui_component::IconName::Check).with_size(px(12.)).text_color(theme.primary)))
+                            .when(on, |d| d.child(Icon::new(gpui_component::IconName::Check).with_size(px(12.)).text_color(theme.link)))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 swallow_click(window, cx);
                                 this.font_list_choose(Some(ix), window, cx);

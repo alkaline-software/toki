@@ -134,7 +134,7 @@ jobs:
           vpk pack --packId AlkalineSoftware.Toki --packVersion $version --packDir pack --mainExe Toki.exe `
             --packTitle Toki --packAuthors "Alkaline Software" `
             --icon crates/toki-app/assets/icon/icon.ico `
-            --splashImage scripts/splash/splash.png --splashProgressColor "#9C4A66" `
+            --splashImage scripts/splash/splash.png --splashProgressColor "#FE9B7D" `
             --channel ${{ matrix.rid }} --runtime ${{ matrix.rid }} --noPortable `
             --outputDir velopack @sign
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

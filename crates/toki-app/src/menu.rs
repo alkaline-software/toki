@@ -221,7 +221,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                 .when(going.is_none(), |d| d.child(crate::widgets::hover_layer(hover)))
                 .child(mark)
                 .child(h_flex().flex_1().gap(px(8.)).items_baseline().whitespace_nowrap().child(label).children(note.map(|n| div().text_size(px(13.)).text_color(theme.muted_foreground).child(n))))
-                .when(chosen, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(14.)).text_color(theme.primary)))
+                .when(chosen, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(14.)).text_color(theme.link)))
                 .when(going.is_none(), |d| {
                     d.on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);

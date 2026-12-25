@@ -38,7 +38,7 @@ pub(crate) fn head(theme: &gpui_component::Theme, small: Option<String>, big: St
         .pb(px(10.))
         .gap(px(2.))
         .children(small.map(|s| div().text_size(px(12.5)).text_color(theme.muted_foreground).child(words(s))))
-        .child(h_flex().gap(px(10.)).items_baseline().child(div().text_size(px(34.)).line_height(px(40.)).font_weight(FontWeight::SEMIBOLD).text_color(if accent { theme.primary } else { theme.foreground }).child(words(big))).children(beside.map(|b| {
+        .child(h_flex().gap(px(10.)).items_baseline().child(div().text_size(px(34.)).line_height(px(40.)).font_weight(FontWeight::SEMIBOLD).text_color(if accent { theme.link } else { theme.foreground }).child(words(big))).children(beside.map(|b| {
             // Han and kana stand on a line under the one digits and Latin
             // letters stand on: lifted by that much, their foot is the
             // number's.
@@ -188,7 +188,7 @@ impl Toki {
                         }
                     }))
                     .child(div().h(px(TALL)).w_full().flex().items_end().justify_center().child(div().w(relative(0.62)).h(px(h)).rounded(px(3.)).bg(ink)))
-                    .child(div().w_full().text_center().truncate().text_size(px(11.)).text_color(if b.today { theme.primary } else { theme.muted_foreground }).when(b.today, |d| d.font_weight(FontWeight::SEMIBOLD)).child(words(b.label)))
+                    .child(div().w_full().text_center().truncate().text_size(px(11.)).text_color(if b.today { theme.link } else { theme.muted_foreground }).when(b.today, |d| d.font_weight(FontWeight::SEMIBOLD)).child(words(b.label)))
                     .into_any_element()
             })
             .collect();
@@ -221,7 +221,7 @@ impl Toki {
                     }))
                     .child(div().w(px(64.)).flex_shrink_0().truncate().text_size(px(13.)).child(words(day_text(Shape::Short, day))))
                     .child(div().w(px(40.)).flex_shrink_0().truncate().text_size(px(12.)).text_color(theme.muted_foreground).child(words(day_text(Shape::WeekdayShort, day))))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(if day == self.today { theme.primary } else { theme.foreground }).child(words(word)))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(if day == self.today { theme.link } else { theme.foreground }).child(words(word)))
                     .into_any_element()
             })
             .collect()

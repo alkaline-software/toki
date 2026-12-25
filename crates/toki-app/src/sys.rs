@@ -1278,3 +1278,26 @@ pub fn pick_color(start: [f32; 3], changed: impl Fn([f32; 3]) + 'static) {
 
 #[cfg(not(target_os = "macos"))]
 pub fn pick_color(_start: [f32; 3], _changed: impl Fn([f32; 3]) + 'static) {}
+
+/// Whether what went `ago` went by the press now being let go: a press on the
+/// menu bar item takes the keyboard from the window it opened, which goes, and
+/// the click that follows is not to open it again, however long the button was
+/// held. A press older than two seconds is no click's (the item pressed by
+/// VoiceOver).
+pub fn by_this_press(ago: std::time::Duration) -> bool {
+    use std::time::Duration;
+    #[cfg(target_os = "macos")]
+    let since = {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+        }
+        // The session's own state, and the left button going down.
+        // SAFETY: it reads a clock the system keeps.
+        let s = unsafe { CGEventSourceSecondsSinceLastEventType(0, 1) };
+        Duration::try_from_secs_f64(s).unwrap_or_default().min(Duration::from_secs(2))
+    };
+    #[cfg(not(target_os = "macos"))]
+    let since = Duration::from_millis(300);
+    ago <= since + Duration::from_millis(20)
+}
