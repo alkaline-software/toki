@@ -116,7 +116,7 @@ pub fn open(toki: WeakEntity<Toki>, cx: &mut App) {
         TitlebarOptions { title: Some(t("Settings").into()), appears_transparent: false, traffic_light_position: None }
     };
     let weak = toki.clone();
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar),
@@ -671,9 +671,7 @@ impl Toki {
                 .flex()
                 .items_center()
                 .rounded(px(7.))
-                .border_1()
-                .border_color(theme.foreground.opacity(0.16))
-                .bg(theme.background)
+                .bg(gpui_component::input::ground(&theme))
                 .text_size(px(13.))
                 .child(gpui_component::input::Input::new(&input).appearance(false).bordered(false).px_0())
                 .into_any_element(),

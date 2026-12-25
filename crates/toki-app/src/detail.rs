@@ -337,7 +337,7 @@ impl Toki {
                 }
                 let shown = view.clone();
                 let under = main_window.and_then(|h| h.update(cx, |_, window, _| crate::sys::native(window)).ok().flatten());
-                cx.open_window(
+                cx.open_window_sync(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         titlebar: None,
@@ -921,7 +921,7 @@ impl Detail {
         let detail = cx.entity().downgrade();
         let width = line.size.width;
         let font = self.toki.upgrade().map(|m| m.read(cx).font.clone());
-        let opened = cx.open_window(
+        let opened = cx.open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(at)),
                 titlebar: None,

@@ -35,6 +35,10 @@ pub struct TextViewStyle {
     /// on a single line — columns then never shrink and the table scrolls as
     /// soon as the content is wider than the frame.
     pub table_cell: StyleRefinement,
+    /// The ground under the text, which a table that scrolls sideways
+    /// fades into at an edge with more past it; `None` is the theme's
+    /// background. (Studio addition.)
+    pub table_ground: Option<Hsla>,
     /// The highlight style for inline code.
     ///
     /// Default is [`HighlightStyle::default()`], the `background_color` will
@@ -63,6 +67,10 @@ pub struct TextViewStyle {
     /// Where the language icons a chunk's head wears are, as asset paths
     /// (`icons/lang`): `<dir>/r.svg`. Empty, no icon. (Studio addition.)
     pub chunk_icons: SharedString,
+    /// Every fenced block with a language gets the head a chunk has, its
+    /// language's mark and name, with no fold: a note's code reads with
+    /// its language named, as its editor shows it. (Studio addition.)
+    pub lang_marks: bool,
     /// Where a Quarto callout's icons are, as asset paths: `<dir>/note.svg`,
     /// `tip`, `warning`, `caution`, `important`, one color each. Empty, no
     /// icon. (Studio addition.)
@@ -70,13 +78,46 @@ pub struct TextViewStyle {
     pub is_dark: bool,
 }
 
-/// The space set around an inline code span, twice at each end: the inner
-/// one is the padding of the plate drawn behind the span, the outer one
-/// the plate's margin. A text run has no padding of its own. It is the
-/// narrow no-break space because gpui's line wrapper treats that as part
-/// of a word, so the spaces stay with the span at a line's end; a
+/// The space set around an inline code span, at each end: the inner one
+/// is the padding of the plate drawn behind the span, the others the
+/// plate's margin (`CODE_PADS`). A text run has no padding of its own. It
+/// is the narrow no-break space because gpui's line wrapper treats that
+/// as part of a word, so the spaces stay with the span at a line's end; a
 /// breaking space left the next line starting with a gap. (Studio addition.)
 pub(crate) const CODE_PAD: char = '\u{202F}';
+
+/// What stands at each end of an inline code span: its padding and a
+/// margin of two, so the words beside it stand clear of its plate.
+/// (Studio addition.)
+pub(crate) const CODE_PADS: &str = "\u{202F}\u{202F}\u{202F}";
+
+/// What stands in the margin of code that begins or ends a line of a
+/// paragraph: the word joiner, which has no width, in place of each
+/// margin space, so the plate stands at the line's edge as a letter
+/// would. It is as long in bytes as the space it replaces, so every range
+/// over the text stays as it was. (Studio addition.)
+pub(crate) const EDGE_PAD: char = '\u{2060}';
+
+/// The margin taken out (`EDGE_PAD`) of each code span of `code` (its
+/// letters, as the view's ranges have them) that begins or ends a line of
+/// the paragraph: at its start or end, or beside a line break. A line
+/// that a wrap begins is the line wrapper's: it leaves the margin at the
+/// end of the line before. (Studio addition.)
+pub(crate) fn settle_code_edges(text: &mut String, code: &[std::ops::Range<usize>]) {
+    let pads = CODE_PADS.len();
+    let margin = 2 * CODE_PAD.len_utf8();
+    let edge = EDGE_PAD.to_string().repeat(2);
+    for r in code {
+        if r.start >= pads && text.get(r.start - pads..r.start) == Some(CODE_PADS) && (r.start == pads || text[..r.start - pads].ends_with('\n')) {
+            let at = r.start - pads;
+            text.replace_range(at..at + margin, &edge);
+        }
+        if text.get(r.end..r.end + pads) == Some(CODE_PADS) && (r.end + pads == text.len() || text[r.end + pads..].starts_with('\n')) {
+            let at = r.end + pads - margin;
+            text.replace_range(at..at + margin, &edge);
+        }
+    }
+}
 
 impl PartialEq for TextViewStyle {
     fn eq(&self, other: &Self) -> bool {
@@ -94,6 +135,7 @@ impl PartialEq for TextViewStyle {
             && self.code_block == other.code_block
             && self.table == other.table
             && self.table_cell == other.table_cell
+            && self.table_ground == other.table_ground
             && self.inline_code == other.inline_code
             && self.inline_code_font_family == other.inline_code_font_family
             && self.inline_code_chip == other.inline_code_chip
@@ -101,6 +143,7 @@ impl PartialEq for TextViewStyle {
             && self.front_matter == other.front_matter
             && self.chunk_words == other.chunk_words
             && self.chunk_icons == other.chunk_icons
+            && self.lang_marks == other.lang_marks
             && self.callout_icons == other.callout_icons
             && self.is_dark == other.is_dark
     }
@@ -116,6 +159,7 @@ impl Default for TextViewStyle {
             code_block: StyleRefinement::default(),
             table: StyleRefinement::default(),
             table_cell: StyleRefinement::default(),
+            table_ground: None,
             inline_code: HighlightStyle::default(),
             inline_code_font_family: None,
             inline_code_chip: None,
@@ -123,6 +167,7 @@ impl Default for TextViewStyle {
             front_matter: false,
             chunk_words: ["Fold".into(), "Unfold".into()],
             chunk_icons: SharedString::default(),
+            lang_marks: false,
             callout_icons: SharedString::default(),
             is_dark: false,
         }

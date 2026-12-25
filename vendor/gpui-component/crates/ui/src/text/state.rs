@@ -25,6 +25,11 @@ use crate::{
 const CONTEXT: &'static str = "TextView";
 // Keep coalescing bounded so sustained streams still render intermediate updates.
 const MAX_COALESCED_UPDATES_PER_PARSE: usize = 64;
+/// The longest text a full replacement parses on the main thread. Longer,
+/// it is parsed by the background task and shown when that is done: a
+/// markdown table of ten thousand rows took the parser over a second,
+/// a frame the window could not draw. (Studio addition.)
+const SYNC_PARSE_MOST: usize = 256 * 1024;
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys(vec![
@@ -87,11 +92,23 @@ pub struct TextViewState {
     pub(crate) find: Option<super::TextFind>,
     /// Studio: where its headings are painted (`find.rs`).
     pub(crate) headings: Option<super::HeadingSpots>,
+    /// Studio: where its runs of text are painted (`find.rs`).
+    pub(crate) hits: Option<super::TextHits>,
+    /// Words with a wavy line under them (`find.rs`). (Studio addition.)
+    pub(crate) waves: Option<super::TextWaves>,
+    /// Studio: the caller's element in a block's place, and what a press
+    /// on a block is handed to (`edit.rs`).
+    pub(crate) edit: Option<super::EditSlot>,
+    pub(crate) unit_click: Option<Arc<super::UnitClickFn>>,
     select_all: bool,
     pub(super) auto_scroll: AutoScroll,
     pub(super) selection_adapter: TextViewSelectionAdapter,
 
     pub(super) parsed_content: ParsedContent,
+    /// Where the blocks of a long document stood (`blocks.rs`). (Studio addition.)
+    stood: super::blocks::Kept,
+    /// How far each table is scrolled to its side. (Studio addition.)
+    table_scrolls: node::TableScrolls,
     /// Content format (markdown / html), used to parse synchronously on the
     /// main thread for full-replace updates.
     format: TextViewFormat,
@@ -166,6 +183,10 @@ impl TextViewState {
             selected_text_override: None,
             find: None,
             headings: None,
+            hits: None,
+            waves: None,
+            edit: None,
+            unit_click: None,
             select_all: false,
             selectable: false,
             selection_format: SelectionFormat::default(),
@@ -183,6 +204,8 @@ impl TextViewState {
             auto_scroll: AutoScroll::default(),
             selection_adapter,
             parsed_content: Default::default(),
+            stood: Default::default(),
+            table_scrolls: Default::default(),
             format,
             parsed_error: None,
             text: text.to_string(),
@@ -243,6 +266,19 @@ impl TextViewState {
         }
         self.scrollable = scrollable;
         cx.notify();
+    }
+
+    /// The blocks a caret can stand in, in the text's order, by where
+    /// each is in the text last parsed (`edit.rs`). (Studio addition.)
+    pub fn units(&self) -> Vec<super::EditUnit> {
+        super::edit::units_of(&self.parsed_content.document.blocks)
+    }
+
+    /// Whether what is drawn is the text last set: a long text is parsed
+    /// off the window's thread and shown when that is done. (Studio
+    /// addition.)
+    pub fn is_parsed(&self) -> bool {
+        self.parsed_content.document.source.as_ref() == self.text.as_str()
     }
 
     /// Set the text content.
@@ -338,13 +374,17 @@ impl TextViewState {
         if !append {
             self.selection_revision = self.selection_revision.wrapping_add(1);
         }
-        let update_options = UpdateOptions {
+        let sync = !append && text.len() <= SYNC_PARSE_MOST;
+        let mut update_options = UpdateOptions {
+            baseline: None,
             revision: self.revision,
             append,
             mode: if append {
                 ParseMode::Compatible
-            } else {
+            } else if sync {
                 ParseMode::BaselineAck
+            } else {
+                ParseMode::Replace
             },
             pending_text: text.to_string(),
             markdown_extensions: self.markdown_extensions.clone(),
@@ -359,9 +399,11 @@ impl TextViewState {
         // content height keeps growing as items scroll into view; the scrollbar
         // thumb jitters. Streaming appends stay async to avoid re-parsing the
         // whole document on every chunk.
-        if !append {
+        if sync {
             match parse_content(self.format, ParsedContent::default(), &update_options) {
                 Ok(content) => {
+                    // The background parser goes on from this very document: it read the whole text a second time to have its own. (Studio change.)
+                    update_options.baseline = Some(content.clone());
                     self.parsed_content = content;
                     self.parsed_error = None;
                     if !self.is_selecting {
@@ -397,7 +439,8 @@ impl TextViewState {
     /// the range is not needed.
     pub(super) fn block_ix_at(&self, content_y: Pixels) -> Option<usize> {
         if !self.scrollable {
-            return None;
+            // A long one's blocks out of sight are not made (`blocks.rs`), and the ends of a selection say which it takes. (Studio addition.)
+            return self.stood.0.borrow().as_ref().map(|stood| stood.at(content_y));
         }
 
         let origin = self.bounds.origin.y + self.scroll_offset().y;
@@ -509,6 +552,21 @@ impl TextViewState {
         self.selection_adapter.selection_points(cx)
     }
 
+    /// Studio: the selection's ends with the points it keeps for them
+    /// (`TextViewSelectionAdapter::selection_ends`).
+    pub(crate) fn selection_ends(&self, cx: &App) -> Option<([(Point<Pixels>, Point<Pixels>); 2], bool)> {
+        if !self.selectable {
+            return None;
+        }
+        self.selection_adapter.selection_ends(cx)
+    }
+
+    /// Studio: a double click's point as it is kept, and where that is in
+    /// the window now.
+    pub(crate) fn multi_click_points(&self) -> Option<(Point<Pixels>, Point<Pixels>)> {
+        self.multi_click_selection.map(|selection| (selection.pos, selection.pos + self.scroll_offset() + self.bounds.origin))
+    }
+
     pub(crate) fn has_selection(&self, cx: &App) -> bool {
         self.has_view_selection() || self.selection_points(cx).is_some()
     }
@@ -560,29 +618,32 @@ pub(crate) enum TextViewMultiClickKind {
 }
 
 impl Render for TextViewState {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = cx.entity();
         let document = self.parsed_content.document.clone();
         let mut node_cx = self.parsed_content.node_cx.clone();
+        node_cx.table_scrolls = self.table_scrolls.clone();
 
         node_cx.code_block_actions = self.code_block_actions.clone();
         node_cx.link_click_handler = self.link_click_handler.clone();
         node_cx.markdown_extensions = self.markdown_extensions.clone();
         node_cx.style = self.text_view_style.clone();
+        node_cx.edit = self.edit.clone();
+        node_cx.unit_click = self.unit_click.clone();
 
         v_flex()
             .size_full()
             .map(|this| match &mut self.parsed_error {
-                None => this.child(document.render_root(
-                    if self.scrollable {
-                        Some(self.list_state.clone())
-                    } else {
-                        None
-                    },
-                    &node_cx,
-                    window,
-                    cx,
-                )),
+                None if self.scrollable => this.child(document.render_root(self.list_state.clone(), &node_cx)),
+                None => this.child(super::blocks::document(super::blocks::Blocks {
+                    document: document.clone(),
+                    node_cx,
+                    state: state.downgrade(),
+                    kept: self.stood.clone(),
+                    find: self.find.clone(),
+                    headings: self.headings.clone(),
+                    whole: self.hits.is_some(),
+                })),
                 Some(err) => this.child(
                     v_flex()
                         .gap_1()
@@ -627,7 +688,8 @@ impl Render for TextViewState {
 
 #[derive(Clone, PartialEq, Default)]
 pub(crate) struct ParsedContent {
-    pub(crate) document: ParsedDocument,
+    /// Shared: a view draws from it at every frame, and the background parser holds it for what is appended. (Studio change.)
+    pub(crate) document: Arc<ParsedDocument>,
     pub(crate) node_cx: node::NodeContext,
 }
 
@@ -663,7 +725,10 @@ impl Future for UpdateFuture {
                     let hit_coalesce_budget =
                         merge_pending_options(&mut options, self.rx.as_ref().get_ref());
 
-                    let res = parse_content(self.format, self.content.clone(), &options);
+                    let res = match options.baseline.take() {
+                        Some(content) => Ok(content),
+                        None => parse_content(self.format, self.content.clone(), &options),
+                    };
                     if let Ok(content) = &res {
                         self.content = content.clone();
                     }
@@ -689,6 +754,8 @@ impl Future for UpdateFuture {
 
 #[derive(Clone)]
 struct UpdateOptions {
+    /// The document already parsed, for `ParseMode::BaselineAck`. (Studio addition.)
+    baseline: Option<ParsedContent>,
     revision: usize,
     pending_text: String,
     append: bool,
@@ -699,6 +766,8 @@ struct UpdateOptions {
 impl UpdateOptions {
     fn merge(&mut self, next: UpdateOptions) {
         if next.append {
+            // What it had parsed is without these words.
+            self.baseline = None;
             self.pending_text.push_str(&next.pending_text);
             self.revision = next.revision;
             self.mode = ParseMode::Compatible;
@@ -720,6 +789,9 @@ struct ParsedUpdate {
 enum ParseMode {
     BaselineAck,
     Compatible,
+    /// A full replacement too long to parse on the main thread, parsed
+    /// here and shown when done (`SYNC_PARSE_MOST`). (Studio addition.)
+    Replace,
 }
 
 fn merge_pending_options(options: &mut UpdateOptions, rx: &Receiver<UpdateOptions>) -> bool {
@@ -738,7 +810,48 @@ fn merge_pending_options(options: &mut UpdateOptions, rx: &Receiver<UpdateOption
     true
 }
 
+/// `parse_unguarded`, under `catch_unwind`. The markdown crate panics on
+/// some inputs, and a panic here, on the main thread or in the parse
+/// task (gpui runs a task through `extern "C"`), aborts the app. A text
+/// the parser cannot take is shown as it is, in a block of code.
+/// (Studio addition.)
 fn parse_content(
+    format: TextViewFormat,
+    content: ParsedContent,
+    options: &UpdateOptions,
+) -> Result<ParsedContent, SharedString> {
+    let before = content.document.source.clone();
+    let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        parse_unguarded(format, content, options)
+    }));
+    match parsed {
+        Ok(result) => result,
+        Err(_) => {
+            let whole = if options.append {
+                format!("{before}{}", options.pending_text)
+            } else {
+                options.pending_text.clone()
+            };
+            let run = whole
+                .split(|c| c != '`')
+                .map(str::len)
+                .max()
+                .unwrap_or(0);
+            let fence = "`".repeat(run.max(2) + 1);
+            let fenced = UpdateOptions {
+                append: false,
+                pending_text: format!("{fence}text\n{whole}\n{fence}\n"),
+                ..options.clone()
+            };
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                parse_unguarded(TextViewFormat::Markdown, ParsedContent::default(), &fenced)
+            }))
+            .unwrap_or_else(|_| Err("This text could not be read.".into()))
+        }
+    }
+}
+
+fn parse_unguarded(
     format: TextViewFormat,
     mut content: ParsedContent,
     options: &UpdateOptions,
@@ -750,7 +863,7 @@ fn parse_content(
 
     let mut source = String::new();
     if options.append
-        && let Some(last_block) = content.document.blocks.pop()
+        && let Some(last_block) = Arc::make_mut(&mut content.document).blocks.pop()
         && let Some(span) = last_block.span()
     {
         node_cx.offset = span.start;
@@ -767,11 +880,11 @@ fn parse_content(
     }?;
 
     if options.append {
-        content.document.source =
-            format!("{}{}", content.document.source, options.pending_text).into();
-        content.document.blocks.extend(new_document.blocks);
+        let document = Arc::make_mut(&mut content.document);
+        document.source = format!("{}{}", document.source, options.pending_text).into();
+        document.blocks.extend(new_document.blocks);
     } else {
-        content.document = new_document;
+        content.document = Arc::new(new_document);
     }
 
     Ok(content)
@@ -834,6 +947,7 @@ mod tests {
     #[test]
     fn update_options_merge_keeps_latest_full_text() {
         let mut options = UpdateOptions {
+            baseline: None,
             revision: 1,
             pending_text: "old".to_string(),
             append: true,
@@ -842,6 +956,7 @@ mod tests {
         };
 
         options.merge(UpdateOptions {
+            baseline: None,
             revision: 2,
             pending_text: "new".to_string(),
             append: false,
@@ -849,6 +964,7 @@ mod tests {
             markdown_extensions: Arc::default(),
         });
         options.merge(UpdateOptions {
+            baseline: None,
             revision: 3,
             pending_text: " text".to_string(),
             append: true,
@@ -869,6 +985,7 @@ mod tests {
 
         for revision in 1..=total_updates {
             tx.try_send(UpdateOptions {
+                baseline: None,
                 revision,
                 pending_text: format!("{revision}\n"),
                 append: revision != 1,

@@ -15,7 +15,7 @@ use gpui_base::input::{
     InputHighlighterFactory, RopeExt as _,
 };
 use ropey::Rope;
-use tree_sitter::{InputEdit, ParseOptions, Parser, Point};
+use tree_sitter::{InputEdit, ParseOptions, Point};
 
 use super::{LanguageRegistry, SyntaxHighlighter};
 
@@ -126,8 +126,7 @@ impl InputHighlighter for TreeSitterInputHighlighter {
                 .spawn(async move {
                     let config = LanguageRegistry::singleton().language(&language)?;
                     let grammar = config.language.as_ref()?;
-                    let mut parser = Parser::new();
-                    parser.set_language(grammar).ok()?;
+                    let mut parser = super::parser_for(grammar).ok()?;
                     let mut progress = |_: &tree_sitter::ParseState| {
                         if parse_cancel.load(Ordering::Relaxed) {
                             std::ops::ControlFlow::Break(())
@@ -188,6 +187,11 @@ impl InputHighlighter for TreeSitterInputHighlighter {
             .tree()
             .map(|tree| extract_fold_ranges(tree, text))
             .unwrap_or_default()
+    }
+
+    fn tree_now(&self) -> Option<Box<dyn std::any::Any>> {
+        let tree = self.inner.borrow().fresh_tree().cloned()?;
+        Some(Box::new(tree))
     }
 
     fn fold_ranges_for_edit(&self, range: Range<usize>, text: &Rope) -> Vec<FoldRange> {

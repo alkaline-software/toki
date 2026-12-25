@@ -14,13 +14,9 @@ toki-core = { path = "../toki-core" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# The zed revision is pinned in Cargo.lock (cargo update -p gpui --precise <rev>).
-# gpui-component depends on the unpinned zed source, so a `rev` here would
-# make a second copy of gpui that it does not build against. The pin is at
-# zed 0eda7703 or later: before it, a closed window kept its view, its
-# Metal layer and its drawing surface, about 8 MB a window.
-gpui = { git = "https://github.com/zed-industries/zed" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+# gpui's official release, with what we changed in vendor/gpui patched in by the root's [patch.crates-io] (vendor/gpui/UPSTREAM.md).
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
 # The window's text selection layer, to end a drag a swallowed click would leave open.

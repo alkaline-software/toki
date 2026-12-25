@@ -214,7 +214,13 @@ impl MarkdownExtensions {
         self.quarto
     }
 
-    /// Set Quarto's math with `face`, as pictures. (Studio addition.)
+    /// Whether `$…$` and `$$` are math: in Quarto, and wherever there is a
+    /// face to set it in. (Studio addition.)
+    pub(crate) fn reads_math(&self) -> bool {
+        self.quarto || self.math.is_some()
+    }
+
+    /// Set math with `face`, as pictures. (Studio addition.)
     pub fn math(mut self, face: super::math::MathFace) -> Self {
         self.math = Some(face);
         self.bump_revision();
@@ -316,8 +322,8 @@ impl MarkdownExtensions {
             options.constructs.mdx_jsx_flow = true;
             options.constructs.mdx_jsx_text = true;
         }
-        if self.quarto {
-            // Quarto's math: `$…$` in a line, `$$` on lines of their own.
+        if self.reads_math() {
+            // Math: `$…$` in a line, `$$` on lines of their own.
             options.constructs.math_text = true;
             options.constructs.math_flow = true;
         }

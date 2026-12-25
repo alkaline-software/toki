@@ -31,13 +31,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{point, px, App, Bounds, Pixels, ScrollHandle, ScrollWheelEvent, TouchPhase, Window};
+use gpui::{point, px, App, Bounds, Pixels, ScrollHandle, ScrollEvent, TouchPhase, Window};
 
 /// A wheel event this long after the previous one begins a new gesture.
 const GAP: Duration = Duration::from_millis(150);
 
 /// What moves a place that scrolls by itself, given a wheel's event.
-pub type Wheel = Rc<dyn Fn(&ScrollWheelEvent, &mut Window, &mut App)>;
+pub type Wheel = Rc<dyn Fn(&ScrollEvent, &mut Window, &mut App)>;
 
 /// A scroller as the router knows it: a handle it moves itself, or a
 /// place that scrolls by its own count, where it was last laid out.
@@ -112,7 +112,7 @@ impl Scrollers {
     }
 
     /// One wheel event, in the capture phase: what to do with it.
-    pub fn route(&self, e: &ScrollWheelEvent) -> Route {
+    pub fn route(&self, e: &ScrollEvent) -> Route {
         let now = Instant::now();
         let fresh = self.last.get().is_none_or(|at| now.duration_since(at) > GAP);
         self.last.set(Some(now));

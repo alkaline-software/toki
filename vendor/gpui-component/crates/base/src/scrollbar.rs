@@ -5,16 +5,18 @@ use instant::{Duration, Instant};
 use crate::{AxisExt, theme::ActiveTheme as _};
 use gpui::{
     Anchor, App, Axis, Background, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element,
-    ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
+    ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
     IsZero, LayoutId, ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
-    Point, Position, ScrollHandle, ScrollWheelEvent, Size, Style, UniformListScrollHandle, Window,
+    Point, Position, ScrollHandle, ScrollEvent, Size, Style, UniformListScrollHandle, Window,
     fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The width of the scrollbar (THUMB_ACTIVE_INSET * 2 + THUMB_ACTIVE_WIDTH)
-const WIDTH: Pixels = px(4. * 2. + 8.);
+/// Public, so what is drawn over a scrolled pane can leave the bar's strip
+/// to it. (Studio addition.)
+pub const WIDTH: Pixels = px(4. * 2. + 8.);
 const MIN_THUMB_SIZE: Pixels = px(48.);
 
 const THUMB_WIDTH: Pixels = px(6.);
@@ -29,6 +31,11 @@ const THUMB_ACTIVE_INSET: Pixels = px(4.);
 // second (upstream: two seconds, then a one-second fade). (Studio addition.)
 const FADE_OUT_DURATION: f32 = 1.5;
 const FADE_OUT_DELAY: f32 = 1.0;
+// How long after a bar is first drawn a change of its offset is where it
+// starts, not a scroll: a scroller drawn again keeps its offset, and one
+// that moves itself into place as it comes would show its bar unasked.
+// (Studio addition.)
+const SETTLE: f32 = 0.5;
 
 fn clamp_thumb_radius(radius: Pixels, bounds: Bounds<Pixels>) -> Pixels {
     radius
@@ -153,6 +160,8 @@ struct ScrollbarStateInner {
     // Last update offset
     last_update: Instant,
     idle_timer_scheduled: bool,
+    // When the bar was first drawn. (Studio addition.)
+    born: Instant,
 }
 
 impl Default for ScrollbarState {
@@ -166,6 +175,7 @@ impl Default for ScrollbarState {
             last_scroll_time: None,
             last_update: Instant::now(),
             idle_timer_scheduled: false,
+            born: Instant::now(),
         })))
     }
 }
@@ -465,6 +475,9 @@ pub struct Scrollbar {
     /// A click in the bar's strip jumps there whether or not the bar is
     /// showing (`click_when_hidden`). (Studio addition.)
     click_when_hidden: bool,
+    /// Set to whether the bar is drawn, at each paint (`shown`). (Studio
+    /// addition.)
+    shown: Option<Rc<Cell<bool>>>,
 }
 
 impl Scrollbar {
@@ -481,6 +494,7 @@ impl Scrollbar {
             scroll_handle: Rc::new(scroll_handle.clone()),
             max_fps: 120,
             click_when_hidden: false,
+            shown: None,
             scroll_size: None,
             viewport_bounds: None,
             use_layout_bounds: false,
@@ -577,6 +591,15 @@ impl Scrollbar {
     /// the click is theirs. (Studio addition.)
     pub fn click_when_hidden(mut self, on: bool) -> Self {
         self.click_when_hidden = on;
+        self
+    }
+
+    /// Say in `flag` whether the bar is drawn, at each paint: showing
+    /// after a scroll, held on the pointer, or dragged; off once it has
+    /// faded. The view is drawn again when it changes, so what keeps
+    /// clear of a bar that shows can follow it. (Studio addition.)
+    pub fn shown(mut self, flag: Rc<Cell<bool>>) -> Self {
+        self.shown = Some(flag);
         self
     }
 
@@ -809,14 +832,6 @@ impl Scrollbar {
     }
 }
 
-impl IntoElement for Scrollbar {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 #[doc(hidden)]
 pub struct PrepaintState {
     hitbox: Hitbox,
@@ -885,8 +900,14 @@ impl Element for Scrollbar {
             window.insert_hitbox(bounds, HitboxBehavior::Normal)
         });
 
+        // A new bar starts from where its scroller is. (Studio addition.)
+        let start = self.scroll_handle.offset();
         let state = window
-            .use_state(cx, |_, _| ScrollbarState::default())
+            .use_state(cx, move |_, _| {
+                let state = ScrollbarState::default();
+                state.set(state.get().with_last_scroll(start, None));
+                state
+            })
             .read(cx)
             .clone();
 
@@ -962,7 +983,8 @@ impl Element for Scrollbar {
             let is_hover_to_show = mode.is_hover();
             let is_hovered_on_bar = state.get().hovered_axis == Some(axis);
             let is_hovered_on_thumb = state.get().hovered_on_thumb == Some(axis);
-            let is_offset_changed = state.get().last_scroll_offset != self.scroll_handle.offset();
+            let settling = state.get().born.elapsed().as_secs_f32() < SETTLE;
+            let is_offset_changed = !settling && state.get().last_scroll_offset != self.scroll_handle.offset();
 
             let (thumb_bg, bar_bg, bar_border, thumb_width, inset, radius, min_length) =
                 if state.get().dragged_axis == Some(axis) {
@@ -1131,19 +1153,26 @@ impl Element for Scrollbar {
         let is_visible = scrollbar_state.get().is_scrollbar_visible() || mode.is_always();
         let is_hover_to_show = mode.is_hover();
 
-        // Update last_scroll_time when offset is changed.
+        // Update last_scroll_time when offset is changed; while the bar
+        // settles, only the offset. (Studio addition.)
         if self.scroll_handle.offset() != scrollbar_state.get().last_scroll_offset {
-            scrollbar_state.set(
-                scrollbar_state
-                    .get()
-                    .with_last_scroll(self.scroll_handle.offset(), Some(Instant::now())),
-            );
+            let settling = scrollbar_state.get().born.elapsed().as_secs_f32() < SETTLE;
+            let time = if settling { scrollbar_state.get().last_scroll_time } else { Some(Instant::now()) };
+            scrollbar_state.set(scrollbar_state.get().with_last_scroll(self.scroll_handle.offset(), time));
             // The next frame starts the bar's wait to fade. Asked for in
             // paint, a view's notify marks no frame due: the last frame of
-            // a scroll left the bar shown until something else drew, which
-            // on a Mac is a caret's blink and on an iPhone may be nothing.
+            // a scroll left the bar shown until something else drew.
             // (Studio change.)
             window.request_animation_frame();
+        }
+        // Whether it is drawn, said once the scroll just made is counted.
+        // (Studio addition.)
+        if let Some(flag) = &self.shown {
+            let drawn = scrollbar_state.get().is_scrollbar_visible() || mode.is_always() || (is_hover_to_show && scrollbar_state.get().hovered_axis.is_some());
+            if flag.get() != drawn {
+                flag.set(drawn);
+                cx.notify(view_id);
+            }
         }
 
         window.with_content_mask(
@@ -1169,7 +1198,7 @@ impl Element for Scrollbar {
                     window.set_cursor_style(CursorStyle::default(), &state.bar_hitbox);
                     let state_bar_hitbox = state.bar_hitbox.clone();
 
-                    window.paint_layer(hitbox_bounds, |cx| {
+                    window.paint_layer(|cx| {
                         cx.paint_quad(fill(state.bounds, state.bg));
 
                         cx.paint_quad(PaintQuad {
@@ -1204,7 +1233,7 @@ impl Element for Scrollbar {
                         let state = scrollbar_state.clone();
                         let scroll_handle = self.scroll_handle.clone();
 
-                        move |event: &ScrollWheelEvent, phase, _, cx| {
+                        move |event: &ScrollEvent, phase, _, cx| {
                             if phase.bubble() && hitbox_bounds.contains(&event.position) {
                                 if scroll_handle.offset() != state.get().last_scroll_offset {
                                     state.set(state.get().with_last_scroll(

@@ -73,8 +73,12 @@ impl Default for SearchSession {
 
 impl SearchSession {
     pub(crate) fn open(&mut self, replace_mode: bool, replaceable: bool) {
+        // Studio: asked again while open, it stays as it is: counted as
+        // another opening, the panel went and came in again.
+        if !self.open {
+            self.opened += 1;
+        }
         self.open = true;
-        self.opened += 1;
         self.closed_at = None;
         self.replace_mode = replace_mode && replaceable;
     }
@@ -454,9 +458,16 @@ impl SearchMatcher {
         let mut ranges = Vec::new();
         if let Some(query) = &self.query {
             let text = self.text.to_string();
-            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            // Whether a word goes on over a match's edge. Between characters
+            // of a script with no spaces nothing says where one ends, and
+            // `世界` is found in `新世界`.
+            let on = |a: Option<char>, b: Option<char>| {
+                let letter = |c: Option<char>| c.is_some_and(|c| (c.is_alphanumeric() || c == '_') && !crate::words::unspaced(c));
+                letter(a) && letter(b)
+            };
             ranges.extend(query.find_iter(&text).map(|m| m.range()).filter(|r| {
-                !r.is_empty() && (!self.whole_word || (!word(text[..r.start].chars().next_back()) && !word(text[r.end..].chars().next())))
+                let found = &text[r.clone()];
+                !r.is_empty() && (!self.whole_word || (!on(text[..r.start].chars().next_back(), found.chars().next()) && !on(found.chars().next_back(), text[r.end..].chars().next())))
             }));
         }
         self.matched_ranges = Rc::new(ranges);
@@ -520,6 +531,12 @@ mod tests {
         assert_eq!(&*matcher.matched_ranges(), &[0..3, 12..15]);
         matcher.set_query("cat", opts(false, false, false));
         assert_eq!(matcher.len(), 3);
+        matcher.update(&Rope::from("世界很大 world世界 新世界 worlds"));
+        matcher.set_query("世界", opts(true, true, false));
+        assert_eq!(matcher.len(), 3);
+        matcher.set_query("world", opts(true, true, false));
+        assert_eq!(matcher.len(), 1);
+        matcher.update(&Rope::from("cat catalog Cat cat_x é É"));
         matcher.set_query("é", opts(true, false, false));
         assert_eq!(matcher.len(), 2);
         matcher.set_query("c(a)t", opts(false, false, true));

@@ -9,14 +9,12 @@ use gpui::{
 
 use crate::button::{Button, ButtonVariants as _};
 use crate::input::clear_button;
-use crate::native_menu::NativeMenu;
 use crate::spinner::Spinner;
 use crate::{ActiveTheme, Colorize, v_flex};
 use crate::{IconName, Size};
 use crate::{RoleOverride, Selectable, StyledExt, h_flex};
 use crate::{Sizable, StyleSized};
 use gpui_base::InputBase as BaseInput;
-use rust_i18n::t;
 
 use super::state::{TextInputState, sync_focused_input_registry};
 use super::{InputContentType, InputState, sync_native_content_type};
@@ -104,6 +102,14 @@ pub(crate) fn input_style(disabled: bool, cx: &App) -> (Hsla, Hsla) {
     }
 }
 
+/// The ground of a field words are typed in: a shade of the ink, so it is
+/// there on a page, on a card and in a bar, light and dark. A field has no line
+/// round it: it nearly always stands in something that has one. (Studio
+/// addition.)
+pub fn ground(theme: &crate::Theme) -> gpui::Hsla {
+    theme.foreground.opacity(if theme.mode.is_dark() { 0.08 } else { 0.055 })
+}
+
 /// A text input element bind to an [`InputState`].
 #[derive(IntoElement)]
 pub struct Input {
@@ -130,10 +136,11 @@ pub struct Input {
     /// An optional context menu builder to allow a custom context menu on the input.
     ///
     /// If set, this overrides the built-in context menu.
-    context_menu_builder: Option<Rc<dyn Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu>>,
     /// What a right click does in place of any native menu. (Studio
     /// addition.)
     secondary_click: Option<Rc<dyn Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App)>>,
+    /// No room round the text of a multi-line field. (Studio addition.)
+    flush: bool,
 }
 
 impl Sizable for Input {
@@ -200,8 +207,8 @@ impl Input {
             role: RoleOverride::default(),
             accessibility_id: None,
             aria_label: None,
-            context_menu_builder: None,
             secondary_click: None,
+            flush: false,
         }
     }
 
@@ -308,7 +315,7 @@ impl Input {
     }
 
     /// A right click, at this point of the window, is the application's:
-    /// no native menu is shown, so the application can draw its own. The
+    /// the menu every field has (`FieldMenu`) is not shown. The
     /// cursor has already gone to the click unless it fell in the
     /// selection. (Studio addition.)
     pub fn on_secondary_click(
@@ -319,14 +326,10 @@ impl Input {
         self
     }
 
-    /// Sets a custom context menu builder for the input, shown as a native OS menu.
-    ///
-    /// If set, this overrides the built-in right-click context menu.
-    pub fn context_menu(
-        mut self,
-        f: impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static,
-    ) -> Self {
-        self.context_menu_builder = Some(Rc::new(f));
+    /// No room round the text of a multi-line field, for a field set in
+    /// the text around it. (Studio addition.)
+    pub fn flush(mut self, flush: bool) -> Self {
+        self.flush = flush;
         self
     }
 
@@ -427,7 +430,7 @@ impl RenderOnce for Input {
             cx,
         );
         state.set_editor_paddings(
-            if state.presentation(cx).is_multi_line() {
+            if state.presentation(cx).is_multi_line() && !self.flush {
                 Edges {
                     top: self.size.input_py(),
                     right: self.size.input_px(),
@@ -442,59 +445,18 @@ impl RenderOnce for Input {
         state.set_disabled(self.disabled, cx);
         state.set_readonly(self.readonly, cx);
         state.set_text_align(text_align, cx);
-        let custom = self.context_menu_builder.clone();
         let secondary_click = self.secondary_click.clone();
+        let menu_focus = state.presentation(cx).focus_handle().clone();
         state.on_context_menu(
             Rc::new(move |_, capabilities, position, window, cx| {
-                // (Studio addition.)
+                // (Studio addition.) A field's menu is the application's to
+                // draw: the field's own answer, or the one every field has
+                // (`FieldMenu`). No menu of the system's is shown.
                 if let Some(own) = secondary_click.as_ref() {
                     own(position, window, cx);
-                    return;
+                } else if let Some(menu) = cx.try_global::<super::FieldMenu>().map(|m| m.0.clone()) {
+                    menu(capabilities, menu_focus.clone(), position, window, cx);
                 }
-                let menu = if let Some(custom) = custom.as_ref() {
-                    custom(NativeMenu::new(), window, cx)
-                } else {
-                    let enabled = !capabilities.is_disabled();
-                    // A read-only input can still navigate the code, it only
-                    // rejects the items that would change the text.
-                    let editable = enabled && !capabilities.is_readonly();
-                    let mut menu = NativeMenu::new();
-                    if capabilities.is_code_editor() {
-                        menu = menu
-                            .menu_with_disabled(
-                                t!("Input.Go to Definition"),
-                                !(enabled && capabilities.can_go_to_definition()),
-                                Box::new(gpui_base::input::GoToDefinition),
-                            )
-                            .menu_with_disabled(
-                                t!("Input.Show Code Actions"),
-                                !(editable && capabilities.has_code_actions()),
-                                Box::new(gpui_base::input::ToggleCodeActions),
-                            )
-                            .separator();
-                    }
-                    menu.menu_with_disabled(
-                        t!("Input.Cut"),
-                        !(editable && capabilities.has_selection()),
-                        Box::new(gpui_base::input::Cut),
-                    )
-                    .menu_with_disabled(
-                        t!("Input.Copy"),
-                        !capabilities.has_selection(),
-                        Box::new(gpui_base::input::Copy),
-                    )
-                    .menu_with_disabled(
-                        t!("Input.Paste"),
-                        !(editable && cx.read_from_clipboard().is_some()),
-                        Box::new(gpui_base::input::Paste),
-                    )
-                    .separator()
-                    .menu(
-                        t!("Input.Select All"),
-                        Box::new(gpui_base::input::SelectAll),
-                    )
-                };
-                menu.show(position, window, cx);
             }),
             cx,
         );
@@ -537,6 +499,8 @@ impl RenderOnce for Input {
         } else {
             bg
         };
+        // Studio: a soft ground and no line round it (`ground`).
+        let bg = if self.bordered && !presentation.is_code_editor() { ground(cx.theme()) } else { bg };
         let bg = if presentation.is_disabled() {
             bg.opacity(0.5)
         } else {
@@ -603,7 +567,7 @@ impl RenderOnce for Input {
                 this.bg(bg)
                     .rounded(cx.theme().radius)
                     .when(self.bordered, |this| {
-                        this.border_1().border_color(cx.theme().input)
+                        this.border_1().border_color(gpui::transparent_black())
                     })
             })
             .items_center()

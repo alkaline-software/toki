@@ -26,4 +26,4 @@ What the product stands on, the bar every change meets, and the rules that hold 
 - **A key is drawn on caps** through `key_text` or `tip`, named as the Mac has it and bound as `secondary-<key>`.
 - **Every child process starts through `toki_core::process::command`**, never `Command::new`.
 - **Per-system calls live in `sys.rs`**, each with a body for every system.
-- **One copy of gpui.** The pin is in `Cargo.lock`. Changes to the toolkit go in `vendor/gpui-component/`, marked `(Studio addition.)` and listed in its `UPSTREAM.md`. Build from the root, never inside `vendor/`.
+- **One copy of gpui.** It is 0.3.0 from crates.io, with what the studio changed in `vendor/gpui/` patched in by the root's `[patch.crates-io]`; every manifest says `gpui = "0.3.0"`, and another version or a git source makes a second copy nothing is built against. Changes go in `vendor/gpui/` or `vendor/gpui-component/`, marked `(Studio addition.)`, listed in the folder's `UPSTREAM.md` and taken back to the standards, whose copies these are, byte for byte. Rust is the version in `rust-toolchain.toml`. Build from the root, never inside `vendor/`.

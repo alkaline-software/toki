@@ -383,7 +383,7 @@ impl Toki {
         let weak = cx.entity().downgrade();
         cx.defer(move |cx| {
             let bounds = remembered(cx).unwrap_or_else(|| Bounds::centered(None, size(px(1180.), px(780.)), cx));
-            let opened = cx.open_window(
+            let opened = cx.open_window_sync(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions { title: Some("Toki".into()), appears_transparent: true, traffic_light_position: Some(point(px(crate::sys::LIGHTS_ROW.0), px(crate::sys::LIGHTS_ROW.1))) }),
@@ -630,7 +630,7 @@ impl Toki {
     /// page, as the button after Today does. A finger's gesture turns one
     /// page once it has gone far enough and another only far after; a
     /// mouse's wheel a page a notch.
-    pub(crate) fn main_wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    pub(crate) fn main_wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
         use crate::card::{FIRST_STEP, NEXT_STEP, NOTCH};
         let pause = self.main.wheel_at.map_or(Duration::MAX, |at| at.elapsed());
         self.main.wheel_at = Some(Instant::now());
@@ -851,7 +851,7 @@ impl Toki {
         // days. Named first, so whatever scrolls on the page has it first.
         if self.is_calendar() {
             let me = cx.entity().downgrade();
-            self.scrollers.name_own(self.main.page_at.clone(), Rc::new(move |e: &ScrollWheelEvent, _: &mut Window, cx: &mut App| {
+            self.scrollers.name_own(self.main.page_at.clone(), Rc::new(move |e: &ScrollEvent, _: &mut Window, cx: &mut App| {
                 let _ = me.update(cx, |this, cx| this.main_wheel(e, cx));
             }));
         }
@@ -882,7 +882,7 @@ impl Toki {
             .text_color(theme.foreground)
             .overflow_hidden()
             .child(strip)
-            .child(h_flex().flex_1().min_h_0().items_stretch().child(div().relative().flex_1().min_w_0().h_full().on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
+            .child(h_flex().flex_1().min_h_0().items_stretch().child(div().relative().flex_1().min_w_0().h_full().on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 if this.is_calendar() {
                     this.main_wheel(e, cx);
                 }
@@ -971,7 +971,7 @@ impl Toki {
                                 let _ = lifter.update(cx, |s, cx| s.side_drag_end(cx));
                             }
                         });
-                        window.on_mouse_event(move |e: &ScrollWheelEvent, phase, window, cx| {
+                        window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
                             if phase == DispatchPhase::Capture {
                                 let _ = router.update(cx, |s, cx| s.close_detail(cx));
                                 match router.update(cx, |s, _| s.scrollers.route(e)) {

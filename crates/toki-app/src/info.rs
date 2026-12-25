@@ -270,7 +270,7 @@ impl Detail {
         let ink = theme.foreground;
         let line = |name: &'static str, control: AnyElement| h_flex().min_h(px(LINE_H)).items_center().gap(px(10.)).child(div().w(px(LABEL_W)).flex_shrink_0().text_size(px(12.5)).text_color(theme.muted_foreground).truncate().child(words(t(name)))).child(h_flex().flex_1().min_w_0().items_center().gap(px(6.)).child(control));
         let field = |input: &Entity<InputState>| -> Div {
-            div().h(px(FIELD_H)).flex_1().min_w_0().px(px(8.)).flex().items_center().rounded(px(7.)).border_1().border_color(ink.opacity(0.16)).text_size(px(12.5)).child(Input::new(input).appearance(false).bordered(false).px_0().with_size(Size::Small))
+            div().h(px(FIELD_H)).flex_1().min_w_0().px(px(8.)).flex().items_center().rounded(px(7.)).bg(gpui_component::input::ground(&theme)).text_size(px(12.5)).child(Input::new(input).appearance(false).bordered(false).px_0().with_size(Size::Small))
         };
         let quiet = |text: String| div().min_w_0().truncate().text_size(px(12.5)).text_color(ink.opacity(0.78)).child(words(text)).into_any_element();
         let anchors = i.anchors.clone();

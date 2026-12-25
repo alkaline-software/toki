@@ -46,7 +46,7 @@ impl TextSelector {
         let offset = text.clip_offset(offset, Bias::Left);
         let row = text.offset_to_point(offset).row;
         let start = text.line_start_offset(row);
-        let end = text.line_end_offset(row);
+        let end = text.line_words_end(row);
 
         start..end
     }
@@ -96,8 +96,8 @@ mod tests {
             (1, 0, Some("abcde")),
             (1, 4, Some("abcde")),
             (1, 5, Some(" ")),
-            (1, 6, Some("中")),
-            (1, 9, Some("文")),
+            (1, 6, Some("中文")),
+            (1, 9, Some("中文")),
             (1, 13, Some("🎉")),
             (1, 20, Some("test")),
             (2, 5, Some("[")),

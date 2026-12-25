@@ -214,7 +214,7 @@ impl Toki {
         cx.spawn(async move |this, cx| {
             let weak = this.clone();
             let opened = cx.update(|cx| {
-                cx.open_window(
+                cx.open_window_sync(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         titlebar: None,
@@ -412,7 +412,7 @@ impl Toki {
     /// The wheel over the month: down or to the right goes on a month, as
     /// a page would. A finger's gesture goes by how far it went, a mouse's
     /// wheel by its notches.
-    fn turn_wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn turn_wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
         let pause = self.wheel_at.map_or(Duration::MAX, |at| at.elapsed());
         self.wheel_at = Some(Instant::now());
         let along = |p: Point<f32>| if p.x.abs() > p.y.abs() { p.x } else { p.y };
@@ -639,7 +639,7 @@ impl Toki {
                 canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
-                        window.on_mouse_event(move |e: &ScrollWheelEvent, phase, window, cx| {
+                        window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
                             if phase == DispatchPhase::Capture {
                                 // The row goes from under its details' arrow.
                                 let _ = router.update(cx, |s, cx| s.close_detail(cx));
@@ -909,7 +909,7 @@ impl Toki {
             .flex_shrink_0()
             .px(px(PAD))
             .pb(px(MONTH_FOOT))
-            .on_scroll_wheel(cx.listener(|this, e, _, cx| this.turn_wheel(e, cx)))
+            .on_scroll(cx.listener(|this, e, _, cx| this.turn_wheel(e, cx)))
             .child(canvas(move |b, _, _| place.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
             .child(head)
             .child(week)

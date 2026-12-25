@@ -76,9 +76,16 @@ pub struct TextView {
     find: Option<super::TextFind>,
     /// Studio: where its headings are painted (`HeadingSpots`).
     headings: Option<super::HeadingSpots>,
+    /// Studio: where its runs of text are painted (`TextHits`).
+    hits: Option<super::TextHits>,
+    /// Words with a wavy line under them (`TextWaves`). (Studio addition.)
+    waves: Option<super::TextWaves>,
     /// Studio: the views kept registered while drawn from a cache
     /// (`KeptViews`).
     kept: Option<super::KeptViews>,
+    /// Studio: a block written in where it stands (`edit.rs`).
+    edit: Option<super::EditSlot>,
+    unit_click: Option<Arc<super::UnitClickFn>>,
 }
 
 /// A plugin that can configure a [`TextView`].
@@ -122,7 +129,11 @@ impl TextView {
             markdown_extensions: Arc::default(),
             find: None,
             headings: None,
+            hits: None,
+            waves: None,
             kept: None,
+            edit: None,
+            unit_click: None,
         }
     }
 
@@ -143,7 +154,11 @@ impl TextView {
             markdown_extensions: Arc::default(),
             find: None,
             headings: None,
+            hits: None,
+            waves: None,
             kept: None,
+            edit: None,
+            unit_click: None,
         }
     }
 
@@ -164,7 +179,11 @@ impl TextView {
             markdown_extensions: Arc::default(),
             find: None,
             headings: None,
+            hits: None,
+            waves: None,
             kept: None,
+            edit: None,
+            unit_click: None,
         }
     }
 
@@ -198,8 +217,35 @@ impl TextView {
         self
     }
 
+    /// Studio: keep where its runs of text are painted, for the letter
+    /// under a point (`TextHits`).
+    pub fn hits(mut self, hits: Option<super::TextHits>) -> Self {
+        self.hits = hits;
+        self
+    }
+
+    /// Words with a wavy line under them, for a check of the writing (`TextWaves`). (Studio addition.)
+    pub fn waves(mut self, waves: Option<super::TextWaves>) -> Self {
+        self.waves = waves;
+        self
+    }
+
     pub fn kept(mut self, kept: Option<super::KeptViews>) -> Self {
         self.kept = kept;
+        self
+    }
+
+    /// Studio: the caller's element where a block stands, or after it
+    /// (`EditSlot`).
+    pub fn edit_slot(mut self, slot: Option<super::EditSlot>) -> Self {
+        self.edit = slot;
+        self
+    }
+
+    /// Studio: a press on a block, with no drag, is handed to `f`
+    /// (`UnitClick`).
+    pub fn on_unit_click(mut self, f: Option<Arc<super::UnitClickFn>>) -> Self {
+        self.unit_click = f;
         self
     }
 
@@ -319,14 +365,6 @@ impl TextView {
     }
 }
 
-impl IntoElement for TextView {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 pub struct TextViewLayoutState {
     state: Entity<TextViewState>,
     element: AnyElement,
@@ -381,6 +419,10 @@ impl Element for TextView {
             state.scrollable = self.scrollable;
             state.find = self.find.clone();
             state.headings = self.headings.clone();
+            state.hits = self.hits.clone();
+            state.waves = self.waves.clone();
+            state.edit = self.edit.clone();
+            state.unit_click = self.unit_click.clone();
             if state.text_view_style != self.text_view_style {
                 state.selection_revision = state.selection_revision.wrapping_add(1);
             }
@@ -405,11 +447,17 @@ impl Element for TextView {
             })
             .relative()
             .on_action(move |_: &crate::input::Copy, window, cx| {
-                // The pairs of spaces set around inline code for its plate
-                // are not part of the text; a single one is the writer's
-                // own and stays. (Studio addition.)
+                // The spaces set around inline code for its plate (three,
+                // or one beside the word joiners at a line's edge) and an
+                // attribute's (two) are not part of the text; a single one
+                // is the writer's own and stays. (Studio addition.)
                 let pad = crate::text::style::CODE_PAD;
+                let edge = crate::text::style::EDGE_PAD;
                 let text = gpui_base::TextSelection::selected_text(window, cx)
+                    .replace(&format!("{edge}{edge}{pad}"), "")
+                    .replace(&format!("{pad}{edge}{edge}"), "")
+                    .replace(edge, "")
+                    .replace(crate::text::style::CODE_PADS, "")
                     .replace(&format!("{pad}{pad}"), "")
                     .trim()
                     .to_string();
@@ -465,6 +513,10 @@ impl Element for TextView {
         if let Some(headings) = &headings {
             headings.begin_frame();
         }
+        let hits = state.read(cx).hits.clone();
+        if let Some(hits) = &hits {
+            hits.begin_frame();
+        }
         UiGlobalState::global_mut(cx)
             .text_view_state_stack
             .push(state.clone());
@@ -475,6 +527,9 @@ impl Element for TextView {
         }
         if let Some(headings) = &headings {
             headings.end_frame();
+        }
+        if let Some(hits) = &hits {
+            hits.end_frame();
         }
 
         if self.selectable {
@@ -602,9 +657,11 @@ mod tests {
             inline_bounds[1].left() - inline_bounds[0].right() > px(8.),
             "inline image should reserve horizontal space in the text layout"
         );
+        // (Studio change.) It cannot be had here, so its alt text stands in
+        // its place and takes that much room and no more.
         assert!(
-            inline_bounds[1].left() - inline_bounds[0].right() < px(40.),
-            "unloaded inline image fallback should stay generic and compact"
+            inline_bounds[1].left() - inline_bounds[0].right() < px(140.),
+            "an inline image that cannot be drawn should take its words' room"
         );
     }
 
@@ -670,7 +727,7 @@ mod tests {
             let _ = window.draw(cx);
         });
 
-        // Studio: a block's actions are made while the pointer is on it
+        // EMAKI: a block's actions are made while the pointer is on it
         // alone, so the pointer goes down the view and each is caught as
         // it shows.
         let (mut nested_action, mut top_level_action) = (None, None);

@@ -2310,7 +2310,7 @@ impl Detail {
             }
             cx.notify();
         }), cx);
-        let field = |input: &Entity<InputState>, w: f32, align: TextAlign| div().w(px(w)).h(px(30.)).flex().items_center().justify_center().rounded(px(8.)).border_1().border_color(theme.foreground.opacity(0.14)).bg(theme.background).child(Input::new(input).appearance(false).bordered(false).px_0().w(px(w - 8.)).h(px(28.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_align(align));
+        let field = |input: &Entity<InputState>, w: f32, align: TextAlign| div().w(px(w)).h(px(30.)).flex().items_center().justify_center().rounded(px(8.)).bg(gpui_component::input::ground(&theme)).child(Input::new(input).appearance(false).bordered(false).px_0().w(px(w - 8.)).h(px(28.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_align(align));
         let amount = h_flex().gap(px(8.)).items_center().child(field(&c.amount, 52., TextAlign::Center)).child(div().flex_1().min_w_0().child(segments)).child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(words(t("before"))));
         let (am, pm) = crate::sys::day_halves();
         let at = c.all_day.then(|| {

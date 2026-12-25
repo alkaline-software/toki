@@ -853,7 +853,7 @@ mod tests {
 
     #[gpui::test]
     fn selection_spans_blocks_scrolled_past(cx: &mut TestAppContext) {
-        use gpui::{ScrollDelta, ScrollWheelEvent};
+        use gpui::{ScrollDelta, ScrollEvent};
 
         const BLOCKS: usize = 20;
 
@@ -885,7 +885,7 @@ mod tests {
             let _ = window.draw(cx);
         });
         for _ in 0..BLOCKS {
-            cx.simulate_event(ScrollWheelEvent {
+            cx.simulate_event(ScrollEvent {
                 position: point(px(10.), px(30.)),
                 delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
                 ..Default::default()
@@ -928,7 +928,7 @@ mod tests {
     /// selection of its own, and must still be copied — with its markup.
     #[gpui::test]
     fn source_selection_spans_blocks_scrolled_past(cx: &mut TestAppContext) {
-        use gpui::{ScrollDelta, ScrollWheelEvent};
+        use gpui::{ScrollDelta, ScrollEvent};
 
         const BLOCKS: usize = 20;
 
@@ -959,7 +959,7 @@ mod tests {
         });
         // Jump the whole document in one go, so the blocks in between never
         // paint at all and cannot leave a stale selection behind.
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(30.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-40.) * BLOCKS as f32)),
             ..Default::default()
@@ -1207,6 +1207,62 @@ mod tests {
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
+    }
+
+    /// A long document in a scroller, its blocks out of sight left unmade (`blocks.rs`). (Studio addition.)
+    struct LongView {
+        text: Entity<TextViewState>,
+        scroll: gpui::ScrollHandle,
+    }
+
+    impl Render for LongView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            use gpui::StatefulInteractiveElement as _;
+            div()
+                .id("long")
+                .w(px(600.))
+                .h(px(300.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(TextView::new(&self.text).selectable(true))
+        }
+    }
+
+    /// Scrolling leaves every block where it stood, and a selection over blocks never drawn copies all of them. (Studio addition.)
+    #[gpui::test]
+    fn a_long_document_is_selected_past_what_is_made(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let words = (0..300).map(|n| format!("Paragraph {n}")).collect::<Vec<_>>();
+        let source = words.join("\n\n");
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|cx| LongView { text: cx.new(|cx| TextViewState::markdown(&source, cx)), scroll: gpui::ScrollHandle::new() });
+            Root::new(content, window, cx)
+        });
+        let content = root.read_with(cx, |root, _| root.view().clone().downcast::<LongView>().unwrap());
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        let draw = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                let _ = window.draw(cx);
+            })
+        };
+        draw(cx);
+        let tall = content.read_with(cx, |v, _| v.scroll.max_offset().y);
+        draw(cx);
+        assert_eq!(content.read_with(cx, |v, _| v.scroll.max_offset().y), tall, "the blocks left out keep their room");
+        assert!(tall > px(3000.));
+
+        click(cx, point(px(1.), px(5.)), Modifiers::default());
+        content.read_with(cx, |v, _| v.scroll.set_offset(point(px(0.), -tall)));
+        draw(cx);
+        draw(cx);
+        click(cx, point(px(590.), px(295.)), shift_modifiers());
+        let chosen = window_selected_text(cx);
+        for word in ["Paragraph 0", "Paragraph 7\n", "Paragraph 150\n", "Paragraph 299"] {
+            assert!(chosen.contains(word), "{word:?} is not in what is copied");
+        }
+        assert_eq!(chosen.matches("Paragraph").count(), 300);
     }
 
     fn window_selected_text(cx: &mut VisualTestContext) -> String {

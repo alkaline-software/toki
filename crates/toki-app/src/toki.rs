@@ -1147,7 +1147,7 @@ impl Toki {
         cx.spawn(async move |_, cx| {
             for (n, touch_phase) in [(0., TouchPhase::Started), (0.5, TouchPhase::Moved), (0.5, TouchPhase::Moved), (0., TouchPhase::Ended)] {
                 let delta = ScrollDelta::Pixels(point(px(0.), px(by * n)));
-                let _ = w.update(cx, |_, window, cx| window.dispatch_event(PlatformInput::ScrollWheel(ScrollWheelEvent { position, delta, modifiers: Modifiers::default(), touch_phase }), cx));
+                let _ = w.update(cx, |_, window, cx| window.dispatch_event(PlatformInput::Scroll(ScrollEvent { position, delta, modifiers: Modifiers::default(), touch_phase, ..Default::default() }), cx));
                 cx.background_executor().timer(Duration::from_millis(16)).await;
             }
         })
