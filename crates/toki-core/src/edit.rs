@@ -4,8 +4,9 @@
 //! thing as it was is written, so a field the editor does not show (an
 //! event's people, a second alarm, a place picked on a map) stays as it is.
 
-use crate::agenda::{Due, Event, Every, Moment, Reminder};
+use crate::agenda::{Due, Event, Moment, Reminder};
 use crate::day::Day;
+use crate::ics::Rule;
 
 /// An event as the editor has it.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,10 +22,11 @@ pub struct EventDraft {
     pub notes: String,
     /// A link kept with it, as it is typed.
     pub url: String,
-    pub repeat: Option<(Every, u32)>,
-    /// How it repeats to the letter, as a calendar file had it: `repeat` is
-    /// what of it the editor shows, and another chosen there takes this away.
-    pub exact: Option<Exact>,
+    /// How it repeats, whole: its days, its end and all.
+    pub repeat: Option<Rule>,
+    /// The times one from a calendar file does not happen at, in seconds
+    /// since 1970.
+    pub skips: Vec<f64>,
     /// Minutes before it starts that the system reminds the person, at
     /// most `MOST_ALERTS`, as the system's Calendar adds them; for one that
     /// lasts all day, before its first midnight, so -540 is 9:00 on the day.
@@ -33,16 +35,6 @@ pub struct EventDraft {
     /// zone of its own (a flight, a ticket bought for a place), or none,
     /// floating at the same hour wherever the person is (a run at nine).
     pub zone: EventZone,
-}
-
-/// A repeating event as a calendar file has it: its rule whole, when it
-/// ends in seconds since 1970 where that is a time, and the times it does
-/// not happen at.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Exact {
-    pub rule: crate::ics::Rule,
-    pub until: Option<f64>,
-    pub skips: Vec<f64>,
 }
 
 /// The time zone an event's hours are read in, as the system's Calendar
@@ -66,7 +58,7 @@ pub const FIRST_HOUR: u16 = 9 * 60;
 impl EventDraft {
     pub fn of(e: &Event) -> Self {
         let to = if e.all_day { Moment { day: e.last_day(), minute: 0 } } else { e.to };
-        Self { calendar: e.source.clone(), title: e.title.clone(), all_day: e.all_day, from: e.from, to, location: e.location.clone().unwrap_or_default(), notes: e.notes.clone().unwrap_or_default(), url: e.url.clone().unwrap_or_default(), repeat: e.repeats, exact: None, alerts: e.alerts.iter().copied().take(MOST_ALERTS).collect(), zone: e.zone.clone().map_or(EventZone::Floating, EventZone::In) }
+        Self { calendar: e.source.clone(), title: e.title.clone(), all_day: e.all_day, from: e.from, to, location: e.location.clone().unwrap_or_default(), notes: e.notes.clone().unwrap_or_default(), url: e.url.clone().unwrap_or_default(), repeat: e.rule.clone(), skips: Vec::new(), alerts: e.alerts.iter().copied().take(MOST_ALERTS).collect(), zone: e.zone.clone().map_or(EventZone::Floating, EventZone::In) }
     }
 
     /// A new event on `day`: today at the next whole hour that has room
@@ -74,7 +66,7 @@ impl EventDraft {
     pub fn new_on(day: Day, now: Moment, calendar: String) -> Self {
         let hour = if day == now.day && now.minute < 23 * 60 { (now.minute / 60 + 1) * 60 } else { FIRST_HOUR };
         let from = Moment { day, minute: hour.min(23 * 60) };
-        Self { calendar, title: String::new(), all_day: false, from, to: later(from, NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, exact: None, alerts: Vec::new(), zone: EventZone::Shown }
+        Self { calendar, title: String::new(), all_day: false, from, to: later(from, NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, skips: Vec::new(), alerts: Vec::new(), zone: EventZone::Shown }
     }
 
     /// The start moved, the end with it by as much, so it lasts as long.
@@ -108,7 +100,7 @@ impl EventDraft {
             location: self.location != was.location,
             notes: self.notes != was.notes,
             url: self.url != was.url,
-            repeat: self.repeat != was.repeat || self.exact != was.exact,
+            repeat: self.repeat != was.repeat,
             alert: self.alerts != was.alerts,
         }
     }
@@ -144,7 +136,7 @@ pub struct ReminderDraft {
     pub list: String,
     pub title: String,
     pub due: Option<Due>,
-    pub repeat: Option<(Every, u32)>,
+    pub repeat: Option<Rule>,
     /// 0 none, 1 high, 5 medium, 9 low, as the system has it.
     pub priority: u8,
     pub notes: String,
@@ -156,7 +148,7 @@ pub struct ReminderDraft {
 
 impl ReminderDraft {
     pub fn of(r: &Reminder) -> Self {
-        Self { list: r.source.clone(), title: r.title.clone(), due: r.due, repeat: r.repeats, priority: r.priority, notes: r.notes.clone().unwrap_or_default(), url: r.url.clone().unwrap_or_default(), alert: r.alert }
+        Self { list: r.source.clone(), title: r.title.clone(), due: r.due, repeat: r.rule.clone(), priority: r.priority, notes: r.notes.clone().unwrap_or_default(), url: r.url.clone().unwrap_or_default(), alert: r.alert }
     }
 
     /// A new reminder, due on `day` with no time, or on none.
@@ -215,6 +207,84 @@ pub fn earlier(at: Moment, minutes: u16) -> Moment {
     Moment { day: Day::from_number(all.div_euclid(1440) as i32), minute: all.rem_euclid(1440) as u16 }
 }
 
+/// So many minutes from a moment, before it for less than none.
+pub fn moved(at: Moment, minutes: i64) -> Moment {
+    let all = i64::from(at.day.number()) * 1440 + i64::from(at.minute) + minutes;
+    Moment { day: Day::from_number(all.div_euclid(1440) as i32), minute: all.rem_euclid(1440) as u16 }
+}
+
+/// The part of a thing a hand has: all of it, or one of its ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    All,
+    Start,
+    End,
+}
+
+/// Where a hand is on a calendar's page: a day, and in its hours, the minute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spot {
+    pub day: Day,
+    pub minute: Option<i32>,
+}
+
+/// What a time carried in the hours comes to rest on, in minutes.
+pub const STEP: i64 = 15;
+
+/// When a thing is, from `from` to `to` (its last day where it lasts all
+/// day), once a hand that took hold of it at `grab` is at `now`: its hours go
+/// by the quarter; carried from the hours to a day it lasts all of it, and
+/// from the days into the hours it is there for an hour. An end never passes
+/// the other.
+pub fn carried(from: Moment, to: Moment, all_day: bool, hold: Hold, grab: Spot, now: Spot) -> (Moment, Moment, bool) {
+    let at = |s: Spot, minute: i32| i64::from(s.day.number()) * 1440 + i64::from(minute);
+    let whole = |m: Moment| i64::from(m.day.number()) * 1440 + i64::from(m.minute);
+    let quarter = |all: i64| (all + STEP / 2).div_euclid(STEP) * STEP;
+    let moment = |all: i64| Moment { day: Day::from_number(all.div_euclid(1440) as i32), minute: all.rem_euclid(1440) as u16 };
+    match (hold, now.minute) {
+        (Hold::All, None) if grab.minute.is_some() => {
+            let day = Moment { day: now.day, minute: 0 };
+            (day, day, true)
+        }
+        (Hold::All, None) => {
+            let days = now.day.number() - grab.day.number();
+            (Moment { day: from.day.plus(days), ..from }, Moment { day: to.day.plus(days), ..to }, all_day)
+        }
+        (Hold::All, Some(minute)) => match grab.minute {
+            Some(held) => {
+                // On the day the hand is on, from its first moment to its last.
+                let start = quarter(whole(from) + at(now, minute) - at(grab, held)).clamp(at(now, 0), at(now, 1440) - STEP);
+                (moment(start), moment(start + minutes_between(from, to)), false)
+            }
+            None => {
+                let start = at(now, minute).div_euclid(STEP) * STEP;
+                (moment(start), moment(start + i64::from(NEW_LENGTH)), false)
+            }
+        },
+        (Hold::Start, None) => (Moment { day: now.day.min(to.day), ..from }, to, all_day),
+        (Hold::End, None) => (from, Moment { day: now.day.max(from.day), ..to }, all_day),
+        (Hold::Start, Some(minute)) => (moment(quarter(at(now, minute)).min(whole(to) - STEP)), to, false),
+        (Hold::End, Some(minute)) => (from, moment(quarter(at(now, minute)).max(whole(from) + STEP)), false),
+    }
+}
+
+impl EventDraft {
+    /// The draft of an event shown from `was` to there, once it is shown from
+    /// `from` to `to`: its hours go by as much on the clocks of its own zone.
+    pub fn carry(&mut self, was: (Moment, Moment), (from, to, all_day): (Moment, Moment, bool)) {
+        if all_day || self.all_day {
+            (self.from, self.to) = (from, to);
+            if self.all_day && !all_day {
+                self.zone = EventZone::Shown;
+            }
+            self.all_day = all_day;
+        } else {
+            self.from = moved(self.from, minutes_between(was.0, from));
+            self.to = moved(self.to, minutes_between(was.1, to));
+        }
+    }
+}
+
 /// An event's draft as a reminder's, for an editor switched from one to
 /// the other: its name, notes and repeat kept, and when it starts, the day
 /// and the time unless it lasts all day. The list and the priority are
@@ -227,7 +297,7 @@ pub fn as_reminder(e: &EventDraft, list: String, was: Option<&ReminderDraft>) ->
         list: was.map_or(list, |w| w.list.clone()),
         title: e.title.clone(),
         due: Some(Due { year: d.year, month: d.month, day: d.day, time }),
-        repeat: e.repeat,
+        repeat: e.repeat.clone(),
         priority: was.map_or(0, |w| w.priority),
         notes: e.notes.clone(),
         url: e.url.clone(),
@@ -256,7 +326,7 @@ pub fn as_event(r: &ReminderDraft, calendar: String, was: Option<&EventDraft>, d
                 e.to = e.from;
             }
         }
-        e.repeat = r.repeat;
+        e.repeat = r.repeat.clone();
     }
     e.title = r.title.clone();
     e.notes = r.notes.clone();
@@ -391,6 +461,41 @@ mod tests {
     }
 
     #[test]
+    fn what_is_carried_goes_by_the_quarter_and_keeps_its_length() {
+        let spot = |d: u8, minute: Option<i32>| Spot { day: Day::new(2026, 12, d), minute };
+        let (from, to) = (at(2026, 12, 28, 10, 0), at(2026, 12, 28, 11, 30));
+        // Held forty minutes in, let go a day on at 14:07 on the page.
+        assert_eq!(carried(from, to, false, Hold::All, spot(28, Some(640)), spot(29, Some(887))), (at(2026, 12, 29, 14, 0), at(2026, 12, 29, 15, 30), false));
+        // Over midnight, both ways.
+        assert_eq!(carried(from, to, false, Hold::All, spot(28, Some(600)), spot(28, Some(1410))).1, at(2026, 12, 29, 1, 0));
+        // On the month's page the hours stay.
+        assert_eq!(carried(from, to, false, Hold::All, spot(28, None), spot(31, None)), (at(2026, 12, 31, 10, 0), at(2026, 12, 31, 11, 30), false));
+        // To the row of all day, and out of it.
+        let day = |d: u8| at(2026, 12, d, 0, 0);
+        assert_eq!(carried(from, to, false, Hold::All, spot(28, Some(640)), spot(30, None)), (day(30), day(30), true));
+        assert_eq!(carried(day(28), day(29), true, Hold::All, spot(28, None), spot(30, Some(613))), (at(2026, 12, 30, 10, 0), at(2026, 12, 30, 11, 0), false));
+        // Its ends, which never pass each other.
+        assert_eq!(carried(from, to, false, Hold::End, spot(28, Some(690)), spot(28, Some(772))).1, at(2026, 12, 28, 12, 45));
+        assert_eq!(carried(from, to, false, Hold::End, spot(28, Some(690)), spot(28, Some(300))).1, at(2026, 12, 28, 10, 15));
+        assert_eq!(carried(from, to, false, Hold::Start, spot(28, Some(600)), spot(28, Some(900))).0, at(2026, 12, 28, 11, 15));
+        assert_eq!(carried(day(28), day(28), true, Hold::End, spot(28, None), spot(31, None)), (day(28), day(31), true));
+        assert_eq!(carried(day(28), day(30), true, Hold::Start, spot(28, None), spot(31, None)).0, day(30));
+    }
+
+    #[test]
+    fn what_is_in_a_zone_of_its_own_is_carried_on_its_clocks() {
+        let mut d = EventDraft::new_on(Day::new(2026, 12, 28), at(2026, 12, 27, 8, 0), "c".into());
+        d.zone = EventZone::In("Asia/Tokyo".into());
+        // Shown from 11 to 12 where the calendar is; 9 to 10 in its own.
+        let was = (at(2026, 12, 28, 11, 0), at(2026, 12, 28, 12, 0));
+        d.carry(was, (at(2026, 12, 29, 13, 30), at(2026, 12, 29, 14, 45), false));
+        assert_eq!((d.from, d.to), (at(2026, 12, 29, 11, 30), at(2026, 12, 29, 12, 45)));
+        assert_eq!(d.zone, EventZone::In("Asia/Tokyo".into()));
+        d.carry(was, (at(2026, 12, 30, 0, 0), at(2026, 12, 30, 0, 0), true));
+        assert!(d.all_day && d.from.day == Day::new(2026, 12, 30));
+    }
+
+    #[test]
     fn times_are_read_as_people_type_them() {
         for (typed, minute) in [("9", 540), ("09", 540), ("930", 570), ("0930", 570), ("9:30", 570), ("09.30", 570), ("21:05", 1265), ("9pm", 1260), ("9:30 PM", 1290), ("12am", 0), ("12 pm", 720), ("0:00", 0), ("下午3点", 900), ("下午3点半", 930), ("15時", 900), ("午前9時15分", 555)] {
             assert_eq!(parse_time(typed), Some(minute), "{typed}");
@@ -446,12 +551,12 @@ mod tests {
     fn a_reminder_with_no_day_has_no_time_or_repeat() {
         let mut r = ReminderDraft::new_on(Some(Day::new(2026, 12, 24)), "l".into());
         r.set_time(Some(570));
-        r.repeat = Some((Every::Week, 1));
+        r.repeat = Some(Rule::plain(crate::agenda::Every::Week, 1));
         assert_eq!(r.due.unwrap().time, Some((9, 30)));
         r.set_day(Some(Day::new(2026, 12, 25)));
         assert_eq!(r.due.unwrap().time, Some((9, 30)), "a new day keeps the time");
         r.set_day(None);
-        assert_eq!((r.due, r.repeat), (None, None));
+        assert!(r.due.is_none() && r.repeat.is_none());
         r.set_time(Some(600));
         assert_eq!(r.due, None);
     }

@@ -5,6 +5,7 @@
 
 use toki_core::agenda::{Access, Due, Event, Every, Moment, Reminder, Source};
 use toki_core::day::Day;
+use toki_core::ics::Rule;
 
 use crate::toki::Toki;
 
@@ -33,8 +34,8 @@ pub fn fill(toki: &mut Toki) {
     let today = toki.today;
     let event = |source: &str, title: &str, from: (i32, u16), to: (i32, u16), all_day: bool| {
         let at = |(days, minute): (i32, u16)| Moment { day: today.plus(days), minute };
-        let seconds = |(days, minute): (i32, u16)| f64::from(today.plus(days).number()) * 86400. + f64::from(minute) * 60.;
-        Event { id: title.into(), source: source.into(), title: title.into(), location: None, notes: None, url: None, all_day, start: seconds(from), end: seconds(to), from: at(from), to: at(to), repeats: None, canceled: false, on_map: false, alerts: Vec::new(), fixed: false, zone: Some(crate::sys::shown_zone()), invite: None, people: Vec::new(), meeting: None }
+        let seconds = |from: (i32, u16)| crate::sys::at(at(from));
+        Event { id: title.into(), source: source.into(), title: title.into(), location: None, notes: None, url: None, all_day, start: seconds(from), end: seconds(to), from: at(from), to: at(to), rule: None, instead_of: None, canceled: false, on_map: false, alerts: Vec::new(), fixed: source == "holidays", zone: Some(crate::sys::shown_zone()), invite: None, people: Vec::new(), meeting: None }
     };
     let mut plan = event("work", "Planning the spring release with the whole team", (0, 600), (0, 690), false);
     plan.location = Some("Room 4, or https://meet.example.com/abc-defg".into());
@@ -71,7 +72,7 @@ pub fn fill(toki: &mut Toki) {
             let Day { year, month, day } = today.plus(days);
             Due { year, month, day, time }
         });
-        Reminder { id: title.into(), source: list.into(), title: title.into(), notes: None, url: None, priority: 0, due, repeats, alert: None, done: false }
+        Reminder { id: title.into(), source: list.into(), title: title.into(), notes: None, url: None, priority: 0, due, rule: repeats.map(|(e, n)| Rule::plain(e, n)), alert: None, done: false }
     };
     let mut call = reminder("errands", "Call the library", Some((0, Some((17, 0)))), None);
     call.priority = 1;
@@ -102,7 +103,7 @@ pub fn hard(toki: &mut Toki) {
     let Some(plain) = toki.events.iter().find(|e| e.title == "Review").cloned() else { return };
     let mut add = |title: &str, source: &str, from: (i32, u16), to: (i32, u16), change: &dyn Fn(&mut Event)| {
         let at = |(days, minute): (i32, u16)| Moment { day: today.plus(days), minute };
-        let seconds = |(days, minute): (i32, u16)| f64::from(today.plus(days).number()) * 86400. + f64::from(minute) * 60.;
+        let seconds = |from: (i32, u16)| crate::sys::at(at(from));
         let mut e = Event { id: format!("hard-{}", toki.events.len()), source: source.into(), title: title.into(), start: seconds(from), end: seconds(to), from: at(from), to: at(to), location: None, notes: None, alerts: Vec::new(), fixed: false, invite: None, people: Vec::new(), ..plain.clone() };
         change(&mut e);
         e.meeting = e.find_meeting();
@@ -117,7 +118,7 @@ pub fn hard(toki: &mut Toki) {
     add("اجتماع الفريق مع مدير المشروع", "holidays", (0, 660), (0, 720), &|_| {});
     add("Called off: the yearly review", "work", (0, 780), (0, 840), &|e| {
         e.canceled = true;
-        e.repeats = Some((Every::Year, 1));
+        e.rule = Some(Rule::plain(Every::Year, 1));
         e.location = Some("Microsoft Teams Meeting".into());
         e.notes = Some("<html><body><p>Join on your computer</p><a href=\"https://teams.microsoft.com/l/meetup-join/19%3ameeting\">Click here to join</a><br>Meeting ID: 289 441 123 45<br>Or call in (audio only)<br><a href=\"tel:+61283185999\">+61 2 8318 5999</a>,,289441#&nbsp;&nbsp;Australia, Sydney</body></html>".into());
     });
@@ -133,7 +134,7 @@ pub fn hard(toki: &mut Toki) {
     };
     let mut add = |title: &str, due: Due, repeats: Option<(Every, u32)>, notes: Option<&str>| {
         let id = format!("hard-{}", toki.reminders.len());
-        toki.reminders.push(Reminder { id, title: title.into(), due: Some(due), repeats, notes: notes.map(String::from), priority: 0, ..plain.clone() });
+        toki.reminders.push(Reminder { id, title: title.into(), due: Some(due), rule: repeats.map(|(e, n)| Rule::plain(e, n)), notes: notes.map(String::from), priority: 0, ..plain.clone() });
     };
     add("🐱 狂犬疫苗", day(404), Some((Every::Year, 1)), Some("有效期1年"));
     add("🐱 猫三联疫苗", Due { time: Some((22, 30)), ..day(805) }, Some((Every::Year, 3)), Some("有效期3年"));

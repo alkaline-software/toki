@@ -1,5 +1,6 @@
 //! What stands on a day and in the list of reminders, on made-up ones.
 
+use toki_core::ics::Rule;
 use toki_core::agenda::{call_link, groups, in_order, links, map_link, not_a_phone, notes, on_day, place_links, with_links, web_link, Due, Event, Every, Group, Item, Link, Moment, Reminder, Source};
 use toki_core::almanac::{festivals, solar_term, traditional, Lunar};
 use toki_core::day::Day;
@@ -8,12 +9,12 @@ const TODAY: Day = Day::new(2026, 12, 20);
 
 fn event(id: &str, from: (Day, u16), to: (Day, u16), all_day: bool) -> Event {
     let at = |(day, minute)| Moment { day, minute };
-    Event { id: id.into(), source: "a".into(), title: id.into(), location: None, notes: None, url: None, all_day, start: 0., end: 0., from: at(from), to: at(to), repeats: None, canceled: false, on_map: false, alerts: Vec::new(), fixed: false, zone: None, invite: None, people: Vec::new(), meeting: None }
+    Event { id: id.into(), source: "a".into(), title: id.into(), location: None, notes: None, url: None, all_day, start: 0., end: 0., from: at(from), to: at(to), rule: None, instead_of: None, canceled: false, on_map: false, alerts: Vec::new(), fixed: false, zone: None, invite: None, people: Vec::new(), meeting: None }
 }
 
 fn reminder(id: &str, due: Option<(Day, Option<(u8, u8)>)>, repeats: Option<(Every, u32)>) -> Reminder {
     let due = due.map(|(d, time)| Due { year: d.year, month: d.month, day: d.day, time });
-    Reminder { id: id.into(), source: "b".into(), title: id.into(), notes: None, url: None, priority: 0, due, repeats, alert: None, done: false }
+    Reminder { id: id.into(), source: "b".into(), title: id.into(), notes: None, url: None, priority: 0, due, rule: repeats.map(|(e, n)| Rule::plain(e, n)), alert: None, done: false }
 }
 
 fn names(items: &[Item]) -> Vec<String> {
@@ -187,10 +188,10 @@ fn links_over_each_other_are_one() {
 #[test]
 fn a_repeating_due_moves_to_its_next_time() {
     let due = Due { year: 2027, month: 1, day: 31, time: Some((9, 30)) };
-    assert_eq!(due.next(Every::Day, 1), Due { year: 2027, month: 2, day: 1, time: Some((9, 30)) });
-    assert_eq!(due.next(Every::Week, 2), Due { year: 2027, month: 2, day: 14, time: Some((9, 30)) });
-    assert_eq!(due.next(Every::Month, 1), Due { year: 2027, month: 2, day: 28, time: Some((9, 30)) });
-    assert_eq!(due.next(Every::Year, 3), Due { year: 2030, month: 1, day: 31, time: Some((9, 30)) });
+    assert_eq!(due.next(&Rule::plain(Every::Day, 1)), Some(Due { year: 2027, month: 2, day: 1, time: Some((9, 30)) }));
+    assert_eq!(due.next(&Rule::plain(Every::Week, 2)), Some(Due { year: 2027, month: 2, day: 14, time: Some((9, 30)) }));
+    assert_eq!(due.next(&Rule::plain(Every::Month, 1)), Some(Due { year: 2027, month: 2, day: 28, time: Some((9, 30)) }));
+    assert_eq!(due.next(&Rule::plain(Every::Year, 3)), Some(Due { year: 2030, month: 1, day: 31, time: Some((9, 30)) }));
 }
 
 #[test]

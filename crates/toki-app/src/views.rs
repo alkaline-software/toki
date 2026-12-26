@@ -12,6 +12,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use toki_core::agenda::{on_day, Event, Item};
 use toki_core::day::{grid, month_from, Day};
+use toki_core::edit::Hold;
 
 use crate::card::{line, marked_title, named, seen};
 use crate::fonts::words;
@@ -26,6 +27,8 @@ pub(crate) const CHIP_H: f32 = 23.;
 const CHIP_TIMED_W: f32 = 140.;
 /// A day's head in a month's square.
 const SQUARE_HEAD: f32 = 32.;
+/// The column a week's number stands in, where it is shown.
+const NUMBER_W: f32 = 28.;
 /// An hour of the week and the day.
 pub(crate) const HOUR_H: f32 = 48.;
 /// The column the hours are named in.
@@ -44,8 +47,8 @@ impl Toki {
     pub(crate) fn turning(&self) -> (f32, f32, bool) {
         match self.main.turned {
             Some((at, way)) => {
-                let run = (at.elapsed().as_secs_f32() / PAGE_IN.as_secs_f32()).min(1.);
-                (ease_out_quint()(run), way, run < 1.)
+                let (t, moving) = crate::widgets::run(at, PAGE_IN);
+                (t, way, moving)
             }
             None => (1., 0., false),
         }
@@ -71,7 +74,8 @@ impl Toki {
         let grid_h = f32::from(self.main.grid.get().size.height);
         let square_h = if grid_h > 0. { grid_h / weeks as f32 } else { 110. };
         let room = (((square_h - SQUARE_HEAD - 4.) / CHIP_H).floor() as usize).max(1);
-        let names = h_flex().h(px(34.)).flex_shrink_0().border_b_1().border_color(line(&theme)).children(days.iter().take(7).map(|d| div().flex_1().h_full().px(px(10.)).flex().items_center().text_size(px(13.)).text_color(theme.muted_foreground).child(words(day_text(Shape::WeekdayShort, *d)))));
+        let numbers = self.cfg.calendar.week_numbers;
+        let names = h_flex().h(px(34.)).flex_shrink_0().border_b_1().border_color(line(&theme)).when(numbers, |d| d.child(div().w(px(NUMBER_W)).flex_shrink_0())).children(days.iter().take(7).map(|d| div().flex_1().h_full().px(px(10.)).flex().items_center().text_size(px(13.)).text_color(theme.muted_foreground).child(words(day_text(Shape::WeekdayShort, *d)))));
         let (t_page, way, moving) = self.turning();
         let rows: Vec<AnyElement> = days
             .chunks(7)
@@ -100,7 +104,9 @@ impl Toki {
                     })
                     .collect();
                 let bars: Vec<AnyElement> = long.into_iter().zip(spans.iter().zip(&lanes)).filter(|(_, (_, l))| **l < shown_lanes).map(|(e, ((a, b), l))| self.render_bar(e, first, *a, *b, SQUARE_HEAD + CHIP_H * *l as f32, cx)).collect();
-                h_flex().relative().flex_1().min_h_0().border_b_1().border_color(line(&theme)).children(squares).children(bars).into_any_element()
+                let number = numbers.then(|| div().w(px(NUMBER_W)).h_full().flex_shrink_0().pt(px(8.)).flex().justify_center().border_r_1().border_color(line(&theme)).text_size(px(11.)).text_color(theme.muted_foreground).child(self.week_number(first).to_string()));
+                let week = h_flex().relative().flex_1().min_w_0().h_full().children(squares).children(bars);
+                h_flex().flex_1().min_h_0().border_b_1().border_color(line(&theme)).children(number).child(week).into_any_element()
             })
             .collect();
         let measured = self.main.grid.clone();
@@ -142,7 +148,7 @@ impl Toki {
             Item::Event(e) => Owned::Event((*e).clone()),
             Item::Reminder(r) => Owned::Reminder((*r).clone()),
         }).collect();
-        let chips: Vec<AnyElement> = owned.into_iter().map(|o| self.render_chip(o, day, cx)).collect();
+        let chips: Vec<AnyElement> = owned.into_iter().map(|o| self.render_chip(o, day, true, cx)).collect();
         let word = self.day_word(day);
         let key = format!("main-square-{}", day.number());
         let place = format!("main:day-{}", day.number());
@@ -165,7 +171,7 @@ impl Toki {
             .items_center()
             .child(number)
             .children(word.map(|(w, marked)| div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(if marked { theme.link } else { theme.muted_foreground }).child(words(w))));
-        let ground = theme.primary.opacity(0.06 * on).blend(theme.foreground.opacity(0.03 * lit(&key).0));
+        let ground = theme.primary.opacity(0.06 * on).blend(theme.foreground.opacity(0.03 * lit(&key)));
         div()
             .id(ElementId::Name(key.clone().into()))
             .relative()
@@ -180,6 +186,9 @@ impl Toki {
             .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
+                if this.let_go() {
+                    return;
+                }
                 this.main_choose(day, cx);
                 if e.click_count() == 2 && this.writable(false) {
                     this.main_new(false, Some(day), cx);
@@ -207,6 +216,7 @@ impl Toki {
                                 .px(px(8.))
                                 .text_size(px(12.5))
                                 .text_color(theme.muted_foreground)
+                                .whitespace_nowrap()
                                 .child(tf("{n} more", &[("n", &more)])),
                         )
                     }),
@@ -225,11 +235,13 @@ impl Toki {
         let place = format!("main:chip-{key}-{}", first.number());
         let hover = format!("main-chip-{place}");
         let open = self.detail.as_ref().is_some_and(|d| d.key == key);
-        let lit_by = lit(&hover).0.max(if open { 1. } else { 0. });
+        let lit_by = lit(&hover).max(if open { 1. } else { 0. });
         let ground = ink.opacity(if theme.mode.is_dark() { 0.24 } else { 0.16 } + 0.08 * lit_by);
         let (begins, ends) = (e.from.day >= first, e.last_day() <= first.plus(6));
         let time = (!e.all_day && begins).then(|| time_text(e.from.minute));
         let (places, at, pressed, anchor, menu_key, menu_place) = (self.main.places.clone(), place.clone(), key.clone(), place.clone(), key.clone(), place.clone());
+        let thing = Owned::Event(e.clone());
+        let (mine, held) = (self.carriable(&thing), self.is_carried(&key));
         div()
             .absolute()
             .top(px(top))
@@ -249,10 +261,20 @@ impl Toki {
                     .bg(ground)
                     .cursor_pointer()
                     .text_size(px(13.))
+                    .when(held, |d| lifted(d, &theme))
+                    .when(mine, |d| {
+                        let whole = thing.clone();
+                        d.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, _| this.take_hold(&whole, Hold::All, first, ev)))
+                            .when(begins && e.all_day, |d| d.child(side_end(&place, &thing, Hold::Start, first, cx)))
+                            .when(ends && e.all_day, |d| d.child(side_end(&place, &thing, Hold::End, first, cx)))
+                    })
                     .child(hover_layer(hover))
                     .child(canvas(move |b, _, _| { places.borrow_mut().insert(at, b); }, |_, _, _, _| ()).absolute().inset_0())
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         swallow_click(window, cx);
+                        if this.let_go() {
+                            return;
+                        }
                         if ev.click_count() == 2 {
                             this.main_edit(pressed.clone(), anchor.clone(), cx);
                         } else {
@@ -275,8 +297,9 @@ impl Toki {
     }
 
     /// A thing in a month's square: an event all day on a plate of its
-    /// color, one with a time after a dot, a reminder after its ring.
-    pub(crate) fn render_chip(&mut self, thing: Owned, day: Day, cx: &mut Context<Self>) -> AnyElement {
+    /// color, one with a time after a dot, a reminder after its ring. On the
+    /// page (`on_page`) it may be carried; in the panel beside it, not.
+    pub(crate) fn render_chip(&mut self, thing: Owned, day: Day, on_page: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let (key, source, title, time, all_day, reminder, struck) = match &thing {
             Owned::Event(e) => (event_key(e), e.source.clone(), named(e.title.clone()), e.hours_on(day).0, e.all_day || e.hours_on(day).0.is_none(), false, e.canceled),
@@ -287,7 +310,7 @@ impl Toki {
         let place = format!("main:chip-{key}-{}", day.number());
         let hover = format!("main-chip-{place}");
         let open = self.detail.as_ref().is_some_and(|d| d.key == key);
-        let lit_by = lit(&hover).0.max(if open { 1. } else { 0. });
+        let lit_by = lit(&hover).max(if open { 1. } else { 0. });
         let dark = theme.mode.is_dark();
         let ground = if all_day { ink.opacity(if dark { 0.24 } else { 0.16 } + 0.08 * lit_by) } else { theme.foreground.opacity(0.06 * lit_by) };
         let mark = if reminder {
@@ -298,6 +321,9 @@ impl Toki {
             div().size(px(7.)).flex_shrink_0().rounded_full().bg(ink).into_any_element()
         };
         let (places, at, pressed, anchor, menu_key, menu_place) = (self.main.places.clone(), place.clone(), key.clone(), place.clone(), key.clone(), place.clone());
+        // In the panel beside the page a chip is a line to press.
+        let (mine, held) = (on_page && self.carriable(&thing), self.is_carried(&key));
+        let pulls = matches!(&thing, Owned::Event(e) if e.all_day);
         h_flex()
             .id(ElementId::Name(place.clone().into()))
             .relative()
@@ -309,10 +335,19 @@ impl Toki {
             .bg(ground)
             .cursor_pointer()
             .text_size(px(13.))
+            .when(held, |d| lifted(d, &theme))
+            .when(mine, |d| {
+                let whole = thing.clone();
+                d.on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, _| this.take_hold(&whole, Hold::All, day, e)))
+                    .when(pulls, |d| d.child(side_end(&place, &thing, Hold::Start, day, cx)).child(side_end(&place, &thing, Hold::End, day, cx)))
+            })
             .child(hover_layer(hover))
             .child(canvas(move |b, _, _| { places.borrow_mut().insert(at, b); }, |_, _, _, _| ()).absolute().inset_0())
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
+                if this.let_go() {
+                    return;
+                }
                 if e.click_count() == 2 {
                     this.main_edit(pressed.clone(), anchor.clone(), cx);
                 } else {
@@ -389,8 +424,13 @@ impl Toki {
         let h0 = (first / 60.).floor().clamp(0., 7.) as u16;
         let last = if days.contains(&now.day) { last.max(f32::from(now.minute) + 30.) } else { last };
         let h1 = ((last / 60.).ceil().clamp(21., 24.)) as u16;
+        // While something is carried the hours stand as they were, or the
+        // page would run from under the hand.
+        let (h0, h1) = self.main.hours_held.unwrap_or((h0, h1));
         let body_h = f32::from(self.main.grid.get().size.height);
         let hour_h = if body_h > 0. { ((body_h - 26.) / f32::from(h1 - h0)).max(18.) } else { HOUR_H };
+        self.main.hours.set((h0, hour_h));
+        self.main.hours_shown.set((h0, h1));
         (h0, h1, hour_h)
     }
 
@@ -428,9 +468,8 @@ impl Toki {
     pub(crate) fn day_sections(&mut self, day: Day, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let (timed, untimed) = self.day_split(day);
-        let spans: Vec<(f32, f32)> = timed.iter().map(|o| span_on(o, day)).collect();
         let now = crate::sys::moment(crate::sys::now());
-        let busy = busy_minutes(&spans);
+        let busy = busy_minutes(&kept(&timed, day));
         let events = timed.iter().chain(&untimed).filter(|o| matches!(o, Owned::Event(_))).count();
         let busy_text = if busy > 0. { crate::sys::lasting_text(f64::from(busy) * 60.).unwrap_or_default() } else { "0".into() };
         // The ribbon: the day's hours in a bar, what takes them in its
@@ -458,8 +497,8 @@ impl Toki {
                     .when(day == now.day, |d| d.child(div().absolute().top_0().bottom_0().left(relative(f32::from(now.minute) / 1440.)).w(px(2.)).bg(theme.danger))),
             )
             .child(h_flex().justify_between().text_size(px(11.)).text_color(theme.muted_foreground).children([0u16, 6, 12, 18, 24].map(|h| div().child(crate::sys::hour_text(h)))));
-        let all_day: Vec<AnyElement> = untimed.iter().filter(|o| matches!(o, Owned::Event(_))).cloned().collect::<Vec<_>>().into_iter().map(|o| self.render_chip(o, day, cx)).collect();
-        let undated: Vec<AnyElement> = untimed.into_iter().filter(|o| matches!(o, Owned::Reminder(_))).map(|o| self.render_chip(o, day, cx)).collect();
+        let all_day: Vec<AnyElement> = untimed.iter().filter(|o| matches!(o, Owned::Event(_))).cloned().collect::<Vec<_>>().into_iter().map(|o| self.render_chip(o, day, false, cx)).collect();
+        let undated: Vec<AnyElement> = untimed.into_iter().filter(|o| matches!(o, Owned::Reminder(_))).map(|o| self.render_chip(o, day, false, cx)).collect();
         let mut out = vec![tiles(&theme, events.to_string(), busy_text), ribbon.into_any_element()];
         out.extend(listed(&theme, t("All day"), all_day));
         out.extend(listed(&theme, t("Reminders"), undated));
@@ -475,7 +514,7 @@ impl Toki {
         let hours = (24 - h0).min(24);
         let lines = (0..=hours).map(|h| div().absolute().left_0().right_0().top(px(f32::from(h) * hour_h)).h(px(1.)).bg(line(&theme).opacity(0.6)));
         // The room between two things, where it is long enough to say.
-        let mut busy: Vec<(f32, f32)> = spans.to_vec();
+        let mut busy: Vec<(f32, f32)> = timed.iter().map(|o| taken(o, day)).collect();
         busy.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut merged: Vec<(f32, f32)> = Vec::new();
         for (a, b) in busy {
@@ -579,10 +618,19 @@ impl Toki {
         let hover = format!("main-block-{place}");
         let open = self.detail.as_ref().is_some_and(|d| d.key == key);
         let dark = theme.mode.is_dark();
-        let lit_by = lit(&hover).0.max(if open { 1. } else { 0. });
+        let lit_by = lit(&hover).max(if open { 1. } else { 0. });
         let ground = ink.opacity(if dark { 0.3 } else { 0.2 } + 0.1 * lit_by);
         let height = (tall - 3.).max(16.);
         let (one_line, roomy) = (height < 38., height >= 60. && !narrow);
+        // A quarter of an hour: its one line smaller, whole in what there is.
+        let low = height < 21.;
+        let (mine, held) = (self.carriable(&thing), self.is_carried(&key));
+        // Its start and its end are pulled where they are on this day.
+        let (starts, ends) = match &thing {
+            Owned::Event(e) => (e.from.day == day && height >= 30., e.last_day() == day),
+            Owned::Reminder(_) => (false, false),
+        };
+        let own = thing.clone();
         let (places, at, pressed, anchor, menu_key, menu_place) = (self.main.places.clone(), place.clone(), key.clone(), place.clone(), key.clone(), place.clone());
         div()
             .id(ElementId::Name(place.clone().into()))
@@ -598,6 +646,7 @@ impl Toki {
                     .size_full()
                     .rounded(px(7.))
                     .bg(theme.background)
+                    .when(held, |d| lifted(d, &theme))
                     .child(
                         h_flex()
                             .id(ElementId::Name(format!("{place}-plate").into()))
@@ -609,9 +658,15 @@ impl Toki {
                             .cursor_pointer()
                             .child(hover_layer(hover))
                             .child(canvas(move |b, _, _| { places.borrow_mut().insert(at, b); }, |_, _, _, _| ()).absolute().inset_0())
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.take_hold(&own, Hold::All, day, e);
+                            }))
                             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                                 swallow_click(window, cx);
+                                if this.let_go() {
+                                    return;
+                                }
                                 if e.click_count() == 2 {
                                     this.main_edit(pressed.clone(), anchor.clone(), cx);
                                 } else {
@@ -632,24 +687,27 @@ impl Toki {
                                     .flex_1()
                                     .min_w_0()
                                     .px(px(if narrow { 6. } else { 10. }))
-                                    .py(px(if one_line { 1. } else { 6. }))
+                                    .py(px(if low { 0. } else if one_line { 1. } else { 6. }))
+                                    .when(low, |d| d.h_full().justify_center())
                                     .gap(px(1.))
                                     .child(
                                         h_flex()
                                             .gap(px(6.))
                                             .items_center()
-                                            .when(reminder, |d| d.child(Icon::default().path(if struck { "icons/circle-check.svg" } else { "icons/circle.svg" }).with_size(px(13.)).text_color(ink)))
+                                            .when(reminder, |d| d.child(Icon::default().path(if struck { "icons/circle-check.svg" } else { "icons/circle.svg" }).with_size(px(if low { 11. } else { 13. })).text_color(ink)))
                                             // A meeting online, marked as one.
-                                            .when(online && !narrow, |d| d.child(Icon::default().path("icons/video.svg").with_size(px(14.)).text_color(ink)))
+                                            .when(online && !narrow, |d| d.child(Icon::default().path("icons/video.svg").with_size(px(if low { 12. } else { 14. })).text_color(ink)))
                                             // Narrow, as much of its name as fits, with no ellipsis
                                             // to take the little room there is.
-                                            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().when(!narrow, |d| d.text_ellipsis()).text_size(px(14.)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).when(struck, |d| d.line_through().opacity(0.55)).child(words(title)))
-                                            .when(one_line && !narrow && !when.is_empty(), |d| d.child(div().flex_shrink_0().text_size(px(12.)).text_color(theme.muted_foreground).child(words(when.clone())))),
+                                            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().when(!narrow, |d| d.text_ellipsis()).text_size(px(if low { 11.5 } else { 14. })).line_height(px(if low { 15. } else { 18. })).font_weight(FontWeight::SEMIBOLD).when(struck, |d| d.line_through().opacity(0.55)).child(words(title)))
+                                            .when(one_line && !narrow && !when.is_empty(), |d| d.child(div().flex_shrink_0().text_size(px(if low { 11. } else { 12. })).line_height(px(if low { 15. } else { 18. })).text_color(theme.muted_foreground).child(words(when.clone())))),
                                     )
                                     .when(!one_line && !when.is_empty(), |d| d.child(div().text_size(px(12.5)).line_height(px(16.)).text_color(theme.foreground.opacity(0.7)).truncate().child(words(when.clone()))))
                                     .when(roomy, |d| d.children(place_name.map(|p| h_flex().gap(px(5.)).items_center().text_size(px(12.5)).text_color(theme.muted_foreground).child(Icon::default().path("icons/map-pin.svg").with_size(px(12.))).child(div().min_w_0().truncate().child(words(p)))))),
                             ),
-                    ),
+                    )
+                    .when(mine && starts, |d| d.child(foot_end(&place, &thing, Hold::Start, day, cx)))
+                    .when(mine && ends, |d| d.child(foot_end(&place, &thing, Hold::End, day, cx))),
             )
             .into_any_element()
     }
@@ -660,14 +718,58 @@ impl Toki {
         let (calendar, _) = self.defaults.clone();
         let calendar = calendar.filter(|d| self.calendars.iter().any(|s| s.id == *d && s.writable)).or_else(|| self.calendars.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
         let from = toki_core::agenda::Moment { day, minute };
-        let draft = toki_core::edit::EventDraft { calendar, title: String::new(), all_day: false, from, to: toki_core::edit::later(from, toki_core::edit::NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, exact: None, alerts: Vec::new(), zone: toki_core::edit::EventZone::Shown };
+        let draft = toki_core::edit::EventDraft { calendar, title: String::new(), all_day: false, from, to: toki_core::edit::later(from, toki_core::edit::NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, skips: Vec::new(), alerts: Vec::new(), zone: toki_core::edit::EventZone::Shown };
         self.open_editor("main:at".into(), crate::edit::Target::NewEvent, None, crate::edit::Draft::Event(draft), cx);
     }
 }
 
+/// What is in the hand, off the page by its shadow.
+fn lifted<E: Styled>(el: E, theme: &gpui_component::Theme) -> E {
+    el.shadow(crate::widgets::float_shadow(theme))
+}
+
+/// How much of a thing's end takes hold of the end alone.
+const END: f32 = 6.;
+
+/// The end of a thing that lasts days, pulled over the days beside it.
+fn side_end(place: &str, thing: &Owned, hold: Hold, day: Day, cx: &mut Context<Toki>) -> AnyElement {
+    let thing = thing.clone();
+    div()
+        .id(ElementId::Name(format!("{place}-{hold:?}").into()))
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(END))
+        .map(|d| if hold == Hold::Start { d.left_0() } else { d.right_0() })
+        .cursor(CursorStyle::ResizeLeftRight)
+        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.take_hold(&thing, hold, day, e);
+        }))
+        .into_any_element()
+}
+
+/// The start or the end of one in the hours, pulled up or down them.
+fn foot_end(place: &str, thing: &Owned, hold: Hold, day: Day, cx: &mut Context<Toki>) -> AnyElement {
+    let thing = thing.clone();
+    div()
+        .id(ElementId::Name(format!("{place}-{hold:?}").into()))
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(px(END))
+        .map(|d| if hold == Hold::Start { d.top_0() } else { d.bottom_0() })
+        .cursor(CursorStyle::ResizeUpDown)
+        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.take_hold(&thing, hold, day, e);
+        }))
+        .into_any_element()
+}
+
 /// Each span's lane and how many lanes its cluster has: spans that meet
 /// stand side by side, each in the first lane free when it starts.
-fn lanes(spans: &[(f32, f32)]) -> Vec<(usize, usize)> {
+pub(crate) fn lanes(spans: &[(f32, f32)]) -> Vec<(usize, usize)> {
     let mut order: Vec<usize> = (0..spans.len()).collect();
     order.sort_by(|a, b| spans[*a].0.total_cmp(&spans[*b].0).then(spans[*b].1.total_cmp(&spans[*a].1)));
     let mut out = vec![(0, 1); spans.len()];
@@ -718,6 +820,23 @@ pub(crate) fn span_on(o: &Owned, day: Day) -> (f32, f32) {
             (m, m + 30.)
         }
     }
+}
+
+/// The same as the clock has it: `span_on` gives one of a few minutes the
+/// height it is drawn at.
+fn taken(o: &Owned, day: Day) -> (f32, f32) {
+    match o {
+        Owned::Event(e) => {
+            let (a, b) = e.hours_on(day);
+            (f32::from(a.unwrap_or(0)), f32::from(b.unwrap_or(1440)))
+        }
+        Owned::Reminder(_) => span_on(o, day),
+    }
+}
+
+/// When a day's events keep the person: a reminder keeps no one.
+pub(crate) fn kept(timed: &[Owned], day: Day) -> Vec<(f32, f32)> {
+    timed.iter().filter(|o| matches!(o, Owned::Event(_))).map(|o| taken(o, day)).collect()
 }
 
 /// How many minutes of a day the spans take, those that meet counted once.

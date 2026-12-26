@@ -70,7 +70,7 @@ impl Toki {
                     let hidden = spans_long.iter().zip(&lanes).filter(|((a, b), l)| *a <= c && c <= *b && **l >= used).count();
                     let n = untimed.len() + hidden;
                     let (shown, more) = if n > room { (room.saturating_sub(1).min(untimed.len()), n - room.saturating_sub(1).min(untimed.len())) } else { (untimed.len(), 0) };
-                    let chips: Vec<AnyElement> = untimed.iter().take(shown).cloned().map(|o| self.render_chip(o, *day, cx)).collect();
+                    let chips: Vec<AnyElement> = untimed.iter().take(shown).cloned().map(|o| self.render_chip(o, *day, true, cx)).collect();
                     v_flex()
                         .flex_1()
                         .min_w_0()
@@ -145,7 +145,7 @@ impl Toki {
                     .border_l_1()
                     .border_color(line(&theme))
                     .child(div().absolute().inset_0().bg(theme.primary.opacity(if today { 0.08 } else { 0. } + 0.05 * on)))
-                    .child(div().absolute().inset_0().bg(theme.foreground.opacity(0.03 * lit(&key).0)))
+                    .child(div().absolute().inset_0().bg(theme.foreground.opacity(0.03 * lit(&key))))
                     .child(hover_layer(key))
                     .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
                     .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
@@ -179,6 +179,7 @@ impl Toki {
                     .into_any_element()
             })
             .collect();
-        h_flex().flex_shrink_0().border_b_1().border_color(line(&theme)).child(div().w(px(GUTTER)).flex_shrink_0()).children(cells).into_any_element()
+        h_flex().flex_shrink_0().border_b_1().border_color(line(&theme)).child(div().w(px(GUTTER)).flex_shrink_0().pr(px(10.)).flex().items_center().justify_end().when(self.cfg.calendar.week_numbers, |d| d.child(div().text_size(px(11.5)).text_color(theme.muted_foreground).whitespace_nowrap().child(words(tf("Week {n}", &[("n", &self.week_number(days[0]))]))))))
+            .children(cells).into_any_element()
     }
 }

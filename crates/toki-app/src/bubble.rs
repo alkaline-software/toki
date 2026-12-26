@@ -7,9 +7,11 @@
 //! (`sys::Backing`), so they never part. The
 //! window is larger than the shape by the shadow's room.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::*;
+
+use crate::widgets::{Glide, SLIDE};
 
 /// The card's corners.
 pub const RADIUS: f32 = 18.;
@@ -130,49 +132,59 @@ impl Bubble {
     }
 }
 
-/// A window fading in or out as a whole: from how much showed, to how
-/// much will, over how long, from its first frame since the change.
-#[derive(Clone, Copy, Default)]
+/// A window fading in or out as a whole. One coming waits for the frame
+/// `begin` is first called in, so none of it is spent before the window has
+/// its size.
+#[derive(Clone, Copy)]
 pub struct Fade {
-    from: f32,
-    to: f32,
-    since: Option<Instant>,
-    over: Duration,
+    by: Glide,
+    waits: bool,
+}
+
+impl Default for Fade {
+    fn default() -> Self {
+        Self { by: Glide::rest(0., COME).soft(), waits: false }
+    }
 }
 
 impl Fade {
-    /// Coming in, from the frame `begin` is first called in, so none of it
-    /// is spent before the window has its size.
     pub fn coming() -> Self {
-        Self { from: 0., to: 1., since: None, over: COME }
+        Self { waits: true, ..Self::default() }
     }
 
     /// The other way from where it is now.
     pub fn turned(&self, to: f32) -> Self {
-        Self { from: self.now(), to, since: Some(Instant::now()), over: if to > 0. { COME } else { GO } }
+        Self { by: Glide::going(self.now(), to, if to > 0. { COME } else { GO }).soft(), waits: false }
     }
 
     pub fn begin(&mut self) {
-        self.since.get_or_insert_with(Instant::now);
+        if std::mem::take(&mut self.waits) {
+            self.by.head(1.);
+        }
     }
 
     pub fn now(&self) -> f32 {
-        let Some(at) = self.since else { return self.from };
-        let t = (at.elapsed().as_secs_f32() / self.over.as_secs_f32().max(0.001)).min(1.);
-        self.from + (self.to - self.from) * (1. - (1. - t).powi(3))
+        self.by.now()
     }
 
     pub fn done(&self) -> bool {
-        self.since.is_some_and(|at| at.elapsed() >= self.over)
+        !self.waits && self.by.done()
     }
 }
 
 /// A length that goes to its new value over a moment.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Grow {
+    by: Glide,
+    /// Where it set off from.
     from: f32,
     pub to: f32,
-    at: Option<Instant>,
+}
+
+impl Default for Grow {
+    fn default() -> Self {
+        Self { by: Glide::rest(0., SLIDE), from: 0., to: 0. }
+    }
 }
 
 impl Grow {
@@ -182,16 +194,16 @@ impl Grow {
         if (to - self.to).abs() < 0.5 {
             return;
         }
-        *self = if moving { Self { from: self.now(), to, at: Some(Instant::now()) } } else { Self { from: to, to, at: None } };
+        let from = if moving { self.now() } else { to };
+        *self = Self { by: if moving { Glide::going(from, to, SLIDE) } else { Glide::rest(to, SLIDE) }, from, to };
     }
 
     pub fn now(&self) -> f32 {
-        let t = self.at.map_or(1., |at| (at.elapsed().as_secs_f32() / crate::widgets::SLIDE.as_secs_f32()).min(1.));
-        self.from + (self.to - self.from) * ease_out_quint()(t)
+        self.by.now()
     }
 
     pub fn moving(&self) -> bool {
-        self.at.is_some_and(|at| at.elapsed() < crate::widgets::SLIDE)
+        !self.by.done()
     }
 
     /// The most it is on its way.

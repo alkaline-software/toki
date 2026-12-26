@@ -74,8 +74,9 @@ pub(crate) fn chrome(window: &Window, top: Pixels, close: impl Fn(&mut Window, &
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(theme.muted.opacity(0.6))
-            .hover(|s| s.bg(theme.muted))
+            .relative()
+            .bg(crate::widgets::mix(theme.muted.opacity(0.6), theme.muted, crate::widgets::lit(&format!("csd-{}", b.id()))))
+            .child(crate::widgets::hover_layer(format!("csd-{}", b.id())))
             .text_color(theme.foreground)
             // The strip under it moves the window at a press: this press
             // is the button's.

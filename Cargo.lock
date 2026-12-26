@@ -824,6 +824,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chrono"
+version = "0.4.45"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+dependencies = [
+ "iana-time-zone",
+ "js-sys",
+ "num-traits",
+ "wasm-bindgen",
+ "windows-link 0.2.1",
+]
+
+[[package]]
 name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1507,6 +1520,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "file-browser"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "chrono",
+ "futures",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "icons",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "usvg 0.46.0",
 ]
 
 [[package]]
@@ -2735,6 +2768,41 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
+]
+
+[[package]]
+name = "iana-time-zone"
+version = "0.1.65"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
+dependencies = [
+ "android_system_properties",
+ "core-foundation-sys",
+ "iana-time-zone-haiku",
+ "js-sys",
+ "log",
+ "wasm-bindgen",
+ "windows-core 0.62.2",
+]
+
+[[package]]
+name = "iana-time-zone-haiku"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "icons"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "usvg 0.46.0",
 ]
 
 [[package]]
@@ -6198,12 +6266,15 @@ dependencies = [
  "anyhow",
  "block2 0.6.2",
  "core-text",
+ "file-browser",
  "futures",
  "gpui",
  "gpui-base",
  "gpui-component",
  "gpui-component-assets",
  "gpui_platform",
+ "icons",
+ "image",
  "libc",
  "memmap2",
  "objc2 0.6.4",
@@ -6230,7 +6301,6 @@ dependencies = [
 name = "toki-core"
 version = "2.0.0"
 dependencies = [
- "anyhow",
  "dirs 5.0.1",
  "icu_calendar",
  "image",
@@ -8419,7 +8489,3 @@ dependencies = [
  "syn 3.0.6",
  "winnow 1.0.4",
 ]
-
-[[patch.unused]]
-name = "block"
-version = "0.1.6"

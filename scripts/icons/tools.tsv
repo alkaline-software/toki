@@ -1,0 +1,21 @@
+icon	kubai	drawn	without
+weather/bolt	cloud-lightning	outline	cloud
+weather/cloud	cloud	outline	
+weather/cloud-top	cloud-rain	outline	r0 r1 r2
+weather/drizzle	cloud-drizzle	outline	cloud
+weather/fog	cloud-fog	outline	
+weather/moon	moon	outline	
+weather/partly-cloud	cloud-sun	outline	core rays
+weather/partly-moon	cloud-moon	outline	cloud
+weather/partly-sun	cloud-sun	outline	cloud
+weather/pour	cloud-rain-heavy	outline	cloud
+weather/rain	cloud-rain	outline	cloud
+weather/sleet	cloud-sleet	outline	cloud
+weather/snow	cloud-snow	outline	cloud
+weather/sun	sun	outline	
+weather/sunrise	sunrise	outline	
+weather/sunset	sunset	outline	
+weather/temperature	thermometer	outline	
+weather/umbrella	umbrella	outline	
+weather/uv-index	sun-medium	outline	
+weather/wind	wind	outline	

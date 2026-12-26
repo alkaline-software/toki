@@ -25,6 +25,8 @@ pub struct AppConfig {
     /// The calendar under an item in the menu bar, beside the main window.
     /// Off, Toki is the main window and its Dock icon.
     pub menu_bar: bool,
+    /// What asks for a file: `builtin`, the studio's panel, or `system`.
+    pub file_browser: String,
     /// The name and the picture Toki kept before the studio kept the
     /// person once for every app (`you.rs`): handed there at launch and
     /// emptied (`avatar.rs`, `adopt_you`).
@@ -61,6 +63,8 @@ impl Default for FontConfig {
 pub struct CalendarConfig {
     /// `system`, `sunday` or `monday`.
     pub week_start: String,
+    /// Each week's number before it, in the month and the week.
+    pub week_numbers: bool,
     /// The lunar dates, solar terms and festivals. Until the person says,
     /// they are there for one who reads Chinese.
     pub lunar: Option<bool>,
@@ -89,7 +93,7 @@ pub struct CalendarConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
-        Self { appearance: "system".into(), accent: "peach".into(), language: "system".into(), check_updates: true, glass: GLASS, menu_bar: true, user_name: String::new(), avatar: String::new() }
+        Self { appearance: "system".into(), accent: "peach".into(), language: "system".into(), check_updates: true, glass: GLASS, menu_bar: true, file_browser: "builtin".into(), user_name: String::new(), avatar: String::new() }
     }
 }
 
@@ -115,7 +119,7 @@ impl Config {
     }
 
     fn on_disk() -> Config {
-        paths::read_json(&paths::config_file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        paths::read_as(&paths::config_file())
     }
 
     /// Change the file on disk. It starts from the file, not from `load`,

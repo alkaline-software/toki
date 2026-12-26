@@ -5,7 +5,6 @@
 //! card with one calendar for them all; an event already there is shown
 //! where it is; and an address opens the card a calendar is followed from.
 
-use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -15,7 +14,7 @@ use gpui::*;
 use gpui_component::{h_flex, v_flex, Icon, Sizable as _, Theme};
 
 use toki_core::agenda::{Moment, Source};
-use toki_core::edit::{EventDraft, EventZone, Exact};
+use toki_core::edit::{EventDraft, EventZone};
 use toki_core::ics::{self, Clock, Incoming, When};
 
 use crate::detail::Detail;
@@ -23,7 +22,7 @@ use crate::edit::{Draft, Target};
 use crate::fonts::words;
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
-use crate::sys::{day_text, time_text, Shape};
+use crate::sys::{day_text, time_text, when_seconds, Shape};
 use crate::toki::Toki;
 use crate::widgets::{anchor, choice_pill, hover_layer, lit, swallow_click, Anchors, Press};
 
@@ -70,16 +69,6 @@ fn path_of(url: &str) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// A time in the file, in seconds since 1970.
-fn seconds(w: &When) -> f64 {
-    match &w.clock {
-        _ if w.whole_day => crate::sys::begins(w.at.day),
-        Clock::Utc => crate::sys::seconds_in(w.at, "UTC"),
-        Clock::Zone(z) if crate::sys::zone_known(z) => crate::sys::seconds_in(w.at, z),
-        _ => crate::sys::at(w.at),
-    }
-}
-
 /// An event of a file as the editor has one: its hours on the clocks of its
 /// own zone, or on the person's where the file has them for the world.
 pub(crate) fn draft_of(e: &Incoming, calendar: String) -> EventDraft {
@@ -93,20 +82,12 @@ pub(crate) fn draft_of(e: &Incoming, calendar: String) -> EventDraft {
             _ => EventZone::Shown,
         };
         let on = |w: &When| match &zone {
-            EventZone::In(z) => crate::sys::moment_in(seconds(w), z),
+            EventZone::In(z) => crate::sys::moment_in(when_seconds(w), z),
             EventZone::Floating => w.at,
-            EventZone::Shown => crate::sys::moment(seconds(w)),
+            EventZone::Shown => crate::sys::moment(when_seconds(w)),
         };
         (on(&e.from), on(&e.to), zone)
     };
-    let exact = e.rule.clone().filter(|r| !r.is_plain() || !e.skips.is_empty()).map(|rule| Exact {
-        until: match &rule.end {
-            Some(ics::End::Until(w)) => Some(if w.whole_day { crate::sys::begins(w.at.day.plus(1)) - 1. } else { seconds(w) }),
-            _ => None,
-        },
-        rule,
-        skips: e.skips.iter().map(seconds).collect(),
-    });
     EventDraft {
         calendar,
         title: e.title.clone(),
@@ -116,8 +97,8 @@ pub(crate) fn draft_of(e: &Incoming, calendar: String) -> EventDraft {
         location: e.location.clone(),
         notes: e.notes.clone(),
         url: e.url.clone(),
-        repeat: e.rule.as_ref().map(|r| (r.every, r.interval)),
-        exact,
+        repeat: e.rule.clone(),
+        skips: e.skips.iter().map(when_seconds).collect(),
         alerts: e.alerts.iter().copied().take(toki_core::edit::MOST_ALERTS).collect(),
         zone,
     }
@@ -141,7 +122,7 @@ fn time_of(e: &Incoming) -> String {
     if e.from.whole_day {
         return if e.to.at.day == e.from.at.day { day(e.from.at) } else { format!("{} – {}", day(e.from.at), day(e.to.at)) };
     }
-    let (from, to) = (crate::sys::moment(seconds(&e.from)), crate::sys::moment(seconds(&e.to)));
+    let (from, to) = (crate::sys::moment(when_seconds(&e.from)), crate::sys::moment(when_seconds(&e.to)));
     if from == to {
         format!("{} {}", day(from), time_text(from.minute))
     } else if from.day == to.day {
@@ -192,8 +173,7 @@ impl Toki {
     }
 
     fn arrival_said(&mut self, words: String, cx: &mut Context<Self>) {
-        self.notice_quiet = false;
-        self.notice = Some((words.into(), Cell::default()));
+        self.say(words);
         cx.notify();
     }
 
@@ -220,7 +200,7 @@ impl Toki {
                 match <[Incoming; 1]>::try_from(events) {
                     Ok([one]) => self.arrive_one(one, calendar, cx),
                     Err(many) => {
-                        let day = crate::sys::moment(seconds(&many[0].from)).day;
+                        let day = crate::sys::moment(when_seconds(&many[0].from)).day;
                         self.main_choose(day, cx);
                         self.arriving = Some(Seed { events: many, calendar });
                         self.open_arrival(cx);
@@ -231,14 +211,14 @@ impl Toki {
     }
 
     /// The calendar something new goes in.
-    fn calendar_for_new(&self) -> Option<String> {
+    pub(crate) fn calendar_for_new(&self) -> Option<String> {
         let writable = |id: &String| self.calendars.iter().any(|s| s.id == *id && s.writable);
         self.main.calendar.clone().filter(writable).or_else(|| self.defaults.0.clone().filter(writable)).or_else(|| self.calendars.iter().find(|s| s.writable).map(|s| s.id.clone()))
     }
 
     /// One event: on its day, in the editor; or where it is, already there.
     fn arrive_one(&mut self, e: Incoming, calendar: String, cx: &mut Context<Self>) {
-        let start = seconds(&e.from);
+        let start = when_seconds(&e.from);
         let title = e.title.trim().to_string();
         let draft = draft_of(&e, calendar);
         let day = crate::sys::moment(start).day;
@@ -290,7 +270,7 @@ pub(crate) struct Arrival {
     calendar: String,
     menus: Menus,
     anchors: Anchors,
-    scroll: ScrollHandle,
+    pub(crate) scroll: ScrollHandle,
     done: bool,
 }
 
@@ -327,7 +307,7 @@ impl Detail {
             .rounded(px(7.))
             .border_1()
             .border_color(ink.opacity(0.16))
-            .bg(ink.opacity(0.06 * lit(KEY).0))
+            .bg(ink.opacity(0.06 * lit(KEY)))
             .text_size(px(12.5))
             .cursor_pointer()
             .child(anchor(&a.anchors, KEY))
@@ -429,7 +409,7 @@ mod tests {
         let all = apart(ics::read(text));
         assert_eq!(all.len(), 2);
         let d = draft_of(&all[0], "c".into());
-        assert_eq!(d.exact.as_ref().map(|x| x.skips.len()), Some(1));
+        assert_eq!(d.skips.len(), 1);
         assert!(draft_of(&all[1], "c".into()).repeat.is_none());
         // An hour long, whatever zone this machine is in.
         assert_eq!(toki_core::edit::minutes_between(d.from, d.to), 60);

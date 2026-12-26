@@ -1,6 +1,7 @@
 //! The calendar's arithmetic where a year is easiest to get wrong: at its
 //! turn, on a leap day, at a month's end.
 
+use toki_core::ics::Rule;
 use toki_core::agenda::{Due, Every};
 use toki_core::day::{grid, month_from, Day};
 
@@ -61,10 +62,10 @@ fn december_drawn_with_january_of_the_next_year() {
 #[test]
 fn a_repeating_reminder_next_time_keeps_its_year() {
     let due = |y, m, d| Due { year: y, month: m, day: d, time: Some((9, 0)) };
-    assert_eq!(due(2026, 12, 24).next(Every::Year, 1), due(2027, 12, 24));
-    assert_eq!(due(2026, 12, 28).next(Every::Week, 1), due(2027, 1, 4));
-    assert_eq!(due(2026, 12, 31).next(Every::Month, 1), due(2027, 1, 31));
-    assert_eq!(due(2027, 1, 31).next(Every::Month, 1), due(2027, 2, 28));
-    assert_eq!(due(2028, 2, 29).next(Every::Year, 1), due(2029, 2, 28));
-    assert_eq!(due(2026, 12, 31).next(Every::Day, 1), due(2027, 1, 1));
+    assert_eq!(due(2026, 12, 24).next(&Rule::plain(Every::Year, 1)), Some(due(2027, 12, 24)));
+    assert_eq!(due(2026, 12, 28).next(&Rule::plain(Every::Week, 1)), Some(due(2027, 1, 4)));
+    assert_eq!(due(2026, 12, 31).next(&Rule::plain(Every::Month, 1)), Some(due(2027, 1, 31)));
+    assert_eq!(due(2027, 1, 31).next(&Rule::plain(Every::Month, 1)), Some(due(2027, 2, 28)));
+    assert_eq!(due(2028, 2, 29).next(&Rule::plain(Every::Year, 1)), Some(due(2029, 2, 28)));
+    assert_eq!(due(2026, 12, 31).next(&Rule::plain(Every::Day, 1)), Some(due(2027, 1, 1)));
 }

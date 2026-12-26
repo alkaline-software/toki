@@ -7,7 +7,6 @@ license.workspace = true
 # Everything without a window: no UI dependency, so it is tested on every
 # system without a display and a script can drive it from a terminal.
 [dependencies]
-anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 dirs.workspace = true

@@ -41,11 +41,12 @@ use crate::bubble::{Bubble, Fade, Side, ARROW_H, ARROW_W, GO, RADIUS, SHADE};
 use crate::fonts::{words, Words};
 use crate::i18n::{t, tf};
 use crate::settings::passing_lifted;
+use crate::sight::Rows;
 use crate::sys::store::Kind;
 use crate::sys::{day_text, time_text, Backing, Laid, Shape};
 use crate::toki::{color, event_key, row_key, Escape, OpenSettings, Toki};
 use crate::ui_state::UiState;
-use crate::widgets::{edge_fade, hover_layer, lit, mix, next_frame, small_pill, swallow_click, tip, Press, PAGE_IN, SLIDE};
+use crate::widgets::{Lights as _, edge_fade, hover_layer, lit, lively, mix, turned, next_frame, small_pill, swallow_click, tip, Press, PAGE_IN, SLIDE};
 
 actions!(toki_card, [TogglePin, Today, MonthBefore, MonthAfter, DayBefore, DayAfter, WeekBefore, WeekAfter, CalendarTab, RemindersTab, UndoTick, RedoTick, NewThing]);
 
@@ -186,9 +187,6 @@ impl Toki {
             return;
         }
         crate::sys::heal_menu_bar();
-        // A new window: nothing in it is under the pointer yet.
-        crate::widgets::forget_hovers("card-");
-        crate::widgets::forget_hovers("pill-allow");
         let Some((display, bounds, at, arrow_x)) = Self::place(cx) else { return };
         (self.card_at, self.arrow_x) = (at, arrow_x);
         self.room = f32::from(bounds.size.height) - ARROW_H - SHADE;
@@ -390,7 +388,7 @@ impl Toki {
         self.pinned = !self.pinned;
         let mut ui = UiState::load();
         ui.pinned = self.pinned;
-        ui.save();
+        self.kept(ui.save());
         cx.notify();
     }
 
@@ -470,8 +468,8 @@ impl<K: PartialEq> Comes<K> {
     /// How far up it stands, and whether it moves.
     pub fn now(&self) -> (f32, bool) {
         let Some(at) = self.at else { return (1., false) };
-        let k = (at.elapsed().as_secs_f32() / LIST_IN.as_secs_f32()).min(1.);
-        (self.from + (1. - self.from) * ease_out_quint()(k), k < 1.)
+        let (k, moving) = crate::widgets::run(at, LIST_IN);
+        (self.from + (1. - self.from) * k, moving)
     }
 
     /// The day the list is to show.
@@ -484,8 +482,7 @@ impl<K: PartialEq> Comes<K> {
 }
 
 fn run(at: Option<Instant>, over: Duration) -> (f32, bool) {
-    let t = at.map_or(1., |at| at.elapsed().as_secs_f32() / over.as_secs_f32());
-    if t >= 1. { (1., false) } else { (ease_out_quint()(t), true) }
+    at.map_or((1., false), |at| crate::widgets::run(at, over))
 }
 
 /// How often a group's reminders repeat.
@@ -509,6 +506,9 @@ pub(crate) fn group_name(group: Group) -> String {
 /// What is measured of what the card holds (`Toki::measured`).
 const DAY_LIST: &str = "day-list";
 const REMINDER_LIST: &str = "reminder-list";
+/// About how tall a row is, and a group's name, before they are drawn.
+const ROW_GUESS: f32 = 48.;
+const GROUP_GUESS: f32 = 29.;
 
 impl Toki {
     /// The card's height from what it holds, as last measured: the window
@@ -542,7 +542,9 @@ impl Toki {
     }
 
     fn render_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        crate::widgets::drawing(window, cx);
         self.scrollers.begin();
+        self.menus.name(&["card"], &self.scrollers);
         let theme = cx.theme().clone();
         // Its tooltips stay on the card, out of the clear room round it.
         gpui_base::keep_tooltips_in(window, px(SHADE + 4.));
@@ -607,6 +609,16 @@ impl Toki {
             .on_action(cx.listener(|this, _: &WeekAfter, _, cx| this.on_calendar(|this, cx| this.step_day(7, cx), cx)))
             .on_action(cx.listener(|this, _: &CalendarTab, _, cx| this.show_tab("calendar", cx)))
             .on_action(cx.listener(|this, _: &RemindersTab, _, cx| this.show_tab("reminders", cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::Duplicate, _, cx| this.duplicate(None, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::EditOpen, _, cx| this.edit_open(cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::DeleteOpen, _, cx| this.delete_open(cx)))
+            .on_action(cx.listener(|this, _: &gpui_component::input::Copy, _, cx| {
+                this.copy_thing(None, cx);
+            }))
+            .on_action(cx.listener(|this, _: &gpui_component::input::Paste, _, cx| {
+                let day = this.chosen;
+                this.paste_on(day, cx)
+            }))
             .on_action(cx.listener(|this, _: &UndoTick, _, cx| this.undo(cx)))
             .on_action(cx.listener(|this, _: &RedoTick, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &Escape, _, cx| {
@@ -633,27 +645,14 @@ impl Toki {
             .child(shape)
             .child(card)
             .children(menu)
-            // The scroll router, a raw listener in the capture phase,
-            // registered at paint, before any scroller hears the wheel.
             .child(
                 canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
-                        window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                        window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
                                 // The row goes from under its details' arrow.
                                 let _ = router.update(cx, |s, cx| s.close_detail(cx));
-                                match router.update(cx, |s, _| s.scrollers.route(e)) {
-                                    Ok(crate::scroll::Route::Stop) => {
-                                        cx.stop_propagation();
-                                        let _ = router.update(cx, |_, cx| cx.notify());
-                                    }
-                                    Ok(crate::scroll::Route::Give(wheel)) => {
-                                        cx.stop_propagation();
-                                        wheel(e, window, cx);
-                                    }
-                                    _ => {}
-                                }
                             }
                         });
                     },
@@ -661,6 +660,8 @@ impl Toki {
                 .absolute()
                 .size_0(),
             )
+            // The scroll router, before any scroller hears the wheel.
+            .child(crate::scroll::router(&self.scrollers, cx.entity_id()))
             .into_any_element()
     }
 
@@ -680,8 +681,9 @@ impl Toki {
             // The pointer's wash and the chosen one's are one ground, so
             // the press that chooses it takes the one into the other.
             let hover = format!("card-tab-{key}");
-            let wash = if theme.mode.is_dark() { 0.2 } else { 0.14 } * at + 0.06 * lit(&hover).0 * (1. - at);
+            let wash = if theme.mode.is_dark() { 0.2 } else { 0.14 } * at + 0.06 * lit(&hover) * (1. - at);
             let color = mix(ink.opacity(0.78), accent, at);
+            let icon = turned(&hover, icon, on);
             div()
                 .id(key)
                 .relative()
@@ -722,8 +724,7 @@ impl Toki {
                 .cursor_pointer()
                 .rounded(px(TAB_R))
                 .map(|d| if left { d.rounded_tl(round) } else { d.rounded_tr(round) })
-                .bg(ink.opacity(0.07 * lit(&key).0))
-                .child(hover_layer(key))
+                .lights(key, ink.opacity(0.07))
         };
         let calendar = tab("calendar", "icons/calendar.svg", t("Calendar"), cx);
         let reminders = tab("reminders", "icons/circle-check.svg", t("Reminders"), cx);
@@ -734,18 +735,15 @@ impl Toki {
                 this.close(cx);
                 this.open_main(cx);
             }))
-            .child(Icon::default().path("icons/app-window.svg").with_size(px(16.)).text_color(theme.muted_foreground));
+            .child(Icon::default().path(lively("card-open-main", "icons/app-window.svg")).with_size(px(16.)).text_color(theme.muted_foreground));
         let held = self.motion.amount("card-pinned", pinned, cx).unwrap_or(if pinned { 1. } else { 0. });
-        let pin_icon = |path: &'static str, color: Hsla, amount: f32| div().absolute().inset_0().flex().items_center().justify_center().opacity(amount).child(Icon::default().path(path).with_size(px(15.)).text_color(color));
         let pin = end("pin", false)
             .managed_tooltip(move |window, cx| tip(if pinned { t("Auto-Hide Window (⌘⇧P)") } else { t("Pin the Window (⌘⇧P)") }, window, cx))
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 this.toggle_pin(cx);
             }))
-            // The one icon fades into the other.
-            .when(held < 1., |d| d.child(pin_icon("icons/pin.svg", theme.muted_foreground, 1. - held)))
-            .when(held > 0., |d| d.child(pin_icon("icons/pin-filled.svg", accent, held)))
+            .child(Icon::default().path(turned("card-pin", "icons/pin.svg", pinned)).with_size(px(15.)).text_color(mix(theme.muted_foreground, accent, held)))
             .when(held > 0. && held < 1., |d| d.child(next_frame()));
         // The line is a box of its own: a border on one side of a box with no
         // ground left a trace of itself along the other.
@@ -770,7 +768,7 @@ impl Toki {
 
     fn render_month(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let wash = |key: &str| theme.foreground.opacity(0.07 * lit(key).0);
+        let wash = |key: &str| theme.foreground.opacity(0.07 * lit(key));
         let arrow = |id: &'static str, icon: &'static str, by: i32, label: &'static str, cx: &mut Context<Self>| {
             let hover = format!("card-{id}");
             div()
@@ -853,7 +851,7 @@ impl Toki {
             let pale = if inside || today { 1. } else { 0.36 };
             let quiet = if today { theme.primary_foreground.opacity(0.85) } else { theme.muted_foreground };
             let hover = format!("card-day-{i}");
-            let ground = if day != self.chosen && !today { lit(&hover).0 } else { 0. };
+            let ground = if day != self.chosen && !today { lit(&hover) } else { 0. };
             div()
                 .id(("day", i))
                 .relative()
@@ -897,7 +895,9 @@ impl Toki {
         for (i, s) in squares.enumerate() {
             rows[i / 7].push(s.into_any_element());
         }
-        let grid = v_flex().children(rows.into_iter().map(|r| h_flex().children(r)));
+        // Each week's number in the room at the card's left, where shown.
+        let numbers: Vec<Option<u8>> = self.squares.chunks(7).map(|w| self.cfg.calendar.week_numbers.then(|| self.week_number(w[0].day))).collect();
+        let grid = v_flex().children(rows.into_iter().zip(numbers).map(|(r, n)| h_flex().relative().children(n.map(|n| div().absolute().left(px(-PAD + 1.)).w(px(PAD + 2.)).h_full().flex().items_center().justify_center().text_size(px(8.5)).text_color(theme.muted_foreground.opacity(0.8)).child(n.to_string()))).children(r)));
         // The month turns at the wheel, and owns a gesture begun over it as
         // any scroller does (`scroll.rs`).
         let (place, entity) = (self.month_bounds.clone(), cx.entity().downgrade());
@@ -994,24 +994,20 @@ impl Toki {
             })
             .collect();
         self.set_when_width(whens.iter().flatten(), window);
-        let mut seen = self.seen_of(&self.day_scroll, 0.);
-        let rows: Vec<AnyElement> = items
-            .into_iter()
-            .zip(whens)
-            .map(|((item, at, ticked), when)| {
-                let key = match &item {
-                    Owned::Event(e) => event_key(e),
-                    Owned::Reminder(r) => row_key(r),
-                };
-                if let Some(away) = seen.passes(&format!("row-{key}"), at.is_some(), &self.heights) {
-                    return away;
-                }
-                match item {
+        let mut rows = Rows::new(&self.day_scroll, 0., 0., ROW_GUESS);
+        for ((item, at, ticked), when) in items.into_iter().zip(whens) {
+            let key = match &item {
+                Owned::Event(e) => event_key(e),
+                Owned::Reminder(r) => row_key(r),
+            };
+            if !rows.passes(self.row_h(&key), at.is_some()) {
+                rows.row(match item {
                     Owned::Event(e) => self.render_event(&e, when, at, cx),
                     Owned::Reminder(r) => self.render_reminder(&r, when, ticked, at, cx),
-                }
-            })
-            .collect();
+                });
+            }
+        }
+        let rows = rows.done();
         let asks = self.render_asks(&[(Kind::Events, self.events_access == Access::Unasked || self.events_access == Access::Refused && self.asks()), (Kind::Reminders, self.reminders_access == Access::Unasked)], cx);
         let none = (empty && asks.is_none()).then(|| nothing(t("No events"), &theme));
         self.scrollers.name(&self.day_scroll);
@@ -1056,7 +1052,8 @@ impl Toki {
             .into_iter()
             .filter(|(reminder, ..)| self.writable(*reminder))
             .map(|(reminder, key, icon, label)| {
-                let lit = lit(key).0;
+                let lit = lit(key);
+                let icon = lively(key, icon);
                 h_flex()
                     .id(key)
                     .relative()
@@ -1153,7 +1150,6 @@ impl Toki {
         let found: Vec<(Group, Vec<Reminder>)> = groups(&all, self.today).into_iter().map(|(g, l)| (g, l.into_iter().cloned().collect())).collect();
         let this_year = self.today.year;
         let short = |d: toki_core::day::Day| day_text(if d.year == this_year { Shape::Short } else { Shape::ShortYear }, d);
-        let mut rows: Vec<AnyElement> = Vec::new();
         let empty = found.is_empty();
         let when = |r: &Reminder| {
             let mut when = match r.span() {
@@ -1165,31 +1161,35 @@ impl Toki {
             when
         };
         self.set_when_width(all.iter().flat_map(when).collect::<Vec<_>>().iter(), window);
-        let mut seen = self.seen_of(&self.list_scroll, 4.);
+        let mut rows = Rows::new(&self.list_scroll, 4., 0., ROW_GUESS);
         for (group, list) in found {
             // A group's name goes with its last row and comes with its first.
             let mut name_at: Option<f32> = Some(0.);
-            let mut drawn: Vec<AnyElement> = Vec::new();
-            seen.passes(&format!("group-{group:?}"), true, &self.heights);
-            for r in list {
-                let key = row_key(&r);
+            let mut moving: Vec<(Option<f32>, bool)> = Vec::with_capacity(list.len());
+            for r in &list {
+                let key = row_key(r);
                 let (at, ticked) = match self.left.get(&key) {
                     Some(l) => (Some(1. - run(Some(l.at), crate::widgets::FOLD_ANIM).0), l.ticked),
                     None => (self.came_in.get(&key).map(|at| run(Some(*at), crate::widgets::FOLD_ANIM)).filter(|(_, moving)| *moving).map(|(t, _)| t), false),
                 };
+                moving.push((at, ticked));
                 name_at = match (name_at, at) {
                     (Some(a), Some(b)) => Some(a.max(b)),
                     _ => None,
                 };
-                drawn.push(match seen.passes(&format!("row-{key}"), at.is_some(), &self.heights) {
-                    Some(away) => away,
-                    None => self.render_reminder(&r, when(&r), ticked, at, cx),
-                });
             }
             let name = div().pt(px(10.)).pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(if group == Group::Overdue { theme.danger } else { theme.muted_foreground }).child(words(group_name(group)));
-            rows.push(self.folding(&format!("group-{group:?}"), name_at, name, cx));
-            rows.extend(drawn);
+            let key = format!("group-{group:?}");
+            if !rows.passes(self.heights.borrow().get(&key).copied().or(Some(GROUP_GUESS)), name_at.is_some()) {
+                rows.row(self.folding(&key, name_at, name, cx));
+            }
+            for (r, (at, ticked)) in list.into_iter().zip(moving) {
+                if !rows.passes(self.row_h(&row_key(&r)), at.is_some()) {
+                    rows.row(self.render_reminder(&r, when(&r), ticked, at, cx));
+                }
+            }
         }
+        let rows = rows.done();
         let asks = self.render_asks(&[(Kind::Reminders, self.reminders_access == Access::Unasked || self.reminders_access == Access::Refused && self.asks())], cx);
         // In the middle of the card, which is taller than these words need.
         let none = (empty && asks.is_none()).then(|| div().absolute().inset_0().flex().items_center().justify_center().child(nothing(t("No reminders"), &theme)));
@@ -1262,11 +1262,9 @@ impl Toki {
         self.heights.borrow_mut().retain(|k, _| !k.starts_with("row-"));
     }
 
-    /// What of a list its room shows, its first row this far down.
-    fn seen_of(&self, list: &ScrollHandle, top: f32) -> Seen {
-        let room = f32::from(list.bounds().size.height);
-        let from = -f32::from(list.offset().y);
-        Seen { at: top, from: from - AROUND, to: if room > 0. { from + room.max(MOST_H) + AROUND } else { f32::MAX } }
+    /// How tall a row was when it was last drawn.
+    fn row_h(&self, key: &str) -> Option<f32> {
+        self.heights.borrow().get(&format!("row-{key}")).copied()
     }
 
     /// A row: when, and at its right a plate in its calendar's color with
@@ -1279,7 +1277,7 @@ impl Toki {
         // Lit under the pointer and while its details are open, and each
         // comes and goes over a moment.
         let shown = self.motion.amount(&format!("open-{key}"), open, cx).unwrap_or(if open { 1. } else { 0. });
-        let ground = mix(ink.opacity(if theme.mode.is_dark() { 0.2 } else { 0.13 }), ink.opacity(if theme.mode.is_dark() { 0.27 } else { 0.19 }), lit(&hover).0.max(shown));
+        let ground = mix(ink.opacity(if theme.mode.is_dark() { 0.2 } else { 0.13 }), ink.opacity(if theme.mode.is_dark() { 0.27 } else { 0.19 }), lit(&hover).max(shown));
         let opening = shown > 0. && shown < 1.;
         let pale = if struck { 0.5 } else { 1. };
         // A meeting's notes are its invitation's words: Join stands in
@@ -1362,7 +1360,7 @@ impl Toki {
         let filling = self.motion.amount(&format!("tick-{}", r.id), done, cx).unwrap_or(if done { 1. } else { 0. });
         let id = r.id.clone();
         let hover = format!("card-tick-{key}");
-        let ring = lit(&hover).0;
+        let ring = lit(&hover);
         let mark = div()
             .id(ElementId::Name(format!("tick-{key}").into()))
             .relative()
@@ -1436,30 +1434,6 @@ impl Toki {
             });
         }
         groups(&self.reminders, self.today).into_iter().flat_map(|(_, l)| l).nth(n).map(row_key)
-    }
-}
-
-/// How far past a list's room its rows are still drawn: a flick shows none
-/// coming.
-const AROUND: f32 = 400.;
-
-/// The part of a list that shows, as its rows are gone through from the
-/// top. A row away from it that was drawn before is a box of its height, so
-/// a list of hundreds costs what its room holds.
-struct Seen {
-    at: f32,
-    from: f32,
-    to: f32,
-}
-
-impl Seen {
-    /// The box for a row out of sight; none for one to be drawn, in sight,
-    /// moving, or never drawn yet.
-    fn passes(&mut self, name: &str, moving: bool, heights: &std::cell::RefCell<std::collections::HashMap<String, f32>>) -> Option<AnyElement> {
-        let h = heights.borrow().get(name).copied()?;
-        let top = self.at;
-        self.at += h;
-        (!moving && (self.at < self.from || top > self.to)).then(|| div().h(px(h)).flex_shrink_0().into_any_element())
     }
 }
 

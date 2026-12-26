@@ -81,12 +81,11 @@ impl Toki {
         disc.bg(theme.primary).flex().items_center().justify_center().text_size(px(size * 0.46)).font_weight(FontWeight::SEMIBOLD).text_color(theme.primary_foreground).child(initial)
     }
 
-    /// Ask the system's panel for a picture, and keep it.
+    /// Ask for a picture in the file browser, and keep it.
     pub(crate) fn pick_avatar(&mut self, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("Choose").into()) });
+        let chosen = crate::browser::picture(cx);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let Some(from) = paths.into_iter().next() else { return };
+            let Some(from) = chosen.await else { return };
             let _ = this.update(cx, |this, cx| this.use_avatar(Some(from), cx));
         })
         .detach();
@@ -95,7 +94,10 @@ impl Toki {
     /// That file kept as the person's picture, or none: cut off the main
     /// thread; a file that is no picture says so in General.
     pub(crate) fn use_avatar(&mut self, from: Option<PathBuf>, cx: &mut Context<Self>) {
-        let made = cx.background_spawn(async move { toki_core::you::set_picture(from.as_deref()) });
+        let made = cx.background_spawn(async move {
+            let made = from.as_deref().map(crate::browser::readable).transpose()?;
+            toki_core::you::set_picture(made.as_ref().map(|m| m.0.as_path()))
+        });
         cx.spawn(async move |this, cx| {
             let made = made.await;
             let _ = this.update(cx, |this, cx| {
@@ -132,7 +134,7 @@ impl Toki {
             if let InputEvent::Change = ev {
                 let name = input.read(cx).value().trim().to_string();
                 if name != this.you.name {
-                    let _ = toki_core::you::set_name(&name);
+                    this.kept(toki_core::you::set_name(&name).map_err(std::io::Error::other));
                     this.you.name = name;
                     cx.notify();
                 }

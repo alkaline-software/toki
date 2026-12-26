@@ -301,6 +301,147 @@ fn incoming(lines: &[Line<'_>], triggers: &[Line<'_>]) -> Option<Incoming> {
     })
 }
 
+/// A zone's clocks through a year, for the files that carry them: what it is
+/// ahead of UTC in minutes, and each change of its clocks that year.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Zone {
+    pub name: String,
+    pub offset: i32,
+    pub turns: Vec<Turn>,
+}
+
+/// One change of a zone's clocks: the hour it comes at, on the clocks before
+/// it, and what they are ahead of UTC before and after.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub at: Moment,
+    pub before: i32,
+    pub after: i32,
+}
+
+/// The events as a calendar file, `name` its calendar's where it is one's
+/// whole. `stamp` is when it is written, by UTC; `zones` are those the events
+/// are told by.
+pub fn write(name: Option<&str>, events: &[Incoming], zones: &[Zone], stamp: Moment) -> String {
+    let mut out = String::new();
+    let mut put = |line: String| fold(&line, &mut out);
+    put("BEGIN:VCALENDAR".into());
+    put("VERSION:2.0".into());
+    put("PRODID:-//Alkaline Software//Toki//EN".into());
+    put("CALSCALE:GREGORIAN".into());
+    if let Some(name) = name {
+        put(format!("X-WR-CALNAME:{}", escaped(name)));
+    }
+    for z in zones {
+        put("BEGIN:VTIMEZONE".into());
+        put(format!("TZID:{}", z.name));
+        if z.turns.is_empty() {
+            put("BEGIN:STANDARD".into());
+            put("DTSTART:19700101T000000".into());
+            put(format!("TZOFFSETFROM:{}", offset(z.offset)));
+            put(format!("TZOFFSETTO:{}", offset(z.offset)));
+            put("END:STANDARD".into());
+        }
+        for turn in &z.turns {
+            let kind = if turn.after > turn.before { "DAYLIGHT" } else { "STANDARD" };
+            let (nth, weekday) = Rule::place_in_month(turn.at.day);
+            let rule = Rule { months: vec![turn.at.day.month], days: vec![(nth, weekday)], ..Rule::plain(Every::Year, 1) };
+            put(format!("BEGIN:{kind}"));
+            put(format!("DTSTART:{}", clock_text(turn.at)));
+            put(format!("RRULE:{}", rule.text()));
+            put(format!("TZOFFSETFROM:{}", offset(turn.before)));
+            put(format!("TZOFFSETTO:{}", offset(turn.after)));
+            put(format!("END:{kind}"));
+        }
+        put("END:VTIMEZONE".into());
+    }
+    for e in events {
+        put("BEGIN:VEVENT".into());
+        put(format!("UID:{}", e.uid));
+        put(format!("DTSTAMP:{}Z", clock_text(stamp)));
+        put(format!("DTSTART{}", time_text(&e.from)));
+        // The file's end is the day after the last.
+        let to = if e.to.whole_day { When { at: Moment { day: e.to.at.day.plus(1), minute: 0 }, ..e.to.clone() } } else { e.to.clone() };
+        put(format!("DTEND{}", time_text(&to)));
+        put(format!("SUMMARY:{}", escaped(&e.title)));
+        for (field, text) in [("LOCATION", &e.location), ("DESCRIPTION", &e.notes)] {
+            if !text.trim().is_empty() {
+                put(format!("{field}:{}", escaped(text)));
+            }
+        }
+        if !e.url.trim().is_empty() {
+            put(format!("URL:{}", e.url.trim()));
+        }
+        if let Some(of) = &e.instead_of {
+            put(format!("RECURRENCE-ID{}", time_text(of)));
+        }
+        if let Some(rule) = &e.rule {
+            let until = match &rule.end {
+                Some(End::Until(w)) => format!(";UNTIL={}", if w.whole_day { day_text(w.at.day) } else { format!("{}{}", clock_text(w.at), if w.clock == Clock::Utc { "Z" } else { "" }) }),
+                _ => String::new(),
+            };
+            put(format!("RRULE:{}{until}", rule.text()));
+        }
+        for skip in &e.skips {
+            put(format!("EXDATE{}", time_text(skip)));
+        }
+        if e.cancelled {
+            put("STATUS:CANCELLED".into());
+        }
+        for before in &e.alerts {
+            put("BEGIN:VALARM".into());
+            put("ACTION:DISPLAY".into());
+            put(format!("DESCRIPTION:{}", escaped(&e.title)));
+            put(format!("TRIGGER:{}PT{}M", if *before > 0 { "-" } else { "" }, before.unsigned_abs()));
+            put("END:VALARM".into());
+        }
+        put("END:VEVENT".into());
+    }
+    put("END:VCALENDAR".into());
+    out
+}
+
+/// A line of at most 75 bytes, the rest of it on lines that begin with a
+/// space, and no letter cut in two.
+fn fold(line: &str, out: &mut String) {
+    let mut room = 75;
+    for c in line.chars() {
+        if c.len_utf8() > room {
+            out.push_str("\r\n ");
+            room = 74;
+        }
+        out.push(c);
+        room -= c.len_utf8();
+    }
+    out.push_str("\r\n");
+}
+
+fn escaped(text: &str) -> String {
+    text.trim().replace("\r\n", "\n").replace('\\', "\\\\").replace(';', "\\;").replace(',', "\\,").replace('\n', "\\n")
+}
+
+fn day_text(d: Day) -> String {
+    format!("{:04}{:02}{:02}", d.year, d.month, d.day)
+}
+
+fn clock_text(m: Moment) -> String {
+    format!("{}T{:02}{:02}00", day_text(m.day), m.minute / 60, m.minute % 60)
+}
+
+/// A time after its field's name, by the clock it is told by.
+fn time_text(w: &When) -> String {
+    match &w.clock {
+        _ if w.whole_day => format!(";VALUE=DATE:{}", day_text(w.at.day)),
+        Clock::Utc => format!(":{}Z", clock_text(w.at)),
+        Clock::Zone(z) => format!(";TZID={z}:{}", clock_text(w.at)),
+        Clock::Floating => format!(":{}", clock_text(w.at)),
+    }
+}
+
+fn offset(minutes: i32) -> String {
+    format!("{}{:02}{:02}", if minutes < 0 { '-' } else { '+' }, minutes.abs() / 60, minutes.abs() % 60)
+}
+
 /// Windows' names for the zones, as Outlook writes them, each with the one
 /// the Unicode consortium gives it for the world.
 const WINDOWS: &[(&str, &str)] = &[
@@ -456,6 +597,36 @@ mod tests {
         assert_eq!(e.skips[0].clock, Clock::Zone("Europe/Paris".into()));
         assert!(rule("FREQ=WEEKLY").unwrap().is_plain());
         assert_eq!(rule("FREQ=SECONDLY"), None);
+    }
+
+    /// What is written is read back as it was, line ends, long lines and
+    /// signs in the words among it.
+    #[test]
+    fn what_is_written_is_read_back() {
+        let zone = Clock::Zone("Europe/Paris".into());
+        let when = |at: Moment| When { at, clock: zone.clone(), whole_day: false };
+        let weekly = Incoming {
+            uid: "1@toki".into(),
+            title: "Réunion; part 1, 第一部分 of a name that is rather longer than one line of a file may be".into(),
+            from: when(at(2027, 1, 4, 600)),
+            to: when(at(2027, 1, 4, 690)),
+            location: "Room 4\\b".into(),
+            notes: "One\nTwo, three".into(),
+            url: "https://example.org/a,b;c".into(),
+            rule: rule("FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270301"),
+            skips: vec![when(at(2027, 1, 11, 600))],
+            alerts: vec![15, -540],
+            instead_of: None,
+            cancelled: false,
+        };
+        let days = Incoming { uid: "2@toki".into(), title: "Away".into(), from: When { at: at(2027, 1, 1, 0), clock: Clock::Floating, whole_day: true }, to: When { at: at(2027, 1, 3, 0), clock: Clock::Floating, whole_day: true }, location: String::new(), notes: String::new(), url: String::new(), rule: None, skips: Vec::new(), alerts: Vec::new(), instead_of: None, cancelled: false };
+        let moved = Incoming { from: when(at(2027, 1, 14, 600)), to: when(at(2027, 1, 14, 690)), rule: None, skips: Vec::new(), alerts: Vec::new(), instead_of: Some(when(at(2027, 1, 13, 600))), ..weekly.clone() };
+        let paris = Zone { name: "Europe/Paris".into(), offset: 60, turns: vec![Turn { at: at(2027, 3, 28, 120), before: 60, after: 120 }, Turn { at: at(2027, 10, 31, 180), before: 120, after: 60 }] };
+        let all = [weekly, days, moved];
+        let text = write(Some("Work"), &all, &[paris], at(2026, 12, 27, 30));
+        assert!(text.split("\r\n").all(|l| l.len() <= 75) && !text.replace("\r\n", "").contains('\n'));
+        assert!(text.contains("BEGIN:DAYLIGHT\r\nDTSTART:20270328T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\n"));
+        assert_eq!(read(&text), all);
     }
 
     #[test]

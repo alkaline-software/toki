@@ -45,6 +45,10 @@ impl Held {
         Vec::new()
     }
 
+    pub fn events_of(&self, _id: &str, _from: toki_core::day::Day, _to: toki_core::day::Day) -> Vec<Event> {
+        Vec::new()
+    }
+
     pub fn events(&self, _start: f64, _end: f64, _hidden: &[String]) -> Vec<Event> {
         Vec::new()
     }

@@ -16,7 +16,7 @@ use crate::fonts::words;
 use crate::i18n::t;
 use crate::sys::{day_text, time_text, Shape};
 use crate::toki::{color, Toki};
-use crate::widgets::{hover_layer, lit, next_frame, point_at, swallow_click};
+use crate::widgets::{Lights as _, lighting, lit, next_frame, point_at, swallow_click};
 
 /// A day of the year's page as it is painted: its place in the month's
 /// grid, its number and ink, its disc (today, chosen, or under the
@@ -89,8 +89,7 @@ impl Toki {
                 .py(px(2.))
                 .rounded(px(6.))
                 .cursor_pointer()
-                .bg(theme.foreground.opacity(0.06 * lit(&key).0))
-                .child(hover_layer(key))
+                .lights(key, theme.foreground.opacity(0.06))
                 .text_size(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if now { theme.link } else { theme.foreground })
@@ -116,8 +115,9 @@ impl Toki {
                 .filter(|(_, d)| d.month == m)
                 .map(|(n, &day)| {
                     let (is_today, is_chosen) = (day == today, day == chosen);
-                    let (hover, moving) = lit(&format!("main-year-{}", day.number()));
-                    lit_moving |= moving;
+                    let key = format!("main-year-{}", day.number());
+                    let hover = lit(&key);
+                    lit_moving |= lighting(&key);
                     let disc = if is_today {
                         Some(theme.primary)
                     } else if is_chosen {
@@ -312,7 +312,7 @@ impl Toki {
             }));
         }
         let focus = input.read(cx).focus_handle(cx);
-        self.scrollers.name(&self.main.search_scroll);
+        self.main.scrollers.name_over(&self.main.search_scroll);
         let any = !rows.is_empty();
         crate::widgets::press_off(div().id("main-search-over"), cx.listener(|this, _, window, cx| this.close_search(window, cx)))
             .absolute()
@@ -329,7 +329,9 @@ impl Toki {
                     .on_click(|_, window, cx| swallow_click(window, cx))
                     .w(px(640.))
                     .max_w(relative(0.9))
-                    .max_h(px(520.))
+                    // The field, nine things found whole, and the room at
+                    // their ends.
+                    .max_h(px(498.))
                     .rounded(px(16.))
                     .bg(theme.popover)
                     .border_1()
@@ -360,13 +362,13 @@ impl Toki {
             .id(ElementId::Name(key.clone().into()))
             .relative()
             .h(px(48.))
+            .flex_shrink_0()
             .px(px(10.))
             .gap(px(12.))
             .items_center()
             .rounded(px(9.))
             .cursor_pointer()
-            .bg(theme.foreground.opacity(0.06 * lit(&key).0))
-            .child(hover_layer(key))
+            .lights(key, theme.foreground.opacity(0.06))
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 go(this, window, cx);

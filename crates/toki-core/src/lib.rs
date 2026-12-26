@@ -11,6 +11,7 @@ pub mod ics;
 mod packs;
 pub mod paths;
 pub mod process;
+pub mod repeat;
 pub mod update;
 pub mod weather;
 pub mod you;

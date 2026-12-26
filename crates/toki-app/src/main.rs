@@ -11,13 +11,17 @@
 mod arrive;
 mod assets;
 mod avatar;
+mod browser;
 mod bubble;
 mod card;
+mod carry;
 mod csd;
+mod days;
 mod detail;
 mod edit;
 mod faces;
 mod fonts;
+mod goto;
 mod i18n;
 mod info;
 mod licenses;
@@ -25,16 +29,23 @@ mod look;
 mod menu;
 mod pages;
 mod panel;
+mod print;
 mod sample;
 mod shell;
 mod tasks;
 mod views;
 mod weather;
 mod week;
+// The studio's router, the same file in every product: not each asks all of it.
+#[allow(dead_code)]
 mod scroll;
+mod repeating;
 mod second;
 mod settings;
+mod share;
+mod sight;
 mod sources;
+mod stand;
 mod sys;
 mod toki;
 mod ui_state;
@@ -46,11 +57,12 @@ use i18n::t;
 use toki::{Escape, OpenSettings, Toki};
 use toki_core::config::Config;
 
-actions!(toki_app, [Quit, CloseWindow, Hide, HideOthers, ShowAll, Minimize]);
+actions!(toki_app, [Quit, CloseWindow, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, About, CheckUpdates, ReleaseNotes, ReportProblem]);
 
 /// A shortcut is named as the Mac has it and bound as `secondary-<key>`,
 /// which gpui makes ⌘ on a Mac and Ctrl elsewhere.
 fn key_bindings() -> Vec<KeyBinding> {
+    use gpui_component::input;
     let on_card = Some(card::CONTEXT);
     let on_main = Some(shell::CONTEXT);
     let mut keys = vec![
@@ -89,7 +101,26 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-[", shell::PageBefore, on_main),
         KeyBinding::new("secondary-]", shell::PageAfter, on_main),
         KeyBinding::new("secondary-t", shell::GoToday, on_main),
+        KeyBinding::new("secondary-shift-t", shell::GoToDate, on_main),
         KeyBinding::new("secondary-b", shell::ToggleSidebar, on_main),
+        KeyBinding::new("secondary-shift-n", shell::NewReminder, on_main),
+        KeyBinding::new("secondary-p", shell::Print, on_main),
+        KeyBinding::new("secondary-shift-i", shell::Import, on_main),
+        KeyBinding::new("secondary-shift-e", shell::Export, on_main),
+        KeyBinding::new("secondary-shift-e", shell::Export, Some(detail::CONTEXT)),
+        KeyBinding::new("secondary-d", shell::Duplicate, on_main),
+        KeyBinding::new("secondary-d", shell::Duplicate, on_card),
+        KeyBinding::new("secondary-d", shell::Duplicate, Some(detail::CONTEXT)),
+        KeyBinding::new("secondary-e", shell::EditOpen, on_main),
+        KeyBinding::new("secondary-e", shell::EditOpen, on_card),
+        KeyBinding::new("secondary-backspace", shell::DeleteOpen, on_main),
+        KeyBinding::new("secondary-backspace", shell::DeleteOpen, on_card),
+        // The same actions as a field's, which has them first.
+        KeyBinding::new("secondary-c", input::Copy, on_main),
+        KeyBinding::new("secondary-c", input::Copy, on_card),
+        KeyBinding::new("secondary-c", input::Copy, Some(detail::CONTEXT)),
+        KeyBinding::new("secondary-v", input::Paste, on_main),
+        KeyBinding::new("secondary-v", input::Paste, on_card),
         KeyBinding::new("secondary-n", card::NewThing, on_main),
         KeyBinding::new("secondary-z", card::UndoTick, on_main),
         KeyBinding::new("secondary-shift-z", card::RedoTick, on_main),
@@ -103,44 +134,113 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-q", Quit, None),
     ];
     if cfg!(target_os = "macos") {
-        keys.extend([KeyBinding::new("secondary-h", Hide, None), KeyBinding::new("secondary-alt-h", HideOthers, None), KeyBinding::new("secondary-m", Minimize, None)]);
+        keys.extend([KeyBinding::new("secondary-h", Hide, None), KeyBinding::new("secondary-alt-h", HideOthers, None), KeyBinding::new("secondary-m", Minimize, None), KeyBinding::new("ctrl-secondary-f", ToggleFullScreen, None)]);
     }
     keys
 }
 
-/// The menus at the screen's top, there while the settings are open and
-/// Toki is in the Dock, made again when the language changes.
-pub(crate) fn app_menus() -> Vec<Menu> {
+/// The menus at the screen's top, there while a window of Toki's is open and
+/// it is in the Dock.
+fn app_menus() -> Vec<Menu> {
+    use gpui_component::input;
     let mac = cfg!(target_os = "macos");
-    let mut app_items = vec![MenuItem::action(t("Settings…"), OpenSettings), MenuItem::separator()];
+    let mut app_items = vec![MenuItem::action(t("About Toki"), About)];
+    // A store keeps its copy current itself.
+    if !toki_core::update::from_store() {
+        app_items.push(MenuItem::action(t("Check for Updates…"), CheckUpdates));
+    }
+    app_items.extend([MenuItem::separator(), MenuItem::action(t("Settings…"), OpenSettings), MenuItem::separator()]);
     if mac {
         app_items.extend([MenuItem::action(t("Hide Toki"), Hide), MenuItem::action(t("Hide Others"), HideOthers), MenuItem::action(t("Show All"), ShowAll), MenuItem::separator()]);
     }
     app_items.push(MenuItem::action(t("Quit Toki"), Quit));
+    let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_string().into(), items, disabled: false };
     vec![
-        Menu { name: "Toki".into(), items: app_items, disabled: false },
-        Menu { name: t("File").into(), disabled: false, items: vec![MenuItem::action(t("New Event"), card::NewThing), MenuItem::separator(), MenuItem::action(t("New Calendar"), shell::NewCalendar), MenuItem::action(t("New Calendar Subscription…"), shell::NewSubscription), MenuItem::action(t("New List"), shell::NewList), MenuItem::separator(), MenuItem::action(t("Close Window"), CloseWindow)] },
-        Menu {
-            name: t("View").into(),
-            disabled: false,
-            items: [
-                vec![MenuItem::action(t("Calendar"), shell::ShowCalendar), MenuItem::action(t("Reminders"), shell::ShowReminders), MenuItem::separator()],
-                vec![MenuItem::action(t("Day"), shell::ShowDay), MenuItem::action(t("Week"), shell::ShowWeek)],
-                vec![MenuItem::action(t("Month"), shell::ShowMonth), MenuItem::action(t("Year"), shell::ShowYear), MenuItem::separator()],
-                vec![MenuItem::action(t("Today"), shell::GoToday), MenuItem::action(t("Search"), shell::Search), MenuItem::separator(), MenuItem::action(t("Sidebar"), shell::ToggleSidebar)],
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-        },
-        Menu { name: t("Window").into(), disabled: false, items: vec![MenuItem::action(t("Minimize"), Minimize)] },
+        menu("Toki", app_items),
+        menu(
+            t("File"),
+            vec![
+                MenuItem::action(t("New Event"), card::NewThing),
+                MenuItem::action(t("New Reminder"), shell::NewReminder),
+                MenuItem::separator(),
+                MenuItem::action(t("New Calendar"), shell::NewCalendar),
+                MenuItem::action(t("New Calendar Subscription…"), shell::NewSubscription),
+                MenuItem::action(t("New List"), shell::NewList),
+                MenuItem::separator(),
+                MenuItem::action(t("Import…"), shell::Import),
+                MenuItem::action(t("Export…"), shell::Export),
+                MenuItem::action(t("Print…"), shell::Print),
+                MenuItem::separator(),
+                MenuItem::action(t("Close Window"), CloseWindow),
+            ],
+        ),
+        menu(
+            t("Edit"),
+            vec![
+                MenuItem::os_action(t("Undo"), input::Undo, OsAction::Undo),
+                MenuItem::os_action(t("Redo"), input::Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action(t("Cut"), input::Cut, OsAction::Cut),
+                MenuItem::os_action(t("Copy"), input::Copy, OsAction::Copy),
+                MenuItem::os_action(t("Paste"), input::Paste, OsAction::Paste),
+                MenuItem::os_action(t("Select All"), input::SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action(t("Edit Event"), shell::EditOpen),
+                MenuItem::action(t("Duplicate"), shell::Duplicate),
+                MenuItem::action(t("Delete"), shell::DeleteOpen),
+                MenuItem::separator(),
+                MenuItem::action(t("Search"), shell::Search),
+            ],
+        ),
+        menu(
+            t("View"),
+            vec![
+                MenuItem::action(t("Calendar"), shell::ShowCalendar),
+                MenuItem::action(t("Reminders"), shell::ShowReminders),
+                MenuItem::separator(),
+                MenuItem::action(t("Day"), shell::ShowDay),
+                MenuItem::action(t("Week"), shell::ShowWeek),
+                MenuItem::action(t("Month"), shell::ShowMonth),
+                MenuItem::action(t("Year"), shell::ShowYear),
+                MenuItem::separator(),
+                MenuItem::action(t("Today"), shell::GoToday),
+                MenuItem::action(t("Go to Date…"), shell::GoToDate),
+                MenuItem::separator(),
+                MenuItem::action(t("Sidebar"), shell::ToggleSidebar),
+            ],
+        ),
+        menu(t("Window"), vec![MenuItem::action(t("Minimize"), Minimize), MenuItem::action(t("Zoom"), Zoom), MenuItem::action(t("Toggle Full Screen"), ToggleFullScreen), MenuItem::separator(), MenuItem::action(t("Open Toki"), shell::OpenMain)]),
+        menu(t("Help"), vec![MenuItem::action(t("Release Notes"), ReleaseNotes), MenuItem::action(t("Report a Problem…"), ReportProblem)]),
     ]
+}
+
+/// The menus put in place, made again when the language changes, and the
+/// Window and Help menus named to the system, which fills them in.
+pub(crate) fn set_menus(cx: &mut App) {
+    cx.set_menus(app_menus());
+    sys::name_window_menu(t("Window"));
+    sys::name_help_menu(t("Help"));
 }
 
 fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
     let Some(w) = cx.active_window() else { return };
     cx.defer(move |cx| {
         w.update(cx, |_, window, _| f(window)).ok();
+    });
+}
+
+/// Something asked of the main window from elsewhere: opened first where it
+/// is not, and done once it has drawn.
+fn in_main(cx: &mut App, f: impl FnOnce(&mut Toki, &mut Context<Toki>) + 'static) {
+    let m = toki::get(cx);
+    m.update(cx, |m, cx| {
+        let there = m.main.window.is_some();
+        m.open_main(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(if there { 0 } else { 350 })).await;
+            let _ = this.update(cx, f);
+        })
+        .detach();
     });
 }
 
@@ -173,9 +273,11 @@ fn shoot_later(path: std::path::PathBuf, cx: &mut App) {
                     "detail" => m.detail.as_ref().and_then(|d| d.window).map(Into::into),
                     // The list the details' calendar drops, in its window.
                     "sources" => m.detail.as_ref().and_then(|d| d.sources_window(cx)),
+                    // The file browser's window.
+                    "browser" => file_browser::browser(cx).and_then(|b| b.read(cx).window()),
                     _ => None,
                 };
-                let main = m.main.window.map(Into::into).filter(|_| of == "main" || std::env::var_os("TOKI_MAIN").is_some() && of != "card" && of != "detail" && of != "sources");
+                let main = m.main.window.map(Into::into).filter(|_| of == "main" || std::env::var_os("TOKI_MAIN").is_some() && of != "card" && of != "detail" && of != "sources" && of != "browser");
                 let shot = match detail.or(main).or(m.settings).or(m.window.map(Into::into)) {
                     Some(h) => h.update(cx, |_, w, _| sys::shoot_window(w, frame)).unwrap_or_else(|e| Err(e.to_string())),
                     None => Err("no window is open".into()),
@@ -216,6 +318,11 @@ fn main() {
     // anything else.
     #[cfg(windows)]
     velopack::VelopackApp::build().run();
+    // A run a script drives leaves the person's clipboard alone.
+    if std::env::var_os("TOKI_GO").is_some() {
+        // SAFETY: nothing else has been started that reads the environment.
+        unsafe { std::env::set_var("GPUI_OWN_PASTEBOARD", "1") };
+    }
     let app = gpui_platform::application().with_assets(assets::Assets);
     // Opened again from Finder or Spotlight while running: the calendar.
     app.on_reopen(|cx| {
@@ -234,6 +341,7 @@ fn main() {
         gpui_component::init(cx);
         gpui_component::tooltip::set_label(|text, window, cx| widgets::tip(text, window, cx));
         sys::install_dock_icon();
+        sys::hover_only_in_sight();
         let cfg = Config::load();
         i18n::set(&i18n::chosen(&cfg.app.language));
         fonts::install(cx);
@@ -260,6 +368,18 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &CloseWindow, cx| with_active_window(cx, |w| w.remove_window()));
         cx.on_action(|_: &Minimize, cx| with_active_window(cx, |w| w.minimize_window()));
+        cx.on_action(|_: &Zoom, cx| with_active_window(cx, |w| w.zoom_window()));
+        cx.on_action(|_: &ToggleFullScreen, cx| with_active_window(cx, |w| w.toggle_fullscreen()));
+        cx.on_action(|_: &About, cx| toki::get(cx).update(cx, |m, cx| m.open_settings(Some("about"), cx)));
+        cx.on_action(|_: &CheckUpdates, cx| toki::get(cx).update(cx, |m, cx| m.menu_pick("update", cx)));
+        cx.on_action(|_: &ReleaseNotes, _| sys::open(&toki_core::update::release_page(toki_core::update::current_version())));
+        cx.on_action(|_: &ReportProblem, _| sys::open(&format!("{}/issues", toki_core::update::repo_page())));
+        // Heard here with the settings in front or no window open: the main
+        // window hears its own first.
+        cx.on_action(|_: &shell::OpenMain, cx| toki::get(cx).update(cx, |m, cx| m.open_main(cx)));
+        cx.on_action(|_: &card::NewThing, cx| in_main(cx, |m, cx| m.main_new(false, None, cx)));
+        cx.on_action(|_: &shell::NewReminder, cx| in_main(cx, |m, cx| m.main_new(true, None, cx)));
+        cx.on_action(|_: &shell::Import, cx| toki::get(cx).update(cx, |m, cx| m.import(cx)));
         cx.on_action(|_: &Hide, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -267,8 +387,10 @@ fn main() {
             let m = toki::get(cx);
             m.update(cx, |m, cx| m.open_settings(None, cx));
         });
+        browser::take(&cfg.app.file_browser);
+        browser::install(cx);
         cx.bind_keys(key_bindings());
-        cx.set_menus(app_menus());
+        set_menus(cx);
 
         // A window closed by any way (its button, ⌘W, Escape).
         cx.on_window_closed(|cx, id| {
@@ -335,7 +457,7 @@ fn main() {
         let mut ui = ui_state::UiState::load();
         if !ui.opened {
             ui.opened = true;
-            ui.save();
+            let _ = ui.save();
         }
         // Once the bar has settled: the item in sight.
         cx.spawn(async move |cx| {

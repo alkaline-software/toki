@@ -133,6 +133,14 @@ pub fn halves() -> (String, String) {
 }
 
 /// The letter over each column of a month, from Sunday.
+/// Whether the day comes before the month in a date of numbers, by the
+/// region the system is set to and never the window's language: that is how
+/// the person's hand writes one.
+pub fn day_first() -> bool {
+    let order = NSDateFormatter::dateFormatFromTemplate_options_locale(&NSString::from_str("dM"), 0, Some(&NSLocale::currentLocale())).map(|f| f.to_string()).unwrap_or_default();
+    order.find('d') < order.find(['M', 'L'])
+}
+
 pub fn weekday_letters() -> Vec<String> {
     formatter(Shape::Month).veryShortStandaloneWeekdaySymbols().iter().map(|s| s.to_string()).collect()
 }

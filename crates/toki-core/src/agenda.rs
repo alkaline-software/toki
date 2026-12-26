@@ -3,6 +3,7 @@
 //! decides what is shown works on these, with no system asked.
 
 use crate::day::Day;
+use crate::ics::Rule;
 
 /// A time on a clock in the person's own time zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -193,8 +194,11 @@ pub struct Event {
     /// The same two as the person's clock has them.
     pub from: Moment,
     pub to: Moment,
-    /// How often it repeats, and every how many.
-    pub repeats: Option<(Every, u32)>,
+    /// How it repeats.
+    pub rule: Option<Rule>,
+    /// Which of its times this one stood for before it was changed by
+    /// itself, in seconds since 1970.
+    pub instead_of: Option<f64>,
     /// Called off, and still in the calendar.
     pub canceled: bool,
     /// Its place has coordinates of its own.
@@ -293,6 +297,11 @@ impl Event {
 }
 
 impl Event {
+    /// How often it repeats, and every how many.
+    pub fn repeats(&self) -> Option<(Every, u32)> {
+        self.rule.as_ref().map(Rule::often)
+    }
+
     /// The last day it is on. One that ends as a day begins was over the
     /// day before.
     pub fn last_day(&self) -> Day {
@@ -333,17 +342,16 @@ impl Due {
         self.time.map(|(h, m)| u16::from(h) * 60 + u16::from(m))
     }
 
-    /// Its next time, repeating every `n` of `every`, at the same hour.
-    pub fn next(self, every: Every, n: u32) -> Due {
-        let n = n.max(1) as i32;
+    /// Its next time by `rule`, at the same hour; none where it was the
+    /// last. Every month from the thirty-first, it is a month's last day.
+    pub fn next(self, rule: &Rule) -> Option<Due> {
         let on = self.on();
-        let day = match every {
-            Every::Day => on.plus(n),
-            Every::Week => on.plus(7 * n),
-            Every::Month => on.plus_months(n),
-            Every::Year => on.plus_months(12 * n),
+        let day = match rule.often() {
+            (Every::Month, n) if rule.is_plain() => on.plus_months(n as i32),
+            (Every::Year, n) if rule.is_plain() => on.plus_months(12 * n as i32),
+            _ => rule.next(on)?,
         };
-        Due { year: day.year, month: day.month, day: day.day, time: self.time }
+        Some(Due { year: day.year, month: day.month, day: day.day, time: self.time })
     }
 }
 
@@ -365,8 +373,8 @@ pub struct Reminder {
     /// 0 none, 1 high, 5 medium, 9 low, as the system has it.
     pub priority: u8,
     pub due: Option<Due>,
-    /// How often it repeats, and every how many.
-    pub repeats: Option<(Every, u32)>,
+    /// How it repeats.
+    pub rule: Option<Rule>,
     /// Minutes before the time it is due that the system tells the person.
     pub alert: Option<i32>,
     /// Ticked off.
@@ -374,15 +382,23 @@ pub struct Reminder {
 }
 
 impl Reminder {
+    /// How often it repeats, and every how many.
+    pub fn repeats(&self) -> Option<(Every, u32)> {
+        self.rule.as_ref().map(Rule::often)
+    }
+
     /// The days it is for: the day it is due, or for one that repeats, from
     /// that day to the one before it is due again.
     pub fn span(&self) -> Option<(Day, Day)> {
         let first = self.due?.on();
-        let last = match self.repeats {
-            Some((Every::Day, n)) => first.plus(n as i32 - 1),
-            Some((Every::Week, n)) => first.plus(7 * n as i32 - 1),
-            Some((Every::Month, n)) => first.plus_months(n as i32).plus(-1),
-            Some((Every::Year, n)) => first.plus_months(12 * n as i32).plus(-1),
+        let last = match &self.rule {
+            Some(r) if r.is_plain() => match r.often() {
+                (Every::Day, n) => first.plus(n as i32 - 1),
+                (Every::Week, n) => first.plus(7 * n as i32 - 1),
+                (Every::Month, n) => first.plus_months(n as i32).plus(-1),
+                (Every::Year, n) => first.plus_months(12 * n as i32).plus(-1),
+            },
+            Some(r) => r.next(first).map_or(first, |d| d.plus(-1)),
             None => first,
         };
         Some((first, last))
@@ -434,7 +450,7 @@ pub fn groups(reminders: &[Reminder], today: Day) -> Vec<(Group, Vec<&Reminder>)
         .iter()
         .filter(|r| !r.done)
         .map(|r| {
-            let group = match (r.span(), r.repeats) {
+            let group = match (r.span(), r.repeats()) {
                 (Some((_, last)), _) if last < today => Group::Overdue,
                 (Some((first, _)), Some(_)) if first > today => Group::Later,
                 (Some(_), Some((every, n))) => Group::Each(every, n),

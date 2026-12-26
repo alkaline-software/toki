@@ -36,9 +36,11 @@ use crate::i18n::{phrase, t};
 use crate::sys::{day_text, time_text, Shape};
 use crate::toki::{color, event_key, row_key, OpenSettings, Toki};
 use crate::ui_state::{Rect, UiState};
-use crate::widgets::{hover_layer, lit, mix, next_frame, page_in, round_corners, swallow_click, tip, SLIDE};
+use crate::widgets::{Lights as _, hover_layer, lit, mix, next_frame, page_in, round_corners, swallow_click, tip, Glide, SLIDE};
 
-actions!(toki_main, [ToggleSidebar, ShowCalendar, ShowDay, ShowWeek, ShowMonth, ShowYear, ShowReminders, Search, PageBefore, PageAfter, GoToday, DayBefore, DayAfter, WeekBefore, WeekAfter, OpenMain, NewCalendar, NewSubscription, NewList]);
+use gpui_component::input;
+
+actions!(toki_main, [ToggleSidebar, ShowCalendar, ShowDay, ShowWeek, ShowMonth, ShowYear, ShowReminders, Search, PageBefore, PageAfter, GoToday, DayBefore, DayAfter, WeekBefore, WeekAfter, OpenMain, NewCalendar, NewSubscription, NewList, NewReminder, GoToDate, Import, Export, Print, Duplicate, EditOpen, DeleteOpen]);
 
 /// The main window's own keys.
 pub const CONTEXT: &str = "Main";
@@ -155,9 +157,8 @@ pub const MIN_H: Pixels = px(680.);
 pub(crate) const PANEL_W: f32 = 300.;
 /// The room between the rows of the day's panel.
 const PANEL_ROW_GAP: f32 = 4.;
-/// How far past the panel's room its rows are still drawn: a flick shows
-/// none coming.
-const PANEL_AROUND: f32 = 400.;
+/// About how tall one is before it is drawn.
+const PANEL_ROW_GUESS: f32 = 54.;
 /// A day of the sidebar's month.
 const MINI_H: f32 = 30.;
 /// The small month's discs: today's, the chosen day's plate, a hover's.
@@ -208,7 +209,9 @@ pub(crate) struct Main {
     /// A calendar or list being dragged: the row it would go beside, and
     /// whether above it.
     pub drop_at: Option<(String, bool)>,
-    side_anim: Option<(bool, Instant)>,
+    /// How much of the sidebar is out, on its way or at rest: 1 beside the
+    /// content, 0 folded to its rail.
+    side: Glide,
     /// The window too narrow for them: the day's panel put away, and then
     /// the sidebar folded to its rail, the person's choice kept for when it
     /// is wide again (`fit_width`).
@@ -245,12 +248,15 @@ pub(crate) struct Main {
     pub search_hits: Vec<toki_core::agenda::Event>,
     pub search_asked: u64,
     pub search_scroll: ScrollHandle,
-    /// The rail's section plate: where it stands, and where it slides from
-    /// since when; and the section's card flown out beside the rail.
-    pub rail_at: Option<(usize, Option<(usize, Instant)>)>,
+    /// The rail's section plate, by which of the sections it stands at or
+    /// slides to; and the section's card flown out beside the rail.
+    pub rail_at: Option<Glide>,
     pub rail_fly: bool,
     /// The day's panel, coming up whole as the day chosen changes.
     pub panel_day: crate::card::Comes<(&'static str, Day)>,
+    /// This window's own router: with one for both, the card's drawing put
+    /// its scrollers in this one's list, at the card's places.
+    pub scrollers: Rc<crate::scroll::Scrollers>,
     pub focus: FocusHandle,
     pub ground: Cell<Option<Hsla>>,
     pub bounds_saved: Option<Instant>,
@@ -267,6 +273,19 @@ pub(crate) struct Main {
     /// frame: a row away from what shows is a box of its height.
     pub panel_rows_top: Rc<Cell<f32>>,
     pub grid: Rc<Cell<Bounds<Pixels>>>,
+    /// The first hour the page of hours shows and how tall each is, its
+    /// first and its last, and those kept while something is carried.
+    pub hours: Cell<(u16, f32)>,
+    pub hours_shown: Cell<(u16, u16)>,
+    pub hours_held: Option<(u16, u16)>,
+    /// What is in the hand (`carry.rs`); that a press was one that let go of
+    /// it; and a repeating event let go, waiting on which of its times.
+    /// Go to Date's card, and the one going (`goto.rs`).
+    pub goto: Option<crate::goto::GoTo>,
+    pub goto_gone: Option<(crate::goto::GoTo, Instant)>,
+    pub carry: Option<crate::carry::Carry>,
+    pub carried: bool,
+    pub waiting: Option<crate::carry::Waiting>,
     /// How tall the window's inside was at its last frame.
     pub view_h: Cell<f32>,
     /// Where the calendar's page is, which the wheel turns, a page a notch
@@ -316,7 +335,7 @@ impl Main {
             drop_at: None,
             panel_squeezed: false,
             side_squeezed: false,
-            side_anim: None,
+            side: Glide::rest(if ui.sidebar_open.unwrap_or(true) { 1. } else { 0. }, SLIDE),
             side_w: ui.sidebar_w.map(px).unwrap_or(SIDEBAR_W).clamp(SIDEBAR_MIN, SIDEBAR_MAX),
             side_drag: false,
             turned: None,
@@ -336,6 +355,7 @@ impl Main {
             search_hits: Vec::new(),
             search_asked: 0,
             search_scroll: ScrollHandle::new(),
+            scrollers: Rc::default(),
             focus: cx.focus_handle(),
             ground: Cell::new(None),
             bounds_saved: None,
@@ -347,6 +367,14 @@ impl Main {
             panel_scroll: ScrollHandle::new(),
             panel_rows_top: Rc::default(),
             grid: Rc::default(),
+            hours: Cell::new((0, 1.)),
+            hours_shown: Cell::new((0, 24)),
+            hours_held: None,
+            goto: None,
+            goto_gone: None,
+            carry: None,
+            carried: false,
+            waiting: None,
             view_h: Cell::new(800.),
             page_at: Rc::default(),
             wheel_at: None,
@@ -373,7 +401,7 @@ impl Toki {
 
     /// The main window, in front: opened, or brought forward.
     pub fn open_main(&mut self, cx: &mut Context<Self>) {
-        cx.set_menus(crate::app_menus());
+        crate::set_menus(cx);
         if let Some(h) = self.main.window {
             if h.update(cx, |_, window, _| window.activate_window()).is_ok() {
                 cx.activate(true);
@@ -458,7 +486,6 @@ impl Toki {
                 Err(e) => eprintln!("toki: the main window could not open: {e}"),
             }
         });
-        crate::widgets::forget_hovers("main-");
     }
 
     /// The main window has gone. Toki stays, in the Dock and the menu bar,
@@ -479,7 +506,7 @@ impl Toki {
         ui.view = Some(self.main.view.to_string());
         ui.list = Some(self.main.list.clone());
         ui.calendar = self.main.calendar.clone();
-        ui.save();
+        let _ = ui.save();
     }
 
     pub(crate) fn remember_main(&self, cx: &mut Context<Self>) {
@@ -499,7 +526,7 @@ impl Toki {
                 ui.list = Some(list);
                 ui.calendar = calendar;
                 ui.weather_open = Some(weather_open);
-                ui.save();
+                let _ = ui.save();
             });
         });
     }
@@ -671,11 +698,7 @@ impl Toki {
         let squeezed = open && w - side - frame < CONTENT_MIN;
         if squeezed != self.main.side_squeezed {
             self.main.side_squeezed = squeezed;
-            let begun = match self.main.side_anim {
-                Some((_, at)) if at.elapsed() < SLIDE => Instant::now() - (SLIDE - at.elapsed()),
-                _ => Instant::now(),
-            };
-            self.main.side_anim = Some((!squeezed, begun));
+            self.main.side.head(if squeezed { 0. } else { 1. });
         }
     }
 
@@ -693,12 +716,8 @@ impl Toki {
             }
             return;
         }
-        let begun = match self.main.side_anim {
-            Some((_, at)) if at.elapsed() < SLIDE => Instant::now() - (SLIDE - at.elapsed()),
-            _ => Instant::now(),
-        };
         self.main.side_open = !self.main.side_open;
-        self.main.side_anim = Some((self.main.side_open, begun));
+        self.main.side.head(if self.main.side_open { 1. } else { 0. });
         self.remember_main(cx);
         cx.notify();
     }
@@ -743,7 +762,7 @@ impl Toki {
     fn render_side_grip(&self, edge: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let line = cx.theme().primary.opacity(0.55);
         let held = self.main.side_drag;
-        let on = if held { 1. } else { lit("main-side-grip").0 };
+        let on = if held { 1. } else { lit("main-side-grip") };
         div()
             .id("main-side-grip")
             .absolute()
@@ -774,19 +793,7 @@ impl Toki {
 
     /// How much of the sidebar is beside the content, from 0 to 1.
     fn side_t(&self) -> f32 {
-        match self.main.side_anim {
-            Some((coming, at)) if at.elapsed() < SLIDE => {
-                let t = ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32());
-                if coming { t } else { 1. - t }
-            }
-            _ => {
-                if self.main.side_open && !self.main.side_squeezed {
-                    1.
-                } else {
-                    0.
-                }
-            }
-        }
+        self.main.side.now()
     }
 
     /// The details beside a place the main window drew, on the screens.
@@ -828,7 +835,10 @@ impl Toki {
         if self.main.rename_asked.is_some() {
             self.make_rename(window, cx);
         }
-        self.scrollers.begin();
+        crate::widgets::drawing(window, cx);
+        self.main.scrollers.begin();
+        // A long menu's rows scroll under the wheel, over all else.
+        self.menus.name(&["main"], &self.main.scrollers);
         let theme = cx.theme().clone();
         let frame = theme.title_bar;
         self.main.origin.set(window.bounds().origin);
@@ -839,7 +849,7 @@ impl Toki {
         }
         self.fit_width(f32::from(window.viewport_size().width));
         let t_side = self.side_t();
-        if self.main.side_anim.is_some_and(|(_, at)| at.elapsed() < SLIDE) {
+        if !self.main.side.done() {
             window.request_animation_frame();
         }
         let full_w = self.main.side_w;
@@ -851,7 +861,7 @@ impl Toki {
         // days. Named first, so whatever scrolls on the page has it first.
         if self.is_calendar() {
             let me = cx.entity().downgrade();
-            self.scrollers.name_own(self.main.page_at.clone(), Rc::new(move |e: &ScrollEvent, _: &mut Window, cx: &mut App| {
+            self.main.scrollers.name_own(self.main.page_at.clone(), Rc::new(move |e: &ScrollEvent, _: &mut Window, cx: &mut App| {
                 let _ = me.update(cx, |this, cx| this.main_wheel(e, cx));
             }));
         }
@@ -901,11 +911,12 @@ impl Toki {
         });
         let ours = |m: &crate::menu::Menu| m.what == "main";
         let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, cx) } else { None };
-        // A long menu's rows scroll under the wheel, over all else.
-        if let Some(m) = self.menus.open.as_ref().filter(|m| ours(m) && m.most.is_some()) {
-            self.scrollers.name(&m.scroll);
-        }
         let router = cx.entity().downgrade();
+        let held = self.main.carry.as_ref().filter(|c| c.moving).map(|c| match (c.hold, self.main.view) {
+            (toki_core::edit::Hold::All, _) => CursorStyle::ClosedHand,
+            (_, "month") => CursorStyle::ResizeLeftRight,
+            _ => CursorStyle::ResizeUpDown,
+        });
         div()
             .id("main")
             .key_context(CONTEXT)
@@ -915,7 +926,10 @@ impl Toki {
             .bg(frame)
             .font(self.font.clone())
             .text_size(px(13.))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.press_puts_away(cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.main.carried = false;
+                this.press_puts_away(cx)
+            }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ShowCalendar, _, cx| this.main_mode(false, cx)))
             .on_action(cx.listener(|this, _: &ShowDay, _, cx| this.main_show("day", cx)))
@@ -938,10 +952,28 @@ impl Toki {
             .on_action(cx.listener(|this, _: &NewCalendar, _, cx| this.open_new_source(true, None, false, None, "main:head-calendars".into(), cx)))
             .on_action(cx.listener(|this, _: &NewSubscription, _, cx| this.open_new_source(true, None, true, None, "main:head-calendars".into(), cx)))
             .on_action(cx.listener(|this, _: &NewList, _, cx| this.open_new_source(false, None, false, None, "main:head-lists".into(), cx)))
+            .on_action(cx.listener(|this, _: &NewReminder, _, cx| this.main_new(true, None, cx)))
+            .on_action(cx.listener(|this, _: &GoToDate, window, cx| this.go_to_date(window, cx)))
+            .on_action(cx.listener(|this, _: &Import, _, cx| this.import(cx)))
+            .on_action(cx.listener(|this, _: &Export, _, cx| this.export_open(cx)))
+            .on_action(cx.listener(|this, _: &Print, window, cx| this.print_page(window, cx)))
+            .on_action(cx.listener(|this, _: &Duplicate, _, cx| this.duplicate(None, cx)))
+            .on_action(cx.listener(|this, _: &EditOpen, _, cx| this.edit_open(cx)))
+            .on_action(cx.listener(|this, _: &DeleteOpen, _, cx| this.delete_open(cx)))
+            .on_action(cx.listener(|this, _: &input::Copy, _, cx| {
+                this.copy_thing(None, cx);
+            }))
+            .on_action(cx.listener(|this, _: &input::Paste, _, cx| {
+                let day = this.main.day;
+                this.paste_on(day, cx)
+            }))
+            .on_action(cx.listener(|this, _: &input::Undo, _, cx| this.undo(cx)))
+            .on_action(cx.listener(|this, _: &input::Redo, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &crate::card::UndoTick, _, cx| this.undo(cx)))
             .on_action(cx.listener(|this, _: &crate::card::RedoTick, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &crate::toki::Escape, window, cx| {
-                if this.main.search_open {
+                if this.carry_back(cx) {
+                } else if this.main.search_open {
                     this.close_search(window, cx);
                 } else if this.menus.open.is_some() {
                     this.menus.close(cx);
@@ -952,7 +984,6 @@ impl Toki {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(None, cx)))
-            // The scroll router, before any scroller hears the wheel.
             .child(
                 canvas(
                     |_, _, _| (),
@@ -961,30 +992,26 @@ impl Toki {
                         // wherever it goes, and nothing under it hears the move.
                         let mover = router.clone();
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture && mover.update(cx, |s, cx| s.side_drag_to(e, cx)).unwrap_or(false) {
+                            if phase == DispatchPhase::Capture && mover.update(cx, |s, cx| s.side_drag_to(e, cx) || s.carry_to(e, cx)).unwrap_or(false) {
                                 cx.stop_propagation();
                             }
                         });
                         let lifter = router.clone();
                         window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
-                                let _ = lifter.update(cx, |s, cx| s.side_drag_end(cx));
+                                let _ = lifter.update(cx, |s, cx| {
+                                    s.side_drag_end(cx);
+                                    s.carry_end(cx);
+                                });
                             }
                         });
-                        window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                        // The hand's own cursor, wherever it goes.
+                        if let Some(cursor) = held {
+                            window.set_window_cursor_style(cursor);
+                        }
+                        window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
                                 let _ = router.update(cx, |s, cx| s.close_detail(cx));
-                                match router.update(cx, |s, _| s.scrollers.route(e)) {
-                                    Ok(crate::scroll::Route::Stop) => {
-                                        cx.stop_propagation();
-                                        let _ = router.update(cx, |_, cx| cx.notify());
-                                    }
-                                    Ok(crate::scroll::Route::Give(wheel)) => {
-                                        cx.stop_propagation();
-                                        wheel(e, window, cx);
-                                    }
-                                    _ => {}
-                                }
                             }
                         });
                     },
@@ -992,6 +1019,8 @@ impl Toki {
                 .absolute()
                 .size_0(),
             )
+            // The scroll router, before any scroller hears the wheel.
+            .child(crate::scroll::router(&self.main.scrollers, cx.entity_id()))
             .child(
                 h_flex()
                     .size_full()
@@ -1004,6 +1033,7 @@ impl Toki {
             .children(self.render_rail_fly(window, cx))
             .child(self.render_strip(cx))
             .children(self.main.search_open.then(|| self.render_search(cx)))
+            .children(self.render_goto(cx))
             .children(menu)
             .into_any_element()
     }
@@ -1047,7 +1077,7 @@ impl Toki {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .bg(hover.opacity(hover.a * lit(&format!("main-strip-{id}")).0))
+                .bg(hover.opacity(hover.a * lit(&format!("main-strip-{id}"))))
                 .child(hover_layer(format!("main-strip-{id}")))
                 .map(|d| if folded { d.managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(label.clone(), window, cx)) } else { d.managed_tooltip(move |window, cx| tip(label.clone(), window, cx)) })
                 .child(Icon::default().path(icon).with_size(icon_size).text_color(theme.muted_foreground))
@@ -1072,7 +1102,7 @@ impl Toki {
     fn picture_button(&self, id: &'static str, dot: bool, at: gpui_component::Placement, cx: &mut Context<Self>) -> Stateful<Div> {
         let key = format!("main-{id}");
         let waiting = dot && self.update.found.is_some();
-        let shown = self.motion.presence(&format!("{key}-dot"), waiting, cx);
+        let shown = self.motion.amount(&format!("{key}-dot"), waiting, cx);
         let primary = self.frame_theme(cx).primary;
         div()
             .id(id)
@@ -1081,7 +1111,7 @@ impl Toki {
             .flex_shrink_0()
             .child(self.avatar(PICTURE, cx))
             .cursor_pointer()
-            .opacity(1. - 0.15 * lit(&key).0)
+            .opacity(1. - 0.15 * lit(&key))
             .child(hover_layer(key))
             .managed_tooltip_at(at, |window, cx| tip(t("Your picture and name"), window, cx))
             .children(crate::widgets::waiting_dot(waiting, shown, primary))
@@ -1113,24 +1143,17 @@ impl Toki {
         const GAP: f32 = 2.;
         let sections = ["calendars", "reminders"];
         let at = sections.iter().position(|s| *s == self.section()).unwrap_or(0);
-        if self.main.rail_at.is_none_or(|(to, _)| to != at) {
-            let from = self.main.rail_at.map_or(at, |(to, _)| to);
-            self.main.rail_at = Some((at, Some((from, Instant::now()))));
-        }
-        let (plate_y, moving) = match self.main.rail_at {
-            Some((to, Some((from, since)))) if since.elapsed() < SLIDE => {
-                let k = ease_out_quint()(since.elapsed().as_secs_f32() / SLIDE.as_secs_f32());
-                ((from as f32 + (to as f32 - from as f32) * k) * (SEG + GAP), true)
-            }
-            _ => (at as f32 * (SEG + GAP), false),
-        };
+        let plate = self.main.rail_at.get_or_insert(Glide::rest(at as f32, SLIDE).soft());
+        plate.head(at as f32);
+        let (plate_y, moving) = (plate.now() * (SEG + GAP), !plate.done());
         let flown = self.main.rail_fly;
         let segment = |this: &mut Self, ix: usize, cx: &mut Context<Self>| {
             let section = sections[ix];
             let (icon, words) = section_look(section);
             let key = format!("main-rail-{section}");
             let open = ix == at;
-            let ink = if open { theme.foreground } else { mix(theme.muted_foreground, theme.foreground, lit(&key).0) };
+            let sign = crate::widgets::turned(&key, icon, open);
+            let ink = if open { theme.foreground } else { mix(theme.muted_foreground, theme.foreground, lit(&key)) };
             let _ = this;
             div()
                 .id(ElementId::Name(key.clone().into()))
@@ -1141,7 +1164,7 @@ impl Toki {
                 .justify_center()
                 .rounded(px(8.))
                 .cursor_pointer()
-                .bg(wash.opacity(wash.a * 0.6 * if open { 0. } else { lit(&key).0 }))
+                .bg(wash.opacity(wash.a * 0.6 * if open { 0. } else { lit(&key) }))
                 .child(hover_layer(key))
                 .managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(t(words), window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1155,7 +1178,7 @@ impl Toki {
                     }
                     cx.notify();
                 }))
-                .child(Icon::default().path(icon).with_size(px(17.)).text_color(ink))
+                .child(Icon::default().path(sign).with_size(px(17.)).text_color(ink))
                 .into_any_element()
         };
         let segs: Vec<AnyElement> = (0..sections.len()).map(|ix| segment(self, ix, cx)).collect();
@@ -1235,9 +1258,9 @@ impl Toki {
         // and its switch).
         let section = self.section_card(ground, &theme, cx).mt(px(SIDE_GUTTER)).mb(px(SIDE_GUTTER)).mx(px(SIDE_GUTTER)).flex_1().min_h_0();
         let switch = self.section_switch(ground, &theme, cx);
-        let gear_lit = lit("main-side-gear").0;
+        let gear_lit = lit("main-side-gear");
         let waiting = self.update.found.is_some();
-        let gear_dot = self.motion.presence("main-gear-dot", waiting, cx);
+        let gear_dot = self.motion.amount("main-gear-dot", waiting, cx);
         let gear = div()
             .id("side-gear")
             .relative()
@@ -1312,8 +1335,8 @@ impl Toki {
     /// the rail flies it out beside itself.
     fn section_card(&mut self, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let section = self.section();
-        self.scrollers.name(&self.main.side_scroll);
-        self.scrollers.name(&self.main.list_scroll);
+        self.main.scrollers.name(&self.main.side_scroll);
+        self.main.scrollers.name(&self.main.list_scroll);
         let coming = self.motion.amount(&format!("main-section-{section}"), true, cx).unwrap_or(1.);
         let (rows, handle, id) = match section {
             "reminders" => (self.render_lists(theme, cx), self.main.list_scroll.clone(), "main-lists"),
@@ -1376,7 +1399,7 @@ impl Toki {
             .items_center()
             .rounded_t(px(9.))
             .cursor_pointer()
-            .bg(gray.blend(theme.foreground.opacity((0.04 * lit(&key).0).max(0.06 * ground))))
+            .bg(gray.blend(theme.foreground.opacity((0.04 * lit(&key)).max(0.06 * ground))))
             .child(hover_layer(key))
             .when(plated.is_some(), |d| d.child(next_frame()))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1414,7 +1437,7 @@ impl Toki {
     fn section_switch(&mut self, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let key = "main-section-switch";
         let listed = self.menus.open.is_some() && matches!(self.menu_on, Some(crate::edit::MenuOn::Sections));
-        let lit_now = if listed { 1. } else { 0.6 * lit(key).0 };
+        let lit_now = if listed { 1. } else { 0.6 * lit(key) };
         let (icon, name) = section_look(self.section());
         let dim = ground.l < 0.5;
         let face = ground.blend(theme.foreground.opacity(if dim { 0.05 } else { 0.035 }));
@@ -1443,7 +1466,7 @@ impl Toki {
             .border_1()
             .border_color(theme.foreground.opacity(0.1))
             .bg(face)
-            .text_color(mix(theme.muted_foreground, theme.foreground, lit_now.max(lit(key).0)))
+            .text_color(mix(theme.muted_foreground, theme.foreground, lit_now.max(lit(key))))
             .cursor_pointer()
             .child(hover_layer(key))
             .child(row)
@@ -1481,8 +1504,7 @@ impl Toki {
             .items_center()
             .rounded(px(7.))
             .cursor_pointer()
-            .bg(theme.foreground.opacity(0.06 * lit(&hover).0))
-            .child(hover_layer(hover))
+            .lights(hover, theme.foreground.opacity(0.06))
             .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
@@ -1533,14 +1555,11 @@ impl Toki {
         let days = grid(month, week_start);
         let weeks = days.len() / 7;
         self.main.mini_h.set(weeks as f32 * MINI_H, self.main.mini_turned.is_some());
-        let ease = |at: Instant, over: Duration| {
-            let t = at.elapsed().as_secs_f32() / over.as_secs_f32();
-            if t >= 1. { (1., false) } else { (gpui::ease_out_quint()(t), true) }
-        };
+        let ease = crate::widgets::run;
         let (t_month, month_moves) = self.main.mini_turned.map_or((1., false), |(at, _)| ease(at, crate::widgets::PAGE_IN));
         let way = self.main.mini_turned.map_or(0., |(_, w)| w);
         let coming = |d: Div| d.relative().top(px(way * 6. * (1. - t_month))).opacity(t_month).when(month_moves, |d| d.child(next_frame()));
-        let wash = |key: &str| theme.foreground.opacity(0.08 * lit(key).0);
+        let wash = |key: &str| theme.foreground.opacity(0.08 * lit(key));
         let step = |id: &'static str, icon: &'static str, by: i32, label: &'static str, cx: &mut Context<Self>| {
             let key = format!("main-{id}");
             div()
@@ -1636,7 +1655,7 @@ impl Toki {
                 let day = *day;
                 let key = format!("main-mini-{}", day.number());
                 let (is_today, inside) = (day == today, day.month == month.month);
-                let ground = if (day != chosen || view == "week") && !is_today { lit(&key).0 } else { 0. };
+                let ground = if (day != chosen || view == "week") && !is_today { lit(&key) } else { 0. };
                 let ink = if is_today { theme.primary_foreground } else { theme.foreground };
                 let disc = |d: Div| d.absolute().top(px((MINI_H - MINI_DISC) / 2.)).left(px((cell - MINI_DISC) / 2.)).size(px(MINI_DISC)).rounded_full();
                 div()
@@ -1831,7 +1850,7 @@ impl Toki {
             .items_center()
             .rounded(px(7.))
             .cursor_pointer()
-            .bg(theme.foreground.opacity((0.06 * lit(&row_key).0).max(0.12 * plate)))
+            .bg(theme.foreground.opacity((0.06 * lit(&row_key)).max(0.12 * plate)))
             .child(hover_layer(row_key))
             .when(plated.is_some(), |d| d.child(next_frame()))
             .child(
@@ -1846,8 +1865,7 @@ impl Toki {
                     .justify_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .bg(theme.foreground.opacity(0.1 * lit(&key).0))
-                    .child(hover_layer(key))
+                    .lights(key, theme.foreground.opacity(0.1))
                     .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 let id = id.clone();
@@ -1938,7 +1956,7 @@ impl Toki {
             .items_center()
             .rounded(px(7.))
             .cursor_pointer()
-            .bg(theme.foreground.opacity((0.08 * lit(&hover).0).max(0.12 * plate)))
+            .bg(theme.foreground.opacity((0.08 * lit(&hover)).max(0.12 * plate)))
             .child(hover_layer(hover))
             .when(chosen.is_some(), |d| d.child(next_frame()))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
@@ -2024,7 +2042,7 @@ impl Toki {
         let zone = calendar.then(|| {
             let key = "main-zone";
             let listed = self.menus.open.is_some() && matches!(self.menu_on, Some(crate::edit::MenuOn::Zone));
-            let on = if listed { 1. } else { lit(key).0 };
+            let on = if listed { 1. } else { lit(key) };
             let places = self.main.places.clone();
             h_flex()
                 .id(key)
@@ -2069,7 +2087,7 @@ impl Toki {
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .bg(theme.foreground.opacity(0.05 + 0.06 * lit(&key).0))
+                    .bg(theme.foreground.opacity(0.05 + 0.06 * lit(&key)))
                     .child(hover_layer(key))
                     .managed_tooltip(move |window, cx| tip(keys, window, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -2088,7 +2106,7 @@ impl Toki {
                 .items_center()
                 .rounded_full()
                 .cursor_pointer()
-                .bg(theme.primary.blend(theme.primary_foreground.opacity(0.12 * lit(today_key).0)))
+                .bg(theme.primary.blend(theme.primary_foreground.opacity(0.12 * lit(today_key))))
                 .text_color(theme.primary_foreground)
                 .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -2101,8 +2119,32 @@ impl Toki {
                 }))
                 .child(t("Today"));
             let (t_page, way, moving) = self.turning();
-            let title = title.map(|title| div().relative().min_w_0().truncate().top(px(way * 4. * (1. - t_page))).opacity(t_page).when(moving, |d| d.child(next_frame())).text_size(px(20.)).font_weight(FontWeight::BOLD).whitespace_nowrap().child(words(title)));
-            let nav = h_flex().flex_shrink_0().gap(px(if tight { 6. } else { 8. })).items_center().child(step("main-before", "icons/chevron-left.svg", -1, "⌘[", cx)).child(today).child(step("main-after", "icons/chevron-right.svg", 1, "⌘]", cx));
+            // The page's name, pressed for another date (`goto.rs`), lit
+            // while that is asked.
+            let (key, places) = ("main-title", self.main.places.clone());
+            let asked = self.main.goto.is_some();
+            let title = title.map(|title| {
+                h_flex()
+                    .id(key)
+                    .relative()
+                    .min_w_0()
+                    .h(px(30.))
+                    .px(px(8.))
+                    .mx(px(-8.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .lights_or(key, asked, theme.foreground.opacity(0.06), theme.foreground.opacity(0.06))
+                    .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:title".into(), b); }, |_, _, _, _| ()).absolute().inset_0())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when(!asked, |d| d.managed_tooltip(|window, cx| tip(crate::goto::tip_words(), window, cx)))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.go_to_date(window, cx);
+                    }))
+                    .child(div().relative().min_w_0().truncate().top(px(way * 4. * (1. - t_page))).opacity(t_page).when(moving, |d| d.child(next_frame())).text_size(px(20.)).font_weight(FontWeight::BOLD).whitespace_nowrap().child(words(title)))
+            });
+            let nav_places = self.main.places.clone();
+            let nav = h_flex().relative().child(canvas(move |b, _, _| { nav_places.borrow_mut().insert("main:nav".into(), b); }, |_, _, _, _| ()).absolute().inset_0()).flex_shrink_0().gap(px(if tight { 6. } else { 8. })).items_center().child(step("main-before", "icons/chevron-left.svg", -1, "⌘[", cx)).child(today).child(step("main-after", "icons/chevron-right.svg", 1, "⌘]", cx));
             (title, nav)
         });
         let (title, nav) = head.unzip();
@@ -2283,36 +2325,26 @@ impl Toki {
             "week" => self.week_sections(key, cx),
             "year" => self.year_sections(d.year, cx),
             _ => {
-                // A day of many: the rows away from what the list shows are
-                // boxes as tall as they were drawn, so a frame lays out what
-                // its room holds.
-                let room = self.main.panel_scroll.bounds();
-                let (from, to) = (-f32::from(self.main.panel_scroll.offset().y), -f32::from(self.main.panel_scroll.offset().y) + f32::from(room.size.height));
-                let mut at = self.main.panel_rows_top.get();
-                let mut rows: Vec<AnyElement> = Vec::new();
+                let mut rows = crate::sight::Rows::new(&self.main.panel_scroll, self.main.panel_rows_top.get(), PANEL_ROW_GAP, PANEL_ROW_GUESS);
                 for item in self.day_things(d) {
                     let key = match &item {
                         crate::views::Owned::Event(e) => event_key(e),
                         crate::views::Owned::Reminder(r) => row_key(r),
                     };
                     let open = self.detail.as_ref().is_some_and(|o| o.key == key);
-                    if let Some(h) = self.main.places.borrow().get(&format!("main:panel-{key}")).map(|b| f32::from(b.size.height)) {
-                        let top = at;
-                        at += h + PANEL_ROW_GAP;
-                        if !open && room.size.height > px(0.) && (top + h < from - PANEL_AROUND || top > to + PANEL_AROUND) {
-                            rows.push(div().h(px(h)).flex_shrink_0().into_any_element());
-                            continue;
-                        }
+                    let tall = self.main.places.borrow().get(&format!("main:panel-{key}")).map(|b| f32::from(b.size.height));
+                    if !rows.passes(tall, open) {
+                        rows.row(self.panel_row(item, &theme, cx));
                     }
-                    rows.push(self.panel_row(item, &theme, cx));
                 }
                 let empty = rows.is_empty();
+                let rows = rows.done();
                 let (top_at, list) = (self.main.panel_rows_top.clone(), self.main.panel_scroll.clone());
                 let mark = canvas(move |b, _, _| top_at.set(f32::from(b.origin.y - list.bounds().origin.y - list.offset().y)), |_, _, _, _| ()).absolute().top_0().left_0().size_0();
                 vec![v_flex().relative().mx(px(-6.)).gap(px(PANEL_ROW_GAP)).child(mark).children(rows).when(empty, |l| l.child(div().px(px(6.)).py(px(4.)).text_color(theme.muted_foreground).child(words(t("Nothing on this day"))))).into_any_element()]
             }
         });
-        self.scrollers.name(&self.main.panel_scroll);
+        self.main.scrollers.name(&self.main.panel_scroll);
         let body = v_flex()
             .id("main-panel-list")
             .flex_1()
@@ -2377,7 +2409,7 @@ impl Toki {
         let hover = format!("main-thing-{place}");
         let shown = self.motion.amount(&format!("main-open-{place}"), open, cx).unwrap_or(if open { 1. } else { 0. });
         let dark = theme.mode.is_dark();
-        let ground = mix(ink.opacity(if dark { 0.2 } else { 0.13 }), ink.opacity(if dark { 0.3 } else { 0.21 }), lit(&hover).0.max(shown));
+        let ground = mix(ink.opacity(if dark { 0.2 } else { 0.13 }), ink.opacity(if dark { 0.3 } else { 0.21 }), lit(&hover).max(shown));
         let (places, at, pressed, menu_key) = (self.main.places.clone(), place.clone(), key.clone(), key.clone());
         let anchor = place.clone();
         h_flex()
@@ -2427,7 +2459,7 @@ impl Toki {
             return;
         }
         let Some(beside) = self.main_beside(&place, cx) else { return };
-        self.open_beside(key, beside, None, false, cx);
+        self.open_beside(key, beside, None, None, cx);
     }
 
     /// A thing's editor beside its place on the page.

@@ -26,7 +26,7 @@ use crate::fonts::{cjk_native, ready, Families, Slot, AUTO, CJK, CUSTOM, SANS, S
 use crate::i18n::{t, tf};
 use crate::settings::{group, line};
 use crate::toki::Toki;
-use crate::widgets::{chosen, choice_pill, hover_layer, lit, mix, next_frame, swallow_click, tip, Press};
+use crate::widgets::{chosen, choice_pill, hover_layer, lit, mix, swallow_click, tip, Press};
 
 const TILE_H: f32 = 58.;
 const TILE_GAP: f32 = 8.;
@@ -45,7 +45,7 @@ pub(crate) struct Faces {
     /// The list open for a row's Custom tile, and the line ↑ and ↓ are on.
     list: Option<(Slot, usize)>,
     query: Option<Entity<InputState>>,
-    scroll: ScrollHandle,
+    pub(crate) scroll: ScrollHandle,
     /// The machine's families, read the first time the list is opened.
     families: Option<Rc<Families>>,
     reading: bool,
@@ -96,8 +96,8 @@ impl Toki {
                 false => tf("Download {size}", &[("size", &pack.map_or_else(String::new, |p| megabytes(p.bytes)))]).into(),
             });
             let mark = (!here).then(|| {
-                let (icon, ink) = if failed && came.is_none() { ("icons/triangle-alert.svg", theme.danger) } else { ("icons/download.svg", quiet) };
-                div().absolute().top(px(7.)).right(px(8.)).child(Icon::default().path(icon).with_size(px(12.)).text_color(ink))
+                let (sign, ink) = if failed && came.is_none() { ("icons/triangle-alert.svg", theme.danger) } else { ("icons/download.svg", quiet) };
+                div().absolute().top(px(7.)).right(px(8.)).child(Icon::default().path(sign).with_size(px(12.)).text_color(ink))
             });
             let bar = came.map(|part| div().absolute().left(px(10.)).right(px(10.)).bottom(px(3.)).h(px(2.)).rounded_full().bg(theme.border).child(div().h_full().w(relative(part)).rounded_full().bg(theme.primary)));
             v_flex()
@@ -113,11 +113,10 @@ impl Toki {
                 .cursor_pointer()
                 .map(|d| {
                     // The chosen one's edge and wash come and go with it.
-                    let (on, moving) = chosen(&format!("set-face-on-{key}"), active);
+                    let on = chosen(&format!("set-face-on-{key}"), active);
                     d.bg(mix(tile_ground, theme.primary.opacity(0.08), on))
-                        .border_color(mix(mix(theme.border, theme.muted_foreground, lit(&format!("set-face-{key}")).0), theme.primary, on))
+                        .border_color(mix(mix(theme.border, theme.muted_foreground, lit(&format!("set-face-{key}"))), theme.primary, on))
                         .child(hover_layer(format!("set-face-{key}")))
-                        .when(moving, |d| d.child(next_frame()))
                 })
                 .child(div().whitespace_nowrap().overflow_hidden().text_size(px(sample_px)).line_height(px(28.)).font_family(if here { family } else { window_face.clone() }).when(!here, |d| d.text_color(quiet)).child(sample))
                 .child(div().truncate().text_size(px(11.5)).text_color(if active { theme.foreground } else { quiet }).child(name))
@@ -240,7 +239,8 @@ impl Toki {
 
     fn keep_faces(&mut self, cx: &mut Context<Self>) {
         let f = self.cfg.font.clone();
-        let _ = Config::edit(|c| c.font = f);
+        let done = Config::edit(|c| c.font = f);
+        self.kept(done);
         self.set_font(cx);
         self.show_look(cx);
         cx.notify();
@@ -364,7 +364,7 @@ impl Toki {
         let moving = self.motion.amount(&clear_key, !none, cx);
         let clear = (!none || moving.is_some()).then(|| {
             let over = if theme.mode.is_dark() { theme.foreground.opacity(0.12) } else { theme.muted };
-            let x_lit = crate::widgets::lit(&format!("set-{clear_key}-x")).0;
+            let x_lit = crate::widgets::lit(&format!("set-{clear_key}-x"));
             div()
                 .id(SharedString::from(format!("{clear_key}-x")))
                 .absolute()
@@ -405,11 +405,10 @@ impl Toki {
             .border_1()
             .cursor_pointer()
             .map(|d| {
-                let (on, moving) = chosen(&format!("set-face-custom-on-{slot:?}"), lit);
+                let on = chosen(&format!("set-face-custom-on-{slot:?}"), lit);
                 d.bg(mix(ground, theme.primary.opacity(0.08), on))
-                    .border_color(mix(mix(theme.border, quiet, crate::widgets::lit(&format!("set-face-custom-{slot:?}")).0), theme.primary, on))
+                    .border_color(mix(mix(theme.border, quiet, crate::widgets::lit(&format!("set-face-custom-{slot:?}"))), theme.primary, on))
                     .child(hover_layer(format!("set-face-custom-{slot:?}")))
-                    .when(moving, |d| d.child(next_frame()))
             })
             .child(div().whitespace_nowrap().overflow_hidden().text_size(px(sample_px)).line_height(px(28.)).font_family(face).when(none, |d| d.text_color(quiet)).child(sample))
             .child(h_flex().gap(px(2.)).items_center().child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(if active { theme.foreground } else { quiet }).child(name)).child(mark))
@@ -622,7 +621,7 @@ impl Toki {
                             .cursor_pointer()
                             .text_size(px(13.))
                             .when(ix == at, |d| d.bg(if dark { theme.foreground.opacity(0.11) } else { theme.list_hover }))
-                            .when(ix != at, |d| d.bg(over.opacity(over.a * lit(&hover).0)))
+                            .when(ix != at, |d| d.bg(over.opacity(over.a * lit(&hover))))
                             .child(hover_layer(hover))
                             .child(div().flex_1().min_w_0().truncate().child(families.shown(&family)))
                             .when(on, |d| d.child(Icon::new(gpui_component::IconName::Check).with_size(px(12.)).text_color(theme.link)))

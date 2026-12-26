@@ -24,7 +24,7 @@ use crate::fonts::words;
 use crate::i18n::{phrase, t, tf};
 use crate::menu::{Entry, Menus};
 use crate::sources::{hsla, same_color, SourceJob, SWATCHES};
-use crate::widgets::{anchor, choice_pill, hover_layer, lit, swallow_click, Anchors, Press};
+use crate::widgets::{Lights as _, anchor, choice_pill, hover_layer, lit, swallow_click, Anchors, Press};
 
 const LABEL_W: f32 = 68.;
 const LINE_H: f32 = 34.;
@@ -287,7 +287,7 @@ impl Detail {
                 .rounded(px(7.))
                 .border_1()
                 .border_color(ink.opacity(0.16))
-                .bg(ink.opacity(0.06 * lit(&key).0))
+                .bg(ink.opacity(0.06 * lit(&key)))
                 .text_size(px(12.5))
                 .cursor_pointer()
                 .child(anchor(&anchors, id))
@@ -307,8 +307,7 @@ impl Detail {
                 .justify_center()
                 .rounded(px(7.))
                 .cursor_pointer()
-                .bg(ink.opacity(0.07 * lit(&key).0))
-                .child(hover_layer(key))
+                .lights(key, ink.opacity(0.07))
                 .managed_tooltip(move |window, cx| crate::widgets::tip(tip_words, window, cx))
                 .child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.muted_foreground))
         };
@@ -329,7 +328,7 @@ impl Detail {
                 .rounded_full()
                 .cursor_pointer()
                 .border_2()
-                .border_color(ink.opacity(if same_color(c, color) { 0.55 } else { 0.25 * lit(&key).0 }))
+                .border_color(ink.opacity(if same_color(c, color) { 0.55 } else { 0.25 * lit(&key) }))
                 .child(hover_layer(key))
                 .child(div().size(px(16.)).rounded_full().bg(hsla(c)))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -350,7 +349,7 @@ impl Detail {
                 .rounded_full()
                 .cursor_pointer()
                 .border_2()
-                .border_color(ink.opacity(if own { 0.55 } else { 0.25 * lit(custom_key).0 }))
+                .border_color(ink.opacity(if own { 0.55 } else { 0.25 * lit(custom_key) }))
                 .child(hover_layer(custom_key))
                 .managed_tooltip(|window, cx| crate::widgets::tip(t("Custom Color…"), window, cx))
                 .child(div().size(px(16.)).rounded_full().flex().items_center().justify_center().when(own, |d| d.bg(hsla(color))).when(!own, |d| d.border_1().border_color(ink.opacity(0.3)).child(Icon::default().path("icons/plus.svg").with_size(px(10.)).text_color(theme.muted_foreground))))

@@ -15,10 +15,16 @@ use crate::fonts::words;
 use crate::i18n::t;
 use crate::sys::{day_text, time_text, Shape};
 use crate::toki::{color, row_key, Toki};
-use crate::widgets::{hover_layer, lit, mix, next_frame, swallow_click};
+use crate::widgets::{Lights as _, hover_layer, lit, mix, next_frame, swallow_click};
 
 /// Everything readable stands in one column this wide, in the middle.
 const READ_W: f32 = 720.;
+
+/// How far down the page its reminders begin, how tall a group's name is, and
+/// about how tall a reminder before it is drawn.
+const HEAD_H: f32 = 76.;
+const GROUP_H: f32 = 41.;
+const TASK_GUESS: f32 = 62.;
 
 impl Toki {
     /// The reminders of the list shown, open ones and those leaving.
@@ -49,14 +55,22 @@ impl Toki {
             .justify_between()
             .child(div().text_size(px(26.)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(words(self.list_name(&self.main.list))))
             .child(div().text_size(px(26.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(count.to_string()));
-        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut rows = crate::sight::Rows::new(&self.main.page_scroll, HEAD_H, 0., TASK_GUESS);
         for (group, list) in found {
-            rows.push(div().pt(px(16.)).pb(px(4.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(if group == Group::Overdue { theme.danger } else { theme.muted_foreground }).child(words(group_name(group))).into_any_element());
+            let name = div().pt(px(16.)).pb(px(4.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(if group == Group::Overdue { theme.danger } else { theme.muted_foreground }).child(words(group_name(group))).into_any_element();
+            // A name is drawn wherever it is: there are few.
+            rows.passes(Some(GROUP_H), true);
+            rows.row(name);
             for r in list {
-                rows.push(self.render_task(&r, !one_list, cx));
+                let key = row_key(&r);
+                let tall = self.main.places.borrow().get(&format!("main:task-{key}")).map(|b| f32::from(b.size.height));
+                if !rows.passes(tall, self.left.contains_key(&key) || self.detail.as_ref().is_some_and(|d| d.key == key)) {
+                    rows.row(self.render_task(&r, !one_list, cx));
+                }
             }
         }
         let empty = rows.is_empty();
+        let rows = rows.done();
         // A line at the foot to write a new one on.
         let key = "main-task-new".to_string();
         let places = self.main.places.clone();
@@ -71,8 +85,7 @@ impl Toki {
             .rounded(px(8.))
             .cursor_pointer()
             .text_color(theme.muted_foreground)
-            .bg(theme.foreground.opacity(0.05 * lit(&key).0))
-            .child(hover_layer(key))
+            .lights(key, theme.foreground.opacity(0.05))
             .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:task-new".into(), b); }, |_, _, _, _| ()).absolute().inset_0())
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
@@ -80,9 +93,9 @@ impl Toki {
                 this.main_new(true, None, cx);
                 this.main_anchor = None;
             }))
-            .child(Icon::default().path("icons/circle-plus.svg").with_size(px(17.)))
+            .child(Icon::default().path(crate::widgets::lively("main-task-new", "icons/circle-plus.svg")).with_size(px(17.)))
             .child(words(t("New Reminder")));
-        self.scrollers.name(&self.main.page_scroll);
+        self.main.scrollers.name(&self.main.page_scroll);
         let list = v_flex()
             .w_full()
             .max_w(px(READ_W))
@@ -113,7 +126,7 @@ impl Toki {
         let done = self.flips.get(&r.id).copied().unwrap_or(leaving.is_some_and(|l| l.ticked) || r.done);
         let filling = self.motion.amount(&format!("main-tick-{}", r.id), done, cx).unwrap_or(if done { 1. } else { 0. });
         let ring_key = format!("main-ring-{key}");
-        let ring = lit(&ring_key).0;
+        let ring = lit(&ring_key);
         let id = r.id.clone();
         let tick = div()
             .id(ElementId::Name(format!("main-tick-{key}").into()))
@@ -153,8 +166,8 @@ impl Toki {
         if let Some(d) = due {
             facts.push(div().text_color(if overdue { theme.danger } else { theme.muted_foreground }).child(words(d)).into_any_element());
         }
-        if let Some((every, n)) = r.repeats {
-            facts.push(h_flex().gap(px(3.)).items_center().text_color(theme.muted_foreground).child(Icon::default().path("icons/refresh.svg").with_size(px(11.))).child(words(group_name(Group::Each(every, n)))).into_any_element());
+        if let Some((every, n)) = r.repeats() {
+            facts.push(h_flex().gap(px(3.)).items_center().text_color(theme.muted_foreground).child(Icon::default().path("icons/repeat.svg").with_size(px(11.))).child(words(group_name(Group::Each(every, n)))).into_any_element());
         }
         if with_list {
             if let Some(s) = &source {
@@ -164,7 +177,7 @@ impl Toki {
         let place = format!("main:task-{key}");
         let hover = format!("main-task-{key}");
         let open = self.detail.as_ref().is_some_and(|d| d.key == key);
-        let ground = theme.foreground.opacity(mix(theme.foreground.opacity(0.), theme.foreground.opacity(0.05), lit(&hover).0.max(if open { 1. } else { 0. })).a);
+        let ground = theme.foreground.opacity(mix(theme.foreground.opacity(0.), theme.foreground.opacity(0.05), lit(&hover).max(if open { 1. } else { 0. })).a);
         let (places, at, pressed, anchor, menu_key, menu_place) = (self.main.places.clone(), place.clone(), key.clone(), place.clone(), key.clone(), place.clone());
         h_flex()
             .id(ElementId::Name(place.clone().into()))

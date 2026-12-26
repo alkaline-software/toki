@@ -10,7 +10,9 @@
 //!
 //! ⌘Z takes back a tick, a new thing, a change and a removal, in the order
 //! they were done. A change to every future time of a repeating event is
-//! not taken back, since what it replaced cannot be written again whole.
+//! taken back by the way back, for every time after it too; only one that
+//! ended after so many times, put away from the middle, is not, since how
+//! many were left is not known.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -23,10 +25,12 @@ use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaSta
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, Size, Theme};
 
 use toki_core::agenda::{Due, Event, Every, Moment, Reminder};
-use toki_core::day::{grid, month_from, Day};
+use toki_core::day::{month_from, Day};
 use toki_core::edit::{parse_time, EventDraft, EventZone, ReminderDraft};
+use toki_core::ics::Rule;
 
-use crate::card::{group_name, seen};
+use crate::card::seen;
+use crate::days::DAYS_W;
 use crate::detail::Detail;
 use crate::fonts::words;
 use crate::i18n::{phrase, t, tf};
@@ -47,7 +51,7 @@ pub(crate) enum Target {
 
 impl Target {
     pub(crate) fn of_event(e: &Event) -> Self {
-        Target::Event { id: e.id.clone(), start: e.start, repeats: e.repeats.is_some() }
+        Target::Event { id: e.id.clone(), start: e.start, repeats: e.rule.is_some() }
     }
 
     pub(crate) fn is_new(&self) -> bool {
@@ -74,14 +78,15 @@ pub(crate) enum Op {
     Skip(String, Option<Due>),
     /// Made: taken back by putting it away.
     Made { at: Target, draft: Draft },
-    /// Changed from `before` to `after`: taken back by writing `before`.
-    Changed { at: Target, before: Draft, after: Draft },
+    /// Changed from `before` to `after`, with `future` every time after it
+    /// too: taken back by writing `before`.
+    Changed { at: Target, before: Draft, after: Draft, future: bool },
     /// Put away: taken back by making it again, where it is then.
-    Gone { at: Option<Target>, draft: Draft },
+    Gone { at: Option<Target>, draft: Draft, future: bool },
 }
 
 /// A write for the store's thread.
-enum Job {
+pub(crate) enum Job {
     Save { at: Target, was: Option<Draft>, draft: Draft },
     Remove { at: Target },
 }
@@ -102,6 +107,9 @@ impl Toki {
     pub(crate) fn day_menu(&mut self, day: Day, at: Point<Pixels>, cx: &mut Context<Self>) {
         let mut entries = self.new_entries(true);
         entries.extend([Entry::Rule, choice("copy-date", "icons/copy.svg", t("Copy Date"))]);
+        if self.writable(false) && cx.read_from_clipboard().is_some_and(|c| pastes(&c)) {
+            entries.push(choice("paste", "icons/clipboard.svg", t("Paste")));
+        }
         if day != self.today {
             entries.push(choice("today", "icons/calendar.svg", t("Go to Today")));
         }
@@ -142,6 +150,13 @@ impl Toki {
                 entries.push(choice("edit", "icons/pencil-simple.svg", t("Edit")));
             }
             entries.push(choice("copy", "icons/copy.svg", t("Copy")));
+            if self.writable(false) {
+                entries.push(choice("duplicate", "icons/copy-plus.svg", t("Duplicate")));
+            }
+            entries.push(choice("export", "icons/file-export.svg", t("Export…")));
+            if e.invite.is_some() {
+                entries.extend([Entry::Rule, choice("answer", "icons/external-link.svg", t("Answer in Calendar"))]);
+            }
             if mine {
                 entries.extend([Entry::Rule, danger("delete", "icons/trash.svg", t("Delete Event"))]);
             }
@@ -153,6 +168,9 @@ impl Toki {
                 entries.push(choice("edit", "icons/pencil-simple.svg", t("Edit")));
             }
             entries.push(choice("copy", "icons/copy.svg", t("Copy")));
+            if mine {
+                entries.push(choice("duplicate", "icons/copy-plus.svg", t("Duplicate")));
+            }
             if mine && !r.done {
                 entries.push(Entry::Rule);
                 if r.due.is_none_or(|d| d.on() != today) {
@@ -300,6 +318,7 @@ impl Toki {
                 entries.push(choice("show-all", "icons/eye.svg", t("Show All Calendars")));
             }
             entries.push(if on { choice("hide", "icons/eye-off.svg", t("Hide This Calendar")) } else { choice("show", "icons/eye.svg", t("Show This Calendar")) });
+            entries.extend([Entry::Rule, choice("export", "icons/file-export.svg", t("Export…"))]);
         } else if self.writable(true) {
             entries.push(choice("new-reminder", "icons/circle-plus.svg", t("New Reminder")));
         }
@@ -352,10 +371,17 @@ impl Toki {
             (MenuOn::Day(_), "today") => self.go_today(cx),
             (MenuOn::Row(key), "edit") => self.begin_edit(key, cx),
             (MenuOn::Row(key), "copy") => {
-                if let Some(text) = self.row_words(&key) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.copy_thing(Some(key), cx);
+            }
+            (MenuOn::Row(key), "duplicate") => self.duplicate(Some(key), cx),
+            (MenuOn::Row(key), "export") => self.export_event(&key, cx),
+            (MenuOn::Row(key), "answer") => {
+                if let Some(e) = self.events.iter().find(|e| event_key(e) == key) {
+                    Self::answer_in_calendar(e);
                 }
             }
+            (MenuOn::Day(day), "paste") => self.paste_on(day, cx),
+            (MenuOn::Source(_, id), "export") => self.export_calendar(id, cx),
             (MenuOn::Row(key), "delete") => self.ask_delete(key, cx),
             (MenuOn::Row(key), "tick" | "untick") => {
                 if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
@@ -453,7 +479,7 @@ impl Toki {
     }
 
     /// A row as it is copied: its name, when, and where.
-    fn row_words(&self, key: &str) -> Option<String> {
+    pub(crate) fn row_words(&self, key: &str) -> Option<String> {
         if let Some(e) = self.events.iter().find(|e| event_key(e) == key) {
             let when = if e.all_day {
                 let last = e.last_day();
@@ -514,14 +540,14 @@ impl Toki {
     /// of a repeating event, once the details have asked which.
     pub(crate) fn ask_delete(&mut self, key: String, cx: &mut Context<Self>) {
         if let Some(e) = self.events.iter().find(|e| event_key(e) == key && !e.fixed) {
-            if e.repeats.is_some() {
+            if e.rule.is_some() {
                 self.open_asking(key, cx);
                 return;
             }
             let (at, draft) = (Target::of_event(e), Draft::Event(crate::sys::event_draft(e)));
             self.remove(at, draft, false, cx);
         } else if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
-            if r.repeats.is_some() && r.due.is_some() && !r.done {
+            if r.rule.is_some() && r.due.is_some() && !r.done {
                 self.open_asking(key, cx);
                 return;
             }
@@ -547,7 +573,7 @@ impl Toki {
             None => {
                 let due = match back {
                     Some(due) => due,
-                    None => r.due.zip(r.repeats).map(|(d, (every, n))| d.next(every, n)),
+                    None => r.due.zip(r.rule.as_ref()).and_then(|(d, rule)| d.next(rule)),
                 };
                 let mut now = self.reminders.clone();
                 now.iter_mut().filter(|x| x.id == id).for_each(|x| x.due = due);
@@ -561,8 +587,7 @@ impl Toki {
                 this.writing = false;
                 match said {
                     Err(why) => {
-                        this.notice_quiet = false;
-                        this.notice = Some((tf("It could not be written: {why}", &[("why", &why)]).into(), Cell::default()));
+                        this.say(tf("It could not be written: {why}", &[("why", &why)]));
                     }
                     Ok(()) => {
                         let op = Op::Skip(id, was);
@@ -570,8 +595,7 @@ impl Toki {
                             Way::Done => {
                                 this.redo.clear();
                                 this.undo.push(op);
-                                this.notice = Some((t("Deleted. ⌘Z brings it back.").into(), Cell::default()));
-                                this.notice_quiet = true;
+                                this.say_quietly(t("Deleted. ⌘Z brings it back."));
                             }
                             Way::Undone => this.redo.push(op),
                             Way::Redone => this.undo.push(op),
@@ -592,13 +616,25 @@ impl Toki {
 
     // -- writing ---------------------------------------------------------------------------
 
-    /// What the editor holds written: made, or changed from `was`.
-    pub(crate) fn write(&mut self, at: Target, was: Option<Draft>, draft: Draft, future: bool, cx: &mut Context<Self>) {
+    /// What the editor holds written: made, or changed from `was`. Another
+    /// day for a repeating event and all after it takes its rule along.
+    pub(crate) fn write(&mut self, at: Target, was: Option<Draft>, mut draft: Draft, future: bool, cx: &mut Context<Self>) {
+        let future = future || at.repeats() && repeat_changed(was.as_ref(), &draft);
+        if let (true, Some(Draft::Event(w)), Draft::Event(d)) = (future, &was, &mut draft) {
+            if d.repeat == w.repeat {
+                d.repeat = d.repeat.as_ref().map(|r| r.carried(w.from.day, d.from.day));
+            }
+        }
         self.run(Job::Save { at, was, draft }, future, Way::Done, cx);
     }
 
-    /// A thing put away, `draft` kept to make it again with ⌘Z.
-    pub(crate) fn remove(&mut self, at: Target, draft: Draft, future: bool, cx: &mut Context<Self>) {
+    /// A thing put away, `draft` kept to make it again with ⌘Z: one time of
+    /// a repeating event comes back by itself, and one with all after it as
+    /// the event that repeats from there.
+    pub(crate) fn remove(&mut self, at: Target, mut draft: Draft, future: bool, cx: &mut Context<Self>) {
+        if let (Draft::Event(d), false) = (&mut draft, future) {
+            d.repeat = None;
+        }
         self.forget_row(&at);
         self.gone_draft = Some(draft);
         self.run(Job::Remove { at }, future, Way::Done, cx);
@@ -616,11 +652,12 @@ impl Toki {
             }
             Some(Op::Skip(id, was)) => self.skip(id, Some(was), Way::Undone, cx),
             Some(Op::Made { at, draft }) => {
+                let repeats = at.repeats();
                 self.forget_row(&at);
                 self.gone_draft = Some(draft);
-                self.run(Job::Remove { at }, false, Way::Undone, cx);
+                self.run(Job::Remove { at }, repeats, Way::Undone, cx);
             }
-            Some(Op::Changed { at, before, after }) => self.run(Job::Save { at, was: Some(after), draft: before }, false, Way::Undone, cx),
+            Some(Op::Changed { at, before, after, future }) => self.run(Job::Save { at, was: Some(after), draft: before }, future, Way::Undone, cx),
             Some(Op::Gone { draft, .. }) => {
                 let at = if matches!(draft, Draft::Event(_)) { Target::NewEvent } else { Target::NewReminder };
                 self.run(Job::Save { at, was: None, draft }, false, Way::Undone, cx);
@@ -644,11 +681,11 @@ impl Toki {
                 let at = if matches!(draft, Draft::Event(_)) { Target::NewEvent } else { Target::NewReminder };
                 self.run(Job::Save { at, was: None, draft }, false, Way::Redone, cx);
             }
-            Some(Op::Changed { at, before, after }) => self.run(Job::Save { at, was: Some(before), draft: after }, false, Way::Redone, cx),
-            Some(Op::Gone { at: Some(at), draft }) => {
+            Some(Op::Changed { at, before, after, future }) => self.run(Job::Save { at, was: Some(before), draft: after }, future, Way::Redone, cx),
+            Some(Op::Gone { at: Some(at), draft, future }) => {
                 self.forget_row(&at);
                 self.gone_draft = Some(draft);
-                self.run(Job::Remove { at }, false, Way::Redone, cx);
+                self.run(Job::Remove { at }, future, Way::Redone, cx);
             }
             Some(Op::Gone { at: None, .. }) | None => {}
         }
@@ -723,30 +760,34 @@ impl Toki {
                 this.writing = false;
                 match said {
                     Err(why) => {
-                        this.notice_quiet = false;
-                        this.notice = Some((tf("It could not be written: {why}", &[("why", &why)]).into(), Cell::default()));
+                        this.say(tf("It could not be written: {why}", &[("why", &why)]));
                     }
                     Ok(now) => {
                         // The stacks: what was done goes on the one, and its
                         // way back on the other.
                         let op = match (was_draft, now, removing) {
                             (Some((_, draft, _)), Some(at), _) if made => Some(Op::Made { at, draft }),
-                            (Some((Some(was), draft, _)), Some(at), _) => Some(Op::Changed { at, before: was, after: draft }),
-                            (_, _, true) => gone.map(|draft| Op::Gone { at: None, draft }),
+                            (Some((Some(was), draft, _)), Some(at), _) => Some(Op::Changed { at, before: was, after: draft, future }),
+                            (_, _, true) => gone.map(|draft| Op::Gone { at: None, draft, future }),
                             _ => None,
                         };
                         // Made again from where it had gone, it is where the
                         // first op said, and the other stack's op knows where.
                         let op = match (op, way) {
-                            (Some(Op::Made { at, draft }), Way::Undone) => Some(Op::Gone { at: Some(at), draft }),
+                            (Some(Op::Made { at, draft }), Way::Undone) => Some(Op::Gone { future: at.repeats(), at: Some(at), draft }),
                             (Some(Op::Gone { draft, .. }), Way::Undone) => Some(Op::Made { at: Target::NewEvent, draft }),
                             (op, _) => op,
                         };
+                        let mut takes_back = true;
                         if let Some(op) = op {
                             match way {
-                                Way::Done if future => {
+                                // So many times and no more, put away from
+                                // the middle: how many were left is not known,
+                                // and it cannot be made again as it was.
+                                Way::Done if matches!(&op, Op::Gone { draft: Draft::Event(d), future: true, .. } if d.repeat.as_ref().is_some_and(|r| matches!(r.end, Some(toki_core::ics::End::After(_))))) => {
                                     this.undo.clear();
                                     this.redo.clear();
+                                    takes_back = false;
                                 }
                                 Way::Done => {
                                     this.redo.clear();
@@ -757,8 +798,7 @@ impl Toki {
                             }
                         }
                         if removing && way == Way::Done {
-                            this.notice = Some((t("Deleted. ⌘Z brings it back.").into(), Cell::default()));
-                            this.notice_quiet = true;
+                            this.say_quietly(if takes_back { t("Deleted. ⌘Z brings it back.") } else { t("Deleted.") });
                         }
                     }
                 }
@@ -773,72 +813,26 @@ impl Toki {
         .detach();
         cx.notify();
     }
+}
 
-    /// A write to made-up days, which have no store: for a script.
-    fn write_here(&mut self, job: Job, future: bool) -> Result<Option<Target>, String> {
-        let _ = future;
-        match job {
-            Job::Save { at, draft: Draft::Event(d), .. } => {
-                let (start, end) = (seconds(d.from, d.all_day, &d.zone), seconds(if d.all_day { toki_core::edit::later(Moment { day: d.to.day, minute: 0 }, 1440) } else { d.to }, d.all_day, &d.zone));
-                let zone = match &d.zone {
-                    toki_core::edit::EventZone::In(z) => Some(z.clone()),
-                    toki_core::edit::EventZone::Shown => Some(crate::sys::shown_zone()),
-                    toki_core::edit::EventZone::Floating => None,
-                };
-                let id = match &at {
-                    Target::Event { id, start, .. } => {
-                        self.events.retain(|e| !(e.id == *id && e.start == *start));
-                        id.clone()
-                    }
-                    _ => {
-                        self.made += 1;
-                        format!("made-{}", self.made)
-                    }
-                };
-                let e = Event { id: id.clone(), source: d.calendar.clone(), title: d.title.clone(), location: Some(d.location.clone()).filter(|l| !l.is_empty()), notes: Some(d.notes.clone()).filter(|n| !n.is_empty()), url: Some(d.url.clone()).filter(|u| !u.is_empty()), all_day: d.all_day, start, end, from: crate::sys::moment(start), to: crate::sys::moment(end), repeats: d.repeat, canceled: false, on_map: false, alerts: d.alerts.clone(), fixed: false, zone, invite: None, people: Vec::new(), meeting: None };
-                self.events.push(e);
-                self.events.sort_by(|a, b| b.all_day.cmp(&a.all_day).then(a.start.total_cmp(&b.start)));
-                Ok(Some(Target::Event { id, start, repeats: d.repeat.is_some() }))
-            }
-            Job::Save { at, draft: Draft::Reminder(d), .. } => {
-                let id = match &at {
-                    Target::Reminder { id } => id.clone(),
-                    _ => {
-                        self.made += 1;
-                        format!("made-{}", self.made)
-                    }
-                };
-                let r = Reminder { id: id.clone(), source: d.list.clone(), title: d.title.clone(), notes: Some(d.notes.clone()).filter(|n| !n.is_empty()), url: Some(d.url.clone()).filter(|u| !u.is_empty()), priority: d.priority, due: d.due, repeats: d.repeat, alert: d.alert, done: false };
-                let mut now = self.reminders.clone();
-                match now.iter_mut().find(|x| x.id == id) {
-                    Some(x) => *x = Reminder { done: x.done, ..r },
-                    None => now.push(r),
-                }
-                self.reminders = now;
-                Ok(Some(Target::Reminder { id }))
-            }
-            Job::Remove { at: Target::Event { id, start, .. } } => {
-                self.events.retain(|e| !(e.id == id && e.start == start));
-                Ok(None)
-            }
-            Job::Remove { at: Target::Reminder { id } } => {
-                self.reminders.retain(|r| r.id != id);
-                Ok(None)
-            }
-            Job::Remove { .. } => Ok(None),
-        }
-    }
+/// Whether how an event repeats is another: a change to every time of it
+/// from this one on, whatever was asked.
+fn repeat_changed(was: Option<&Draft>, draft: &Draft) -> bool {
+    matches!((was, draft), (Some(Draft::Event(w)), Draft::Event(d)) if w.repeat != d.repeat)
+}
+
+/// Whether what is on the clipboard is an event, or a calendar file.
+fn pastes(item: &ClipboardItem) -> bool {
+    item.entries().iter().any(|e| match e {
+        ClipboardEntry::String(s) => s.metadata_json::<serde_json::Value>().is_some_and(|m| m.get("toki").is_some()) || s.text().contains("BEGIN:VEVENT"),
+        ClipboardEntry::ExternalPaths(p) => p.paths().iter().any(|p| p.file_name().is_some_and(|n| crate::browser::is_calendar(&n.to_string_lossy()))),
+        _ => false,
+    })
 }
 
 /// Whether a press on the row's menu ticks it (or takes its tick back).
 fn id_is_tick(key: &str, reminders: &[Reminder]) -> bool {
     reminders.iter().find(|r| row_key(r) == key).is_some_and(|r| !r.done)
-}
-
-/// A moment of a draft in seconds since 1970, on the clocks of its zone; a
-/// day that lasts all of it from its first moment.
-fn seconds(m: Moment, all_day: bool, zone: &toki_core::edit::EventZone) -> f64 {
-    if all_day { crate::sys::begins(m.day) } else { crate::sys::draft_seconds(m, zone) }
 }
 
 /// What the details' window draws from the calendar's state, taken once a
@@ -966,7 +960,7 @@ fn rule(entries: &mut Vec<Entry>) {
 }
 
 fn choice(id: &'static str, icon: &'static str, label: &'static str) -> Entry {
-    Entry::Choice { id: id.into(), icon, label: label.into(), picture: false, chosen: false }
+    Entry::choice(id, icon, label)
 }
 
 /// A choice that cannot be taken back, in red.
@@ -1000,12 +994,6 @@ pub(crate) fn source_entries(toki: &Sources, event: bool, chosen: &str, theme: &
 const CUSTOM_W: f32 = 300.;
 const CUSTOM_H: f32 = 108.;
 
-/// A day of the list of days the date fields drop.
-const CELL_W: f32 = 30.;
-const CELL_H: f32 = 28.;
-/// The list of days, its room round the days and its edge in.
-const DAYS_W: f32 = CELL_W * 7. + 16. + 2.;
-
 /// Which of the editor's dates a list of days sets.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Field {
@@ -1014,6 +1002,8 @@ pub(crate) enum Field {
     Due,
     /// The time of day an all-day event's own alert sounds at.
     Alert,
+    /// The last day of a repeat (`repeating.rs`).
+    Until,
 }
 
 /// The list of days a date field drops: which, the month it shows, where
@@ -1022,8 +1012,12 @@ pub(crate) enum Field {
 pub(crate) struct Picking {
     field: Field,
     month: Day,
+    /// The day the keys are on, once one has been pressed.
+    on: Option<Day>,
     at: Point<Pixels>,
     born: Rc<Cell<Option<Instant>>>,
+    /// What takes the keys while it is open.
+    _keys: Rc<Subscription>,
 }
 
 actions!(toki_clock, [ClockUp, ClockDown]);
@@ -1210,7 +1204,7 @@ pub(crate) struct Editor {
     picking: Option<Picking>,
     picking_gone: Option<(Picking, Instant)>,
     pub(crate) menus: Menus,
-    anchors: Anchors,
+    pub(crate) anchors: Anchors,
     /// Written or put away already: a key heard twice (⌘↩ by the field
     /// and by the window) writes once.
     done: bool,
@@ -1222,6 +1216,9 @@ pub(crate) struct Editor {
     link_open: bool,
     custom: Option<Custom>,
     custom_gone: Option<(Custom, Instant)>,
+    /// The card that asks how it repeats (`repeating.rs`).
+    pub(crate) repeating: Option<crate::repeating::Repeating>,
+    pub(crate) repeating_gone: Option<(crate::repeating::Repeating, Instant)>,
 }
 
 impl Editor {
@@ -1259,7 +1256,7 @@ impl Editor {
         for (clock, field) in [(&from_time, Field::From), (&to_time, Field::To)] {
             watch_clock(clock, field, window, cx);
         }
-        Self { target, was, first: draft.clone(), draft, title, place, notes, link, from_time, to_time, future: false, other: None, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false, adding_alert: false, place_open: false, link_open: false, custom: None, custom_gone: None }
+        Self { target, was, first: draft.clone(), draft, title, place, notes, link, from_time, to_time, future: false, other: None, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false, adding_alert: false, place_open: false, link_open: false, custom: None, custom_gone: None, repeating: None, repeating_gone: None }
     }
 
     /// Whether anything in it was changed and is not saved: what is typed in
@@ -1647,11 +1644,13 @@ impl Detail {
             (Draft::Event(d), "calendar") => d.calendar = id,
             (Draft::Reminder(d), "calendar") => d.list = id,
             (Draft::Event(d), "repeat") => {
-                d.repeat = repeat_of(&id, d.repeat);
-                // Another rule than the file's, which goes with its gaps.
-                d.exact = None;
+                if let Some(rule) = repeat_of(&id) {
+                    // Another rule than the file's, which goes with its gaps.
+                    (d.repeat, d.skips) = (rule, Vec::new());
+                    e.future = e.future || e.target.repeats();
+                }
             }
-            (Draft::Reminder(d), "repeat") => d.repeat = repeat_of(&id, d.repeat),
+            (Draft::Reminder(d), "repeat") => d.repeat = repeat_of(&id).unwrap_or_else(|| d.repeat.clone()),
             // An event's alerts, a line each: none takes the line away,
             // and one it has on another line is left as it is.
             (Draft::Event(d), "alert0" | "alert1" | "alert2") => {
@@ -1746,7 +1745,7 @@ impl Detail {
         cx.notify();
     }
 
-    fn shut_days(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn shut_days(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.editor.as_mut() else { return };
         if let Some(p) = e.picking.take() {
             e.picking_gone = Some((p, Instant::now()));
@@ -1759,7 +1758,8 @@ impl Detail {
     }
 
     /// The list of days under a date field, or put away by a second press.
-    fn drop_days(&mut self, field: Field, cx: &mut Context<Self>) {
+    pub(crate) fn drop_days(&mut self, field: Field, cx: &mut Context<Self>) {
+        let today = self.today(cx);
         let Some(e) = self.editor.as_mut() else { return };
         e.menus.close(cx);
         if e.picking.as_ref().is_some_and(|p| p.field == field) {
@@ -1770,20 +1770,45 @@ impl Detail {
             Field::From => "from-day",
             Field::To => "to-day",
             Field::Due => "due-day",
+            Field::Until => "until-day",
             Field::Alert => return,
         };
         let Some(b) = e.anchors.borrow().get(key).copied() else { return };
         let day = match (&e.draft, field) {
+            (_, Field::Until) => e.repeating.as_ref().map_or(today, |r| r.until),
             (Draft::Event(d), Field::To) => d.to.day,
             (Draft::Event(d), _) => d.from.day,
-            (Draft::Reminder(d), _) => d.due.map_or(self.today(cx), |d| d.on()),
+            (Draft::Reminder(d), _) => d.due.map_or(today, |d| d.on()),
         };
         self.shut_days(cx);
         if let Some(e) = self.editor.as_mut() {
             // Under the field, its right edge at the field's, so it stays
             // on the card.
             let left = (b.right() - px(DAYS_W)).max(px(8.));
-            e.picking = Some(Picking { field, month: month_from(day, 0), at: point(left, b.bottom() + px(4.)), born: Rc::default() });
+            let (view, home) = (cx.weak_entity(), cx.active_window());
+            let keys = cx.intercept_keystrokes(move |k, window, cx| {
+                if home.is_some_and(|home| home != window.window_handle()) {
+                    return;
+                }
+                let _ = view.update(cx, |this, cx| {
+                    let Some(p) = this.editor.as_mut().and_then(|e| e.picking.as_mut()) else { return };
+                    let struck = crate::days::by_key(p.on.unwrap_or(day), &k.keystroke);
+                    if struck != crate::days::Struck::Past {
+                        cx.stop_propagation();
+                    }
+                    match struck {
+                        crate::days::Struck::To(to) => (p.on, p.month) = (Some(to), month_from(to, 0)),
+                        crate::days::Struck::Take => {
+                            let to = p.on.unwrap_or(day);
+                            this.pick_day(field, to, cx);
+                        }
+                        crate::days::Struck::Away | crate::days::Struck::Past => this.shut_days(cx),
+                        crate::days::Struck::None => {}
+                    }
+                    cx.notify();
+                });
+            });
+            e.picking = Some(Picking { field, month: month_from(day, 0), on: None, at: point(left, b.bottom() + px(4.)), born: Rc::default(), _keys: Rc::new(keys) });
         }
         cx.notify();
     }
@@ -1850,6 +1875,10 @@ impl Detail {
                 }
             }
             "floating" => self.edit(|d| if let Draft::Event(d) = d { d.zone = if d.zone == EventZone::Floating { EventZone::Shown } else { EventZone::Floating } }, cx),
+            // The card that asks how it repeats, and its parts.
+            "custom" if value.is_empty() => self.open_repeating(window, cx),
+            "custom" => self.probe_repeating(value, window, cx),
+            "days" if value == "until" => self.drop_days(Field::Until, cx),
             "days" => self.drop_days(if matches!(e.draft, Draft::Reminder(_)) { Field::Due } else { Field::From }, cx),
             "focus" => eprintln!("toki: field {:?} has the keyboard", self.focused_field(window, cx)),
             "save" => self.save(window, cx),
@@ -1864,6 +1893,9 @@ impl Detail {
     /// take words now.
     fn fields(&self) -> Vec<FocusHandleOf> {
         let Some(e) = self.editor.as_ref() else { return Vec::new() };
+        if let Some(r) = &e.repeating {
+            return r.fields().into_iter().map(FocusHandleOf::Input).collect();
+        }
         match &e.draft {
             Draft::Event(d) if d.all_day => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
             Draft::Event(_) => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.from_time.hour.clone()), FocusHandleOf::Input(e.from_time.minute.clone()), FocusHandleOf::Input(e.to_time.hour.clone()), FocusHandleOf::Input(e.to_time.minute.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
@@ -1895,6 +1927,14 @@ impl Detail {
 
     /// A day chosen from the list of days.
     fn pick_day(&mut self, field: Field, day: Day, cx: &mut Context<Self>) {
+        if field == Field::Until {
+            if let Some(r) = self.editor.as_mut().and_then(|e| e.repeating.as_mut()) {
+                r.until = r.not_before(day);
+            }
+            self.shut_days(cx);
+            cx.notify();
+            return;
+        }
         self.edit(
             |draft| match (draft, field) {
                 (Draft::Event(d), Field::To) => d.move_end(Moment { day, minute: d.to.minute }),
@@ -1935,7 +1975,7 @@ impl Detail {
             let id = "calendar";
             let key = format!("detail-{id}");
             let off = sources.len() < 2 && !e.target.is_new();
-            let on = if off { 0. } else { lit(&key).0 };
+            let on = if off { 0. } else { lit(&key) };
             h_flex()
                 .id(id)
                 .relative()
@@ -1964,7 +2004,7 @@ impl Detail {
         // A press that drops something, quiet until lit.
         let pressed = |id: &'static str, off: bool| -> Stateful<Div> {
             let key = format!("detail-{id}");
-            let on = if off { 0. } else { lit(&key).0 };
+            let on = if off { 0. } else { lit(&key) };
             h_flex().id(id).relative().items_center().rounded(px(6.)).bg(theme.foreground.opacity(0.07 * on)).child(anchor(&anchors, id)).when(!off, |d| d.cursor_pointer().child(hover_layer(key))).when(off, |d| d.opacity(0.4))
         };
         // A time typed large on a tile of its own, its hour and its minute
@@ -2000,7 +2040,9 @@ impl Detail {
                 .border_color(theme.foreground.opacity(0.09))
                 .child(anchor(&anchors, id))
                 .when(off, |d| d.opacity(0.4))
-                .child(h_flex().items_center().child(digits(&clock.hour, false, if one { 16. } else { 29. }, cx)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).pb(px(2.)).mr(px(-2.)).child(":")).child(digits(&clock.minute, true, 29., cx)))
+                // Back by the room its fields keep at their left, so the
+                // digits stand over the middle of the word under them.
+                .child(h_flex().relative().left(px(-2.5)).items_center().child(digits(&clock.hour, false, if one { 16. } else { 29. }, cx)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).pb(px(2.)).mr(px(-2.)).child(":")).child(digits(&clock.minute, true, 29., cx)))
                 .child(
                     div()
                         .id(SharedString::from(format!("{id}-half")))
@@ -2011,7 +2053,7 @@ impl Detail {
                         .text_size(px(11.))
                         .line_height(px(16.))
                         .text_color(theme.muted_foreground)
-                        .bg(theme.foreground.opacity(0.07 * lit(&half_key).0))
+                        .bg(theme.foreground.opacity(0.07 * lit(&half_key)))
                         .when(!off && half.is_some(), |d| d.cursor_pointer().child(hover_layer(half_key)).on_click(cx.listener(move |this, _, window, cx| {
                             swallow_click(window, cx);
                             this.turn_half(field, window, cx);
@@ -2024,21 +2066,13 @@ impl Detail {
         // alone, pressed to set it.
         let set = |id: &'static str, icon: &'static str, value: String| -> Stateful<Div> {
             let key = format!("detail-{id}");
-            let on = lit(&key).0;
-            h_flex().id(id).relative().h(px(30.)).px(px(10.)).gap(px(6.)).items_center().rounded(px(9.)).cursor_pointer().bg(theme.primary.opacity(0.11 + 0.06 * on)).text_size(px(13.)).text_color(theme.foreground).child(anchor(&anchors, id)).child(hover_layer(key)).child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.link)).child(div().whitespace_nowrap().child(words(value)))
+            let on = lit(&key);
+            h_flex().id(id).relative().max_w_full().h(px(30.)).px(px(10.)).gap(px(6.)).items_center().rounded(px(9.)).cursor_pointer().bg(theme.primary.opacity(0.11 + 0.06 * on)).text_size(px(13.)).text_color(theme.foreground).child(anchor(&anchors, id)).child(hover_layer(key)).child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.link)).child(div().min_w_0().truncate().child(words(value)))
         };
         let unset = |id: &'static str, icon: &'static str, name: &'static str| -> Stateful<Div> {
             let key = format!("detail-{id}");
-            let on = lit(&key).0;
+            let on = lit(&key);
             div().id(id).relative().size(px(30.)).flex().items_center().justify_center().rounded(px(9.)).cursor_pointer().border_1().border_color(theme.foreground.opacity(0.13)).bg(theme.foreground.opacity(0.06 * on)).child(anchor(&anchors, id)).child(hover_layer(key)).child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.muted_foreground)).managed_tooltip(move |window, cx| crate::widgets::tip(t(name), window, cx))
-        };
-        let repeat_entries = |current: Option<(Every, u32)>| -> Vec<Entry> {
-            let mut all: Vec<(String, String)> = vec![("never".into(), t("Never").into()), ("day".into(), t("Daily").into()), ("week".into(), t("Weekly").into()), ("month".into(), t("Monthly").into()), ("year".into(), t("Yearly").into())];
-            if let Some((every, n)) = current.filter(|(_, n)| *n > 1) {
-                all.push(("kept".into(), group_name(toki_core::agenda::Group::Each(every, n))));
-            }
-            let chosen = repeat_key(current);
-            all.into_iter().map(|(id, label)| Entry::Choice { chosen: id == chosen, id: id.into(), icon: "icons/refresh.svg", label: label.into(), picture: false }).collect()
         };
         let mut tray: Vec<AnyElement> = Vec::new();
         let card: AnyElement;
@@ -2098,10 +2132,10 @@ impl Detail {
                     .into_any_element();
                 // What else it has, on its marks: how it comes back, its
                 // alerts (up to three), its place and its link.
-                let repeats = repeat_entries(d.repeat);
+                let repeats = repeat_entries(d.repeat.as_ref());
                 tray.push(match d.repeat {
-                    Some(_) => set("repeat", "icons/refresh.svg", repeat_name(d.repeat)).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
-                    None => unset("repeat", "icons/refresh.svg", phrase("Repeat")).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
+                    Some(_) => set("repeat", "icons/repeat.svg", crate::repeating::rule_name(d.repeat.as_ref())).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
+                    None => unset("repeat", "icons/repeat.svg", phrase("Repeat")).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
                 });
                 for (at, a) in d.alerts.iter().enumerate().take(toki_core::edit::MOST_ALERTS) {
                     let what: &'static str = ["alert0", "alert1", "alert2"][at];
@@ -2143,11 +2177,11 @@ impl Detail {
                             .child(h_flex().gap(px(8.)).items_center().text_size(px(12.5)).text_color(theme.muted_foreground).child(turn_date).child(words(t(phrase("Date"))))),
                     )
                     .into_any_element();
-                let repeats = repeat_entries(d.repeat);
+                let repeats = repeat_entries(d.repeat.as_ref());
                 if dated {
                     tray.push(match d.repeat {
-                        Some(_) => set("repeat", "icons/refresh.svg", repeat_name(d.repeat)).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
-                        None => unset("repeat", "icons/refresh.svg", phrase("Repeat")).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
+                        Some(_) => set("repeat", "icons/repeat.svg", crate::repeating::rule_name(d.repeat.as_ref())).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
+                        None => unset("repeat", "icons/repeat.svg", phrase("Repeat")).on_click(cx.listener(move |this, _, _, cx| this.drop_list("repeat", repeats.clone(), cx))).into_any_element(),
                     });
                 }
                 if timed {
@@ -2244,7 +2278,9 @@ impl Detail {
         let Some(e) = self.editor.as_ref() else { return Vec::new() };
         let mut out = Vec::new();
         let pick = Rc::new(|this: &mut Detail, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Detail>| {
-            if id == "custom" {
+            if id == "custom" && what == "repeat" {
+                this.open_repeating(window, cx);
+            } else if id == "custom" {
                 this.open_custom(what, window, cx);
             } else {
                 this.editor_pick(what, id, cx);
@@ -2260,8 +2296,33 @@ impl Detail {
         let today = self.today(cx);
         let week_start = self.toki.upgrade().map_or(1, |m| m.read(cx).week_start());
         let Some(e) = self.editor.as_ref() else { return out };
+        let drawn = match (e.custom.clone(), e.custom_gone.clone()) {
+            (Some(c), _) => Some((c, None)),
+            (None, Some((c, at))) if at.elapsed() < crate::widgets::MENU_OUT => Some((c, Some(at.elapsed()))),
+            _ => None,
+        };
+        if let Some((c, going)) = drawn {
+            let body = self.custom_card(&c, going.is_none(), cx);
+            let close = Rc::new(|this: &mut Detail, cx: &mut Context<Detail>| this.shut_custom(cx));
+            out.push(crate::menu::float(body, c.place, c.above, &c.born, going, close, cx));
+        }
+        let Some(e) = self.editor.as_ref() else { return out };
+        let drawn = match (e.repeating.clone(), e.repeating_gone.clone()) {
+            (Some(r), _) => Some((r, None)),
+            (None, Some((r, at))) if at.elapsed() < crate::widgets::MENU_OUT => Some((r, Some(at.elapsed()))),
+            _ => None,
+        };
+        if let Some((r, going)) = drawn {
+            let body = self.repeating_card(&r, going.is_none(), week_start, cx);
+            let close = Rc::new(|this: &mut Detail, cx: &mut Context<Detail>| this.shut_repeating(cx));
+            out.push(crate::menu::float(body, r.place, r.above, &r.born, going, close, cx));
+        }
+        // The days last: they may be asked for by the card over which they
+        // hang.
+        let Some(e) = self.editor.as_ref() else { return out };
         let (open, gone) = (e.picking.clone(), e.picking_gone.clone());
         let chosen = |field: Field| match (&e.draft, field) {
+            (_, Field::Until) => e.repeating.as_ref().map(|r| r.until),
             (Draft::Event(d), Field::To) => Some(d.to.day),
             (Draft::Event(d), _) => Some(d.from.day),
             (Draft::Reminder(d), _) => d.due.map(|d| d.on()),
@@ -2272,23 +2333,20 @@ impl Detail {
             _ => None,
         };
         if let Some((chosen, p, going)) = drawn {
-            let body = days(&p, chosen, today, week_start, going.is_none(), cx);
+            let field = p.field;
+            let look = crate::days::Look { month: p.month, chosen, on: p.on, today, week_start, live: going.is_none() };
+            let step = Rc::new(|this: &mut Detail, by: i32, cx: &mut Context<Detail>| {
+                if let Some(p) = this.editor.as_mut().and_then(|e| e.picking.as_mut()) {
+                    p.month = month_from(p.month, by);
+                }
+                cx.notify();
+            });
+            let body = crate::days::list("detail-days", look, step, Rc::new(move |this: &mut Detail, day, cx: &mut Context<Detail>| this.pick_day(field, day, cx)), cx);
             let close = Rc::new(|this: &mut Detail, cx: &mut Context<Detail>| {
                 this.shut_days(cx);
                 cx.notify();
             });
             out.push(crate::menu::float(body, p.at, false, &p.born, going, close, cx));
-        }
-        let Some(e) = self.editor.as_ref() else { return out };
-        let drawn = match (e.custom.clone(), e.custom_gone.clone()) {
-            (Some(c), _) => Some((c, None)),
-            (None, Some((c, at))) if at.elapsed() < crate::widgets::MENU_OUT => Some((c, Some(at.elapsed()))),
-            _ => None,
-        };
-        if let Some((c, going)) = drawn {
-            let body = self.custom_card(&c, going.is_none(), cx);
-            let close = Rc::new(|this: &mut Detail, cx: &mut Context<Detail>| this.shut_custom(cx));
-            out.push(crate::menu::float(body, c.place, c.above, &c.born, going, close, cx));
         }
         out
     }
@@ -2343,7 +2401,7 @@ impl Detail {
                         .rounded(px(8.))
                         .cursor_pointer()
                         .text_size(px(13.))
-                        .bg(theme.foreground.opacity(0.06 + 0.05 * lit(key).0))
+                        .bg(theme.foreground.opacity(0.06 + 0.05 * lit(key)))
                         .child(hover_layer(key))
                         .child(words(if c.at >= 720 { pm.clone() } else { am.clone() }))
                         .when(live, |d| d.on_click(cx.listener(|this, _, window, cx| {
@@ -2367,96 +2425,29 @@ impl Detail {
     }
 }
 
-/// The list of days a date field drops: its month's name between the ways
-/// to the months beside it, the days' letters, and the days.
-fn days(p: &Picking, chosen: Option<Day>, today: Day, week_start: u8, live: bool, cx: &mut Context<Detail>) -> Div {
-    let theme = cx.theme().clone();
-    let field = p.field;
-    let month = p.month;
-    let step = |id: &'static str, icon: &'static str, by: i32, cx: &mut Context<Detail>| {
-        let key = format!("detail-{id}");
-        div()
-            .id(id)
-            .relative()
-            .size(px(24.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .bg(theme.foreground.opacity(0.07 * lit(&key).0))
-            .child(hover_layer(key))
-            .when(live, |d| {
-                d.on_click(cx.listener(move |this: &mut Detail, _, window, cx| {
-                    swallow_click(window, cx);
-                    if let Some(p) = this.editor.as_mut().and_then(|e| e.picking.as_mut()) {
-                        p.month = month_from(p.month, by);
-                    }
-                    cx.notify();
-                }))
-            })
-            .child(Icon::default().path(icon).with_size(px(13.)).text_color(theme.muted_foreground))
-    };
-    let head = h_flex().h(px(28.)).items_center().justify_between().child(step("days-before", "icons/chevron-left.svg", -1, cx)).child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(words(day_text(Shape::Month, month)))).child(step("days-after", "icons/chevron-right.svg", 1, cx));
-    let letters = crate::sys::weekday_letters();
-    let week = h_flex().children((0..7).map(|n| div().w(px(CELL_W)).flex().justify_center().text_size(px(10.5)).text_color(theme.muted_foreground).child(words(letters.get((n + usize::from(week_start)) % 7).cloned().unwrap_or_default()))));
-    let all = grid(month, week_start);
-    let rows = all.chunks(7).map(|row| {
-        h_flex().children(row.iter().map(|day| {
-            let day = *day;
-            let key = format!("detail-pick-{}", day.number());
-            let (on, here, inside) = (chosen == Some(day), day == today, day.month == month.month);
-            let ground = if on { theme.primary } else { theme.foreground.opacity(0.07 * lit(&key).0) };
-            div()
-                .id(("pick", day.number() as usize))
-                .relative()
-                .w(px(CELL_W))
-                .h(px(CELL_H))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .child(hover_layer(key))
-                .child(div().absolute().size(px(24.)).rounded_full().bg(ground))
-                .child(div().relative().text_size(px(12.)).text_color(if on { theme.primary_foreground } else if here { theme.link } else { theme.foreground }).when(here && !on, |d| d.font_weight(FontWeight::BOLD)).when(!inside && !on, |d| d.opacity(0.4)).child(day.day.to_string()))
-                .when(live, |d| {
-                    d.on_click(cx.listener(move |this: &mut Detail, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.pick_day(field, day, cx);
-                    }))
-                })
-        }))
-    });
-    v_flex().p(px(8.)).gap(px(2.)).child(head).child(week).children(rows)
+/// The repeats the editor's list offers, each by its key.
+const REPEATS: [(&str, &str, Every); 4] = [("day", phrase("Daily"), Every::Day), ("week", phrase("Weekly"), Every::Week), ("month", phrase("Monthly"), Every::Month), ("year", phrase("Yearly"), Every::Year)];
+
+/// Never, the four of them, its own where it is another, ticked, and
+/// Custom….
+fn repeat_entries(current: Option<&Rule>) -> Vec<Entry> {
+    let entry = |id: &str, label: String, chosen: bool| Entry::Choice { id: id.to_string().into(), icon: "icons/repeat.svg", label: label.into(), picture: false, chosen };
+    let plain = |every: Every| current.is_some_and(|r| *r == Rule::plain(every, 1));
+    let mut all = vec![entry("never", t("Never").into(), current.is_none())];
+    all.extend(REPEATS.iter().map(|(id, name, every)| entry(id, t(name).into(), plain(*every))));
+    if current.is_some() && !REPEATS.iter().any(|(_, _, every)| plain(*every)) {
+        all.push(entry("kept", crate::repeating::rule_name(current), true));
+    }
+    all.extend([Entry::Rule, Entry::choice("custom", "icons/settings.svg", t("Custom…"))]);
+    all
 }
 
-fn repeat_key(r: Option<(Every, u32)>) -> &'static str {
-    match r {
-        None => "never",
-        Some((_, n)) if n > 1 => "kept",
-        Some((Every::Day, _)) => "day",
-        Some((Every::Week, _)) => "week",
-        Some((Every::Month, _)) => "month",
-        Some((Every::Year, _)) => "year",
+/// The repeat a line of that list sets; none for its own, which stays.
+fn repeat_of(key: &str) -> Option<Option<Rule>> {
+    if key == "never" {
+        return Some(None);
     }
-}
-
-fn repeat_of(key: &str, was: Option<(Every, u32)>) -> Option<(Every, u32)> {
-    match key {
-        "day" => Some((Every::Day, 1)),
-        "week" => Some((Every::Week, 1)),
-        "month" => Some((Every::Month, 1)),
-        "year" => Some((Every::Year, 1)),
-        "kept" => was,
-        _ => None,
-    }
-}
-
-fn repeat_name(r: Option<(Every, u32)>) -> String {
-    match r {
-        None => t("Never").into(),
-        Some((every, n)) => group_name(toki_core::agenda::Group::Each(every, n)),
-    }
+    REPEATS.iter().find(|(id, _, _)| *id == key).map(|(_, _, every)| Some(Rule::plain(*every, 1)))
 }
 
 /// The editor's foot, under what scrolls.

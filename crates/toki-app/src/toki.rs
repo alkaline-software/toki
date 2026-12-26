@@ -190,6 +190,7 @@ pub struct Toki {
     pub(crate) come_back: bool,
     pub(crate) focus: FocusHandle,
     pub(crate) scrollers: Rc<Scrollers>,
+    pub(crate) settings_scrollers: Rc<Scrollers>,
     pub(crate) month_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) day_scroll: ScrollHandle,
     pub(crate) list_scroll: ScrollHandle,
@@ -304,6 +305,24 @@ impl Toki {
             }
         })
         .detach();
+        // A link no app takes: found away from the window's thread.
+        let (unopened_tx, mut unopened) = futures::channel::mpsc::unbounded::<String>();
+        crate::sys::on_unopened(move |what| {
+            let _ = unopened_tx.unbounded_send(what);
+        });
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(what) = unopened.next().await {
+                let told = this.update(cx, |this: &mut Self, cx| {
+                    this.say(tf("No app opens {what}", &[("what", &what)]));
+                    cx.notify();
+                });
+                if told.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         // A move to another desktop, heard once it is done.
         let (moved_tx, mut moved) = futures::channel::mpsc::unbounded::<()>();
         crate::sys::on_desktop_moved(move || {
@@ -393,6 +412,7 @@ impl Toki {
             come_back: false,
             focus: cx.focus_handle(),
             scrollers: Rc::default(),
+            settings_scrollers: Rc::default(),
             month_bounds: Rc::default(),
             day_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
@@ -778,8 +798,7 @@ impl Toki {
                     this.flips.remove(&id);
                     this.undo.retain(|op| !matches!(op, crate::edit::Op::Tick(i, _) if *i == id));
                     this.redo.retain(|op| !matches!(op, crate::edit::Op::Tick(i, _) if *i == id));
-                    this.notice_quiet = false;
-                    this.notice = Some((tf("The reminder could not be changed: {why}", &[("why", &why)]).into(), Cell::default()));
+                    this.say(tf("The reminder could not be changed: {why}", &[("why", &why)]));
                     cx.notify();
                 }
                 this.read(true, cx);
@@ -821,12 +840,39 @@ impl Toki {
 
     pub(crate) fn edit(&mut self, change: impl Fn(&mut Config), read: bool, cx: &mut Context<Self>) {
         change(&mut self.cfg);
-        let _ = Config::edit(|c| change(c));
+        let done = Config::edit(|c| change(c));
+        self.kept(done);
         self.arrange();
         if read {
             self.read(true, cx);
         }
         cx.notify();
+    }
+
+    /// Whether something the person chose was written down: what was not is
+    /// said, since it holds only until Toki quits.
+    pub(crate) fn kept(&mut self, done: std::io::Result<()>) {
+        if let Err(why) = done {
+            self.say(tf("The setting could not be saved: {why}", &[("why", &why)]));
+        }
+    }
+
+    /// What went wrong, over the foot of the window in front for a while.
+    pub(crate) fn say(&mut self, words: impl Into<SharedString>) {
+        self.notice_quiet = false;
+        self.notice = Some((words.into(), Cell::default()));
+    }
+
+    /// What was done, said the same way in the quiet ink.
+    pub(crate) fn say_quietly(&mut self, words: impl Into<SharedString>) {
+        self.notice_quiet = true;
+        self.notice = Some((words.into(), Cell::default()));
+    }
+
+    /// The number of the week that begins on a day, as the system's calendar
+    /// counts them.
+    pub(crate) fn week_number(&self, first: Day) -> u8 {
+        first.week(self.week_start(), crate::sys::least_days())
     }
 
     pub(crate) fn set_launch_at_login(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -1283,7 +1329,9 @@ impl Toki {
                 }
                 // A key pressed in the calendar: `key=cmd-t`.
                 "key" => {
-                    if let (Some(w), Ok(key)) = (self.window.map(AnyWindowHandle::from), Keystroke::parse(value)) {
+                    // With `TOKI_MAIN`, to the main window.
+                    let to = if std::env::var_os("TOKI_MAIN").is_some() { self.main.window.map(AnyWindowHandle::from) } else { self.window.map(AnyWindowHandle::from) };
+                    if let (Some(w), Ok(key)) = (to, Keystroke::parse(value)) {
                         cx.defer(move |cx| {
                             let _ = w.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx));
                         });
@@ -1399,6 +1447,50 @@ impl Toki {
                         self.main_choose(Day::new(y, m as u8, d as u8), cx);
                     }
                 }
+                "carry" => self.probe_carry(value, cx),
+                // What is asked of a repeating event let go: `future`, `this`.
+                "carried" => {
+                    self.answer_carried(Some(value == "future"), cx);
+                    self.end_detail(cx);
+                }
+                // Go to Date's card, with these words typed: `date=3/14/2027`.
+                "date" => {
+                    if let Some(h) = self.main.window {
+                        let (me, typed) = (cx.weak_entity(), value.to_string());
+                        cx.defer(move |cx| {
+                            let _ = h.update(cx, |_, window, cx| me.update(cx, |m, cx| if typed.is_empty() { m.go_to_date(window, cx) } else { m.probe_goto(&typed, window, cx) }));
+                        });
+                    }
+                }
+                // The page printed to the file `TOKI_PRINT` names.
+                "print" => {
+                    if let Some(h) = self.main.window {
+                        let me = cx.weak_entity();
+                        cx.defer(move |cx| {
+                            let _ = h.update(cx, |_, window, cx| me.update(cx, |m, cx| m.print_page(window, cx)));
+                        });
+                    }
+                }
+                "copy" => {
+                    self.copy_thing(None, cx);
+                }
+                "paste" => {
+                    let day = self.main.day;
+                    self.paste_on(day, cx);
+                }
+                "duplicate" => self.duplicate(None, cx),
+                "weeks" => self.edit(|c| c.calendar.week_numbers = true, false, cx),
+                // The file browser: `import`, `export` (the thing open, else a
+                // calendar), `picture`.
+                "import" => self.import(cx),
+                // The browser's own steps: `browser=panelgo:<folder>`.
+                "browser" => {
+                    if let Some(b) = file_browser::browser(cx) {
+                        b.update(cx, |b, cx| b.probe(value, cx));
+                    }
+                }
+                "export" => self.export_open(cx),
+                "picture" => self.pick_avatar(cx),
                 "mainstep" => self.main_step(value.parse().unwrap_or(1), cx),
                 // The weather card at the panel's head opened.
                 "weatheropen" => {
@@ -1480,7 +1572,7 @@ impl Toki {
                 }
                 // The editor's fields as a person fills them: `type=Lunch`
                 // names it, `save` writes it.
-                "type" | "save" | "cancel" | "kind" | "draft" | "allday" | "place" | "link" | "starts" | "ends" | "repeat" | "alert" | "alertmore" | "alert1" | "alert2" | "evzone" | "zonelist" | "floating" | "days" | "focus" | "address" | "person" | "color" | "view-only" | "public" | "away" => {
+                "type" | "save" | "cancel" | "kind" | "draft" | "allday" | "place" | "link" | "starts" | "ends" | "repeat" | "custom" | "alert" | "alertmore" | "alert1" | "alert2" | "evzone" | "zonelist" | "floating" | "days" | "focus" | "address" | "person" | "color" | "view-only" | "public" | "away" => {
                     if let Some(d) = &self.detail {
                         d.probe(name, value, cx);
                     }
@@ -1489,7 +1581,7 @@ impl Toki {
                 "rows" => {
                     for e in toki_core::agenda::on_day(&self.events, &self.reminders, self.chosen) {
                         match e {
-                            toki_core::agenda::Item::Event(e) => eprintln!("toki: event {:?} {}–{} all day {} at {:?} repeats {:?} alerts {:?}", e.title, crate::sys::time_text(e.from.minute), crate::sys::time_text(e.to.minute), e.all_day, e.location, e.repeats, e.alerts),
+                            toki_core::agenda::Item::Event(e) => eprintln!("toki: event {:?} {}–{} all day {} at {:?} repeats {:?} alerts {:?}", e.title, crate::sys::time_text(e.from.minute), crate::sys::time_text(e.to.minute), e.all_day, e.location, e.rule.as_ref().map(|r| r.text()), e.alerts),
                             toki_core::agenda::Item::Reminder(r) => eprintln!("toki: reminder {:?} due {:?} done {} priority {}", r.title, r.due, r.done, r.priority),
                         }
                     }
@@ -1498,7 +1590,11 @@ impl Toki {
                     }
                     eprintln!("toki: undo {} redo {}", self.undo.len(), self.redo.len());
                 }
-                "refused" => self.notice = Some((tf("The reminder could not be changed: {why}", &[("why", &"the list is read only")]).into(), Cell::default())),
+                // A setting that could not be written, and a link no app takes.
+                "unkept" => self.kept(Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))),
+                // A made-up address: a real one would start the app that takes it.
+                "unopened" => crate::sys::try_open("toki-nothing-takes-this://here".into()),
+                "refused" => self.say(tf("The reminder could not be changed: {why}", &[("why", &"the list is read only")])),
                 "unasked" => (self.events_access, self.reminders_access) = (Access::Unasked, Access::Unasked),
                 // More on the day than the card may be tall.
                 "many" => {

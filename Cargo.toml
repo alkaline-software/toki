@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/toki-core", "crates/toki-app"]
+members = ["crates/toki-core", "crates/toki-app", "crates/icons", "crates/file-browser"]
 # The vendored crates are workspaces of their own; see each UPSTREAM.md.
 exclude = ["vendor"]
 
@@ -35,11 +35,8 @@ gpui-base = { path = "vendor/gpui-component/crates/base" }
 gpui-component-macros = { path = "vendor/gpui-component/crates/macros" }
 gpui-component-assets = { path = "vendor/gpui-component/crates/assets" }
 
-# The Objective-C blocks crate under gpui's Mac backend, changed so a
-# future Rust still compiles it without a word (vendor/block/UPSTREAM.md).
 [patch.crates-io]
 # gpui itself, its Mac backend, and what that shares with an iPhone (vendor/gpui/UPSTREAM.md).
 gpui = { path = "vendor/gpui/crates/gpui" }
 gpui_platform_macos = { path = "vendor/gpui/crates/gpui_platform_macos" }
 gpui_platform_apple = { path = "vendor/gpui/crates/gpui_platform_apple" }
-block = { path = "vendor/block" }

@@ -16,8 +16,8 @@ use crate::fonts::words;
 use crate::i18n::{t, tf};
 use crate::sys::{day_text, Shape};
 use crate::toki::{event_key, Toki};
-use crate::views::{busy_minutes, listed, span_on, tiles, Owned};
-use crate::widgets::{hover_layer, lit, mix, swallow_click, tip};
+use crate::views::{busy_minutes, kept, listed, tiles, Owned};
+use crate::widgets::{Lights as _, hover_layer, lit, mix, swallow_click, tip};
 
 /// The most festivals and terms the year lists, from today on.
 const YEAR_MARKS: usize = 12;
@@ -81,8 +81,7 @@ impl Toki {
         let mut reminders: Vec<(Owned, Day)> = Vec::new();
         for day in &days {
             let (timed, untimed) = self.day_split(*day);
-            let spans: Vec<(f32, f32)> = timed.iter().filter(|o| matches!(o, Owned::Event(_))).map(|o| span_on(o, *day)).collect();
-            let busy = busy_minutes(&spans);
+            let busy = busy_minutes(&kept(&timed, *day));
             busy_total += busy;
             for o in timed.into_iter().chain(untimed) {
                 match &o {
@@ -105,7 +104,7 @@ impl Toki {
         let busy_text = if busy_total > 0. { crate::sys::lasting_text(f64::from(busy_total) * 60.).unwrap_or_default() } else { "0".into() };
         let marks: Vec<(Day, String)> = days.iter().filter_map(|d| self.day_word(*d).filter(|(_, marked)| *marked).map(|(w, _)| (*d, w))).collect();
         let mark_rows = self.mark_rows(marks, cx);
-        let reminder_chips: Vec<AnyElement> = reminders.into_iter().map(|(o, day)| self.render_chip(o, day, cx)).collect();
+        let reminder_chips: Vec<AnyElement> = reminders.into_iter().map(|(o, day)| self.render_chip(o, day, false, cx)).collect();
         let mut out = vec![tiles(&theme, seen.len().to_string(), busy_text), self.bars("week", bars, cx)];
         out.extend(listed(&theme, t("Festivals"), mark_rows));
         out.extend(listed(&theme, t("Reminders"), reminder_chips));
@@ -168,7 +167,7 @@ impl Toki {
             .map(|(ix, b)| {
                 let key = format!("main-bar-{id}-{ix}");
                 let h = if most > 0. { (b.value / most * TALL).max(3.) } else { 3. };
-                let ink = if b.chosen { theme.primary } else { mix(theme.foreground.opacity(0.16), theme.foreground.opacity(0.28), lit(&key).0) };
+                let ink = if b.chosen { theme.primary } else { mix(theme.foreground.opacity(0.16), theme.foreground.opacity(0.28), lit(&key)) };
                 let (to, month, words_tip) = (b.to, b.month, b.tip.clone());
                 v_flex()
                     .id(ElementId::Name(key.clone().into()))
@@ -213,8 +212,7 @@ impl Toki {
                     .items_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .bg(theme.foreground.opacity(0.05 * lit(&key).0))
-                    .child(hover_layer(key))
+                    .lights(key, theme.foreground.opacity(0.05))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         this.main_choose(day, cx);

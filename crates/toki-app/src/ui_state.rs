@@ -44,6 +44,9 @@ pub struct UiState {
     pub pinned: bool,
     /// The settings' section last shown, where they open again.
     pub settings_section: Option<String>,
+    /// What the file panel remembers: how a folder shows, its columns and its
+    /// places (`browser.rs`).
+    pub browser: file_browser::Kept,
     /// The weather's card open at its whole, or closed to its line.
     pub weather_open: Option<bool>,
 }
@@ -54,12 +57,12 @@ fn file() -> std::path::PathBuf {
 
 impl UiState {
     pub fn load() -> Self {
-        paths::read_json(&file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        paths::read_as(&file())
     }
 
-    pub fn save(&self) {
-        if let Ok(v) = serde_json::to_value(self) {
-            let _ = paths::write_json(&file(), &v);
-        }
+    /// Written now. What a person chose by a press says so where it was
+    /// not (`Toki::kept`); a window's place is written again by the next move.
+    pub fn save(&self) -> std::io::Result<()> {
+        paths::write_json(&file(), &serde_json::to_value(self)?)
     }
 }

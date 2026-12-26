@@ -152,6 +152,15 @@
     "de": "Adresse",
     "es": "Dirección"
   },
+  "After": {
+    "zh-Hans": "次数",
+    "zh-Hant": "次數",
+    "ja": "回数",
+    "ko": "횟수",
+    "fr": "Après",
+    "de": "Nach",
+    "es": "Tras"
+  },
   "Alert": {
     "zh-Hans": "提醒",
     "zh-Hant": "提醒",
@@ -206,6 +215,213 @@
     "de": "Erlaubt",
     "es": "Permitido"
   },
+  "Answer in Calendar": {
+    "zh-Hans": "在“日历”中回复",
+    "zh-Hant": "在「行事曆」中回覆",
+    "ja": "カレンダーで返答",
+    "ko": "캘린더에서 응답",
+    "fr": "Répondre dans Calendrier",
+    "de": "In Kalender antworten",
+    "es": "Responder en Calendario"
+  },
+  "Built-in": {
+    "zh-Hans": "内置",
+    "zh-Hant": "內建",
+    "ja": "内蔵",
+    "ko": "내장",
+    "fr": "Intégré",
+    "de": "Integriert",
+    "es": "Integrado"
+  },
+  "Choose a Picture": {
+    "zh-Hans": "选取图片",
+    "zh-Hant": "選擇圖片",
+    "ja": "写真を選択",
+    "ko": "사진 선택",
+    "fr": "Choisir une image",
+    "de": "Bild auswählen",
+    "es": "Elegir una imagen"
+  },
+  "Cut": {
+    "zh-Hans": "剪切",
+    "zh-Hant": "剪下",
+    "ja": "カット",
+    "ko": "잘라내기",
+    "fr": "Couper",
+    "de": "Ausschneiden",
+    "es": "Cortar"
+  },
+  "Day {n}": {
+    "zh-Hans": "{n} 日",
+    "zh-Hant": "{n} 日",
+    "ja": "{n}日",
+    "ko": "{n}일",
+    "fr": "Le {n}",
+    "de": "Am {n}.",
+    "es": "Día {n}"
+  },
+  "Deleted.": {
+    "zh-Hans": "已删除。",
+    "zh-Hant": "已刪除。",
+    "ja": "削除しました。",
+    "ko": "삭제했습니다.",
+    "fr": "Supprimé.",
+    "de": "Gelöscht.",
+    "es": "Eliminado."
+  },
+  "Duplicate": {
+    "zh-Hans": "创建副本",
+    "zh-Hant": "製作副本",
+    "ja": "複製",
+    "ko": "복제",
+    "fr": "Dupliquer",
+    "de": "Duplizieren",
+    "es": "Duplicar"
+  },
+  "Edit Event": {
+    "zh-Hans": "编辑日程",
+    "zh-Hant": "編輯行程",
+    "ja": "予定を編集",
+    "ko": "일정 편집",
+    "fr": "Modifier l’événement",
+    "de": "Ereignis bearbeiten",
+    "es": "Editar evento"
+  },
+  "Ends": {
+    "zh-Hans": "结束",
+    "zh-Hant": "結束",
+    "ja": "終了",
+    "ko": "종료",
+    "fr": "Fin",
+    "de": "Ende",
+    "es": "Fin"
+  },
+  "Every": {
+    "zh-Hans": "每",
+    "zh-Hant": "每",
+    "ja": "間隔",
+    "ko": "간격",
+    "fr": "Tous les",
+    "de": "Alle",
+    "es": "Cada"
+  },
+  "Export": {
+    "zh-Hans": "导出",
+    "zh-Hant": "輸出",
+    "ja": "書き出す",
+    "ko": "내보내기",
+    "fr": "Exporter",
+    "de": "Exportieren",
+    "es": "Exportar"
+  },
+  "Export…": {
+    "zh-Hans": "导出…",
+    "zh-Hant": "輸出…",
+    "ja": "書き出す…",
+    "ko": "내보내기…",
+    "fr": "Exporter…",
+    "de": "Exportieren …",
+    "es": "Exportar…"
+  },
+  "File browser": {
+    "zh-Hans": "文件浏览器",
+    "zh-Hant": "檔案瀏覽器",
+    "ja": "ファイルブラウザ",
+    "ko": "파일 브라우저",
+    "fr": "Navigateur de fichiers",
+    "de": "Dateibrowser",
+    "es": "Explorador de archivos"
+  },
+  "Files": {
+    "zh-Hans": "文件",
+    "zh-Hant": "檔案",
+    "ja": "ファイル",
+    "ko": "파일",
+    "fr": "Fichiers",
+    "de": "Dateien",
+    "es": "Archivos"
+  },
+  "First {day}": {
+    "zh-Hans": "第一个{day}",
+    "zh-Hant": "第一個{day}",
+    "ja": "第1{day}",
+    "ko": "첫째 {day}",
+    "fr": "Premier {day}",
+    "de": "Erster {day}",
+    "es": "Primer {day}"
+  },
+  "Fourth {day}": {
+    "zh-Hans": "第四个{day}",
+    "zh-Hant": "第四個{day}",
+    "ja": "第4{day}",
+    "ko": "넷째 {day}",
+    "fr": "Quatrième {day}",
+    "de": "Vierter {day}",
+    "es": "Cuarto {day}"
+  },
+  "Go to Date (⌘⇧T)": {
+    "zh-Hans": "前往日期（⌘⇧T）",
+    "zh-Hant": "前往日期（⌘⇧T）",
+    "ja": "日付へ移動（⌘⇧T）",
+    "ko": "날짜로 이동 (⌘⇧T)",
+    "fr": "Aller à la date (⌘⇧T)",
+    "de": "Gehe zu Datum (⌘⇧T)",
+    "es": "Ir a la fecha (⌘⇧T)"
+  },
+  "Go to Date…": {
+    "zh-Hans": "前往日期…",
+    "zh-Hant": "前往日期…",
+    "ja": "日付へ移動…",
+    "ko": "날짜로 이동…",
+    "fr": "Aller à la date…",
+    "de": "Gehe zu Datum …",
+    "es": "Ir a la fecha…"
+  },
+  "Help": {
+    "zh-Hans": "帮助",
+    "zh-Hant": "說明",
+    "ja": "ヘルプ",
+    "ko": "도움말",
+    "fr": "Aide",
+    "de": "Hilfe",
+    "es": "Ayuda"
+  },
+  "Import": {
+    "zh-Hans": "导入",
+    "zh-Hant": "輸入",
+    "ja": "読み込む",
+    "ko": "가져오기",
+    "fr": "Importer",
+    "de": "Importieren",
+    "es": "Importar"
+  },
+  "Import…": {
+    "zh-Hans": "导入…",
+    "zh-Hant": "輸入…",
+    "ja": "読み込む…",
+    "ko": "가져오기…",
+    "fr": "Importer…",
+    "de": "Importieren …",
+    "es": "Importar…"
+  },
+  "It could not be printed: {why}": {
+    "zh-Hans": "未能打印：{why}",
+    "zh-Hant": "無法列印：{why}",
+    "ja": "プリントできませんでした：{why}",
+    "ko": "인쇄하지 못했습니다: {why}",
+    "fr": "L’impression a échoué : {why}",
+    "de": "Drucken nicht möglich: {why}",
+    "es": "No se pudo imprimir: {why}"
+  },
+  "Last {day}": {
+    "zh-Hans": "最后一个{day}",
+    "zh-Hant": "最後一個{day}",
+    "ja": "最終{day}",
+    "ko": "마지막 {day}",
+    "fr": "Dernier {day}",
+    "de": "Letzter {day}",
+    "es": "Último {day}"
+  },
   "Licenses": {
     "zh-Hans": "许可声明",
     "zh-Hant": "授權聲明",
@@ -214,6 +430,51 @@
     "fr": "Licences",
     "de": "Lizenzen",
     "es": "Licencias"
+  },
+  "Months": {
+    "zh-Hans": "个月",
+    "zh-Hant": "個月",
+    "ja": "か月",
+    "ko": "개월",
+    "fr": "mois",
+    "de": "Monate",
+    "es": "meses"
+  },
+  "No app opens {what}": {
+    "zh-Hans": "没有 App 能打开 {what}",
+    "zh-Hant": "沒有 App 能打開 {what}",
+    "ja": "{what} を開けるAppがありません",
+    "ko": "{what}을(를) 여는 앱이 없습니다",
+    "fr": "Aucune app n’ouvre {what}",
+    "de": "Keine App öffnet {what}",
+    "es": "Ninguna app abre {what}"
+  },
+  "On|date": {
+    "zh-Hans": "日期",
+    "zh-Hant": "日期",
+    "ja": "日付",
+    "ko": "날짜",
+    "fr": "Le",
+    "de": "Am",
+    "es": "El día"
+  },
+  "Open and save with": {
+    "zh-Hans": "打开和保存时使用",
+    "zh-Hant": "開啟和儲存時使用",
+    "ja": "開く・保存で使用",
+    "ko": "열기와 저장에 사용",
+    "fr": "Ouvrir et enregistrer avec",
+    "de": "Öffnen und sichern mit",
+    "es": "Abrir y guardar con"
+  },
+  "Paste": {
+    "zh-Hans": "粘贴",
+    "zh-Hant": "貼上",
+    "ja": "ペースト",
+    "ko": "붙여넣기",
+    "fr": "Coller",
+    "de": "Einsetzen",
+    "es": "Pegar"
   },
   "Periwinkle": {
     "zh-Hans": "长春花蓝",
@@ -232,6 +493,42 @@
     "fr": "Orchidée",
     "de": "Orchidee",
     "es": "Orquídea"
+  },
+  "Pinned folders": {
+    "zh-Hans": "固定的文件夹",
+    "zh-Hant": "釘選的檔案夾",
+    "ja": "ピン留めしたフォルダ",
+    "ko": "고정한 폴더",
+    "fr": "Dossiers épinglés",
+    "de": "Angeheftete Ordner",
+    "es": "Carpetas fijadas"
+  },
+  "Print…": {
+    "zh-Hans": "打印…",
+    "zh-Hant": "列印…",
+    "ja": "プリント…",
+    "ko": "인쇄…",
+    "fr": "Imprimer…",
+    "de": "Drucken …",
+    "es": "Imprimir…"
+  },
+  "Redo": {
+    "zh-Hans": "重做",
+    "zh-Hant": "重做",
+    "ja": "やり直す",
+    "ko": "실행 복귀",
+    "fr": "Rétablir",
+    "de": "Wiederholen",
+    "es": "Rehacer"
+  },
+  "Report a Problem…": {
+    "zh-Hans": "报告问题…",
+    "zh-Hant": "回報問題…",
+    "ja": "問題を報告…",
+    "ko": "문제 신고…",
+    "fr": "Signaler un problème…",
+    "de": "Problem melden …",
+    "es": "Informar de un problema…"
   },
   "Rose": {
     "zh-Hans": "玫瑰",
@@ -268,6 +565,24 @@
     "fr": "Feuille",
     "de": "Blatt",
     "es": "Hoja"
+  },
+  "Second {day}": {
+    "zh-Hans": "第二个{day}",
+    "zh-Hant": "第二個{day}",
+    "ja": "第2{day}",
+    "ko": "둘째 {day}",
+    "fr": "Deuxième {day}",
+    "de": "Zweiter {day}",
+    "es": "Segundo {day}"
+  },
+  "Select All": {
+    "zh-Hans": "全选",
+    "zh-Hant": "全選",
+    "ja": "すべてを選択",
+    "ko": "전체 선택",
+    "fr": "Tout sélectionner",
+    "de": "Alles auswählen",
+    "es": "Seleccionar todo"
   },
   "Teal": {
     "zh-Hans": "青绿",
@@ -383,7 +698,7 @@
     "ja": "選択…",
     "ko": "선택…",
     "fr": "Choisir…",
-    "de": "Auswählen…",
+    "de": "Auswählen …",
     "es": "Elegir…"
   },
   "CJK font": {
@@ -455,7 +770,7 @@
     "ja": "確認中…",
     "ko": "확인 중…",
     "fr": "Recherche…",
-    "de": "Wird gesucht…",
+    "de": "Wird gesucht …",
     "es": "Buscando…"
   },
   "Clear": {
@@ -590,7 +905,7 @@
     "ja": "カスタム…",
     "ko": "사용자 지정…",
     "fr": "Personnaliser…",
-    "de": "Eigene…",
+    "de": "Eigene …",
     "es": "Personalizar…"
   },
   "Daily": {
@@ -1283,7 +1598,7 @@
     "ja": "その他…",
     "ko": "기타…",
     "fr": "Autre…",
-    "de": "Andere…",
+    "de": "Andere …",
     "es": "Otra…"
   },
   "Mostly clear": {
@@ -2069,6 +2384,15 @@
     "de": "System",
     "es": "Sistema"
   },
+  "The calendar did not answer.": {
+    "zh-Hans": "日历没有回应。",
+    "zh-Hant": "行事曆沒有回應。",
+    "ja": "カレンダーが応答しませんでした。",
+    "ko": "캘린더가 응답하지 않았습니다.",
+    "fr": "Le calendrier n’a pas répondu.",
+    "de": "Der Kalender hat nicht geantwortet.",
+    "es": "El calendario no respondió."
+  },
   "The check did not go through: {why}": {
     "zh-Hans": "检查失败：{why}",
     "zh-Hant": "檢查失敗：{why}",
@@ -2105,6 +2429,24 @@
     "de": "Die Erinnerung konnte nicht geändert werden: {why}",
     "es": "No se pudo cambiar el recordatorio: {why}"
   },
+  "The setting could not be saved: {why}": {
+    "zh-Hans": "设置未能保存：{why}",
+    "zh-Hant": "設定無法儲存：{why}",
+    "ja": "設定を保存できませんでした：{why}",
+    "ko": "설정을 저장하지 못했습니다: {why}",
+    "fr": "Le réglage n’a pas pu être enregistré : {why}",
+    "de": "Die Einstellung konnte nicht gesichert werden: {why}",
+    "es": "No se pudo guardar el ajuste: {why}"
+  },
+  "The System's": {
+    "zh-Hans": "系统",
+    "zh-Hant": "系統",
+    "ja": "システム",
+    "ko": "시스템",
+    "fr": "Celui du système",
+    "de": "Vom System",
+    "es": "El del sistema"
+  },
   "The update did not go through: {e}": {
     "zh-Hans": "更新失败：{e}",
     "zh-Hant": "更新失敗：{e}",
@@ -2113,6 +2455,33 @@
     "fr": "La mise à jour a échoué : {e}",
     "de": "Das Update ist fehlgeschlagen: {e}",
     "es": "La actualización no se completó: {e}"
+  },
+  "There is no printing here.": {
+    "zh-Hans": "这里不能打印。",
+    "zh-Hant": "這裡無法列印。",
+    "ja": "ここではプリントできません。",
+    "ko": "여기서는 인쇄할 수 없습니다.",
+    "fr": "L’impression n’est pas disponible ici.",
+    "de": "Hier kann nicht gedruckt werden.",
+    "es": "Aquí no se puede imprimir."
+  },
+  "There is no trash here.": {
+    "zh-Hans": "这里没有废纸篓。",
+    "zh-Hant": "這裡沒有垃圾桶。",
+    "ja": "ここにはゴミ箱がありません。",
+    "ko": "여기에는 휴지통이 없습니다.",
+    "fr": "Il n’y a pas de corbeille ici.",
+    "de": "Hier gibt es keinen Papierkorb.",
+    "es": "Aquí no hay papelera."
+  },
+  "Third {day}": {
+    "zh-Hans": "第三个{day}",
+    "zh-Hant": "第三個{day}",
+    "ja": "第3{day}",
+    "ko": "셋째 {day}",
+    "fr": "Troisième {day}",
+    "de": "Dritter {day}",
+    "es": "Tercer {day}"
   },
   "This day's measured weather usually comes a few days later.": {
     "zh-Hans": "这一天的实测天气通常要过几天才有。",
@@ -2174,8 +2543,17 @@
     "ja": "時刻指定",
     "ko": "시간 지정",
     "fr": "Horaire",
-    "de": "Mit Uhrzeit",
-    "es": "Con hora"
+    "de": "Uhrzeit",
+    "es": "Hora"
+  },
+  "times": {
+    "zh-Hans": "次",
+    "zh-Hant": "次",
+    "ja": "回",
+    "ko": "회",
+    "fr": "fois",
+    "de": "Mal",
+    "es": "veces"
   },
   "Today": {
     "zh-Hans": "今天",
@@ -2195,6 +2573,15 @@
     "de": "Heute (⌘T)",
     "es": "Hoy (⌘T)"
   },
+  "Toggle Full Screen": {
+    "zh-Hans": "进入或退出全屏幕",
+    "zh-Hant": "進入或結束全螢幕",
+    "ja": "フルスクリーンにする/解除",
+    "ko": "전체 화면 켜기/끄기",
+    "fr": "Activer ou quitter le mode plein écran",
+    "de": "Vollbild ein- oder ausschalten",
+    "es": "Activar o salir de pantalla completa"
+  },
   "Tomorrow": {
     "zh-Hans": "明天",
     "zh-Hant": "明天",
@@ -2212,6 +2599,15 @@
     "fr": "Royaume-Uni",
     "de": "UK",
     "es": "Reino Unido"
+  },
+  "Undo": {
+    "zh-Hans": "撤销",
+    "zh-Hant": "還原",
+    "ja": "取り消す",
+    "ko": "실행 취소",
+    "fr": "Annuler",
+    "de": "Widerrufen",
+    "es": "Deshacer"
   },
   "Units": {
     "zh-Hans": "单位",
@@ -2345,7 +2741,7 @@
     "ja": "返信待ち",
     "ko": "답장 대기 중",
     "fr": "En attente de votre réponse",
-    "de": "Wartet auf deine Antwort",
+    "de": "Wartet auf Ihre Antwort",
     "es": "Esperando tu respuesta"
   },
   "Weather": {
@@ -2375,6 +2771,15 @@
     "de": "Woche",
     "es": "Semana"
   },
+  "Week numbers": {
+    "zh-Hans": "周数",
+    "zh-Hant": "週數",
+    "ja": "週番号",
+    "ko": "주 번호",
+    "fr": "Numéros de semaine",
+    "de": "Kalenderwochen",
+    "es": "Números de semana"
+  },
   "Week starts on": {
     "zh-Hans": "每周的第一天",
     "zh-Hant": "每週的第一天",
@@ -2383,6 +2788,24 @@
     "fr": "Premier jour de la semaine",
     "de": "Wochenbeginn",
     "es": "La semana empieza el"
+  },
+  "Week {n}": {
+    "zh-Hans": "第 {n} 周",
+    "zh-Hant": "第 {n} 週",
+    "ja": "第{n}週",
+    "ko": "{n}주",
+    "fr": "Sem. {n}",
+    "de": "KW {n}",
+    "es": "Sem. {n}"
+  },
+  "Weekdays": {
+    "zh-Hans": "工作日",
+    "zh-Hant": "工作日",
+    "ja": "平日",
+    "ko": "평일",
+    "fr": "En semaine",
+    "de": "Wochentags",
+    "es": "Días laborables"
   },
   "Weekly": {
     "zh-Hans": "每周",
@@ -2447,6 +2870,15 @@
     "de": "Jährlich",
     "es": "Anual"
   },
+  "Years": {
+    "zh-Hans": "年",
+    "zh-Hant": "年",
+    "ja": "年",
+    "ko": "년",
+    "fr": "ans",
+    "de": "Jahre",
+    "es": "años"
+  },
   "You": {
     "zh-Hans": "你",
     "zh-Hant": "你",
@@ -2474,13 +2906,22 @@
     "de": "Ihr Bild und Name",
     "es": "Tu foto y tu nombre"
   },
+  "Zoom": {
+    "zh-Hans": "缩放",
+    "zh-Hant": "縮放",
+    "ja": "拡大/縮小",
+    "ko": "확대/축소",
+    "fr": "Réduire/agrandir",
+    "de": "Zoomen",
+    "es": "Zoom"
+  },
   "{name} invited you": {
     "zh-Hans": "{name} 邀请了你",
     "zh-Hant": "{name} 邀請了你",
     "ja": "{name}さんからの招待",
     "ko": "{name}님이 초대함",
     "fr": "{name} vous a invité",
-    "de": "{name} hat dich eingeladen",
+    "de": "{name} hat Sie eingeladen",
     "es": "{name} te invitó"
   },
   "{n} days before": {
@@ -2591,6 +3032,15 @@
     "de": "{n} Teilnehmende",
     "es": "{n} participantes"
   },
+  "{n} times": {
+    "zh-Hans": "{n} 次",
+    "zh-Hant": "{n} 次",
+    "ja": "{n}回",
+    "ko": "{n}회",
+    "fr": "{n} fois",
+    "de": "{n}-mal",
+    "es": "{n} veces"
+  },
   "{n} weeks before": {
     "zh-Hans": "{n} 周前",
     "zh-Hant": "{n} 週前",
@@ -2680,6 +3130,24 @@
     "fr": "« {name} » ne contient aucun événement.",
     "de": "„{name}“ enthält kein Ereignis.",
     "es": "«{name}» no contiene ningún evento."
+  },
+  "“{name}” could not be written: {why}": {
+    "zh-Hans": "“{name}”未能保存：{why}",
+    "zh-Hant": "「{name}」無法儲存：{why}",
+    "ja": "“{name}”を保存できませんでした：{why}",
+    "ko": "‘{name}’을(를) 저장하지 못했습니다: {why}",
+    "fr": "« {name} » n’a pas pu être enregistré : {why}",
+    "de": "„{name}“ konnte nicht gesichert werden: {why}",
+    "es": "No se pudo guardar «{name}»: {why}"
+  },
+  "“{name}” is written.": {
+    "zh-Hans": "“{name}”已保存。",
+    "zh-Hant": "「{name}」已儲存。",
+    "ja": "“{name}”を保存しました。",
+    "ko": "‘{name}’을(를) 저장했습니다.",
+    "fr": "« {name} » est enregistré.",
+    "de": "„{name}“ ist gesichert.",
+    "es": "«{name}» se ha guardado."
   },
   "“{title}” was called off.": {
     "zh-Hans": "“{title}”已取消。",

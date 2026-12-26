@@ -11,6 +11,10 @@ path = "src/main.rs"
 
 [dependencies]
 toki-core = { path = "../toki-core" }
+# The studio's icons, and the panel that asks for a file or a place to
+# save: the standards' shared crates.
+icons = { path = "../icons", default-features = false }
+file-browser = { path = "../file-browser" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +30,8 @@ rust-embed = { version = "8", features = ["debug-embed", "include-exclude"] }
 # Open a file or a link with the system's own app, without shelling out.
 opener = "0.7"
 futures = "0.3"
+# The pictures the file browser draws small, as gpui reads them.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
 # The system's preferred languages, for the window's (`i18n::pick`).
 sys-locale = "0.3"
 # A fetched face's file, read in place (`fonts.rs`).
@@ -46,14 +52,14 @@ libc = "0.2"
 objc2 = { version = "0.6", features = ["exception"] }
 # The system's calendars and reminders (`sys/store.rs`).
 objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "EKAlarm", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKParticipant", "EKRecurrenceDayOfWeek", "EKRecurrenceEnd", "EKRecurrenceRule", "EKReminder", "EKSource", "EKTypes", "bitflags", "block2", "objc2-app-kit"] }
-objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSColor", "NSColorPanel", "NSPanel", "NSFontManager", "NSButton", "NSControl", "NSColorSpace", "NSImageRep", "NSBitmapImageRep", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "NSEvent", "NSScreen", "NSRunningApplication", "NSWorkspace", "NSAppearance", "NSVisualEffectView", "NSGraphics", "objc2-quartz-core", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSColor", "NSColorPanel", "NSPanel", "NSFontManager", "NSButton", "NSControl", "NSColorSpace", "NSImageRep", "NSBitmapImageRep", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "NSEvent", "NSScreen", "NSRunningApplication", "NSWorkspace", "NSAppearance", "NSVisualEffectView", "NSGraphics", "NSGraphicsContext", "NSBezierPath", "NSFont", "NSAttributedString", "NSParagraphStyle", "NSText", "NSStringDrawing", "NSPrintInfo", "NSPrintOperation", "NSPrintPanel", "objc2-quartz-core", "objc2-core-foundation", "objc2-core-graphics"] }
 # The blur and the shadow under the calendar (`sys/backing.rs`).
 objc2-core-foundation = "0.3"
-objc2-core-graphics = { version = "0.3", features = ["CGPath", "CGColor"] }
+objc2-core-graphics = { version = "0.3", features = ["CGPath", "CGColor", "CGContext", "CGPDFContext", "CGDataConsumer"] }
 objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAShapeLayer", "CAGradientLayer", "CATransaction", "objc2-core-graphics", "objc2-core-foundation"] }
 # The machine's own fonts, for Settings' list of them.
 core-text = "21"
-objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSNotification", "NSGeometry", "NSDate", "NSCalendar", "NSError", "NSPredicate", "NSURL", "NSOperation", "NSFormatter", "NSDateFormatter", "NSDateComponentsFormatter", "NSLocale", "NSTimeZone", "NSRegularExpression", "NSTextCheckingResult", "NSRange", "NSPathUtilities", "block2"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSValue", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSNotification", "NSGeometry", "NSDate", "NSCalendar", "NSError", "NSPredicate", "NSURL", "NSOperation", "NSFormatter", "NSDateFormatter", "NSDateComponentsFormatter", "NSLocale", "NSTimeZone", "NSRegularExpression", "NSTextCheckingResult", "NSRange", "NSPathUtilities", "NSFileManager", "block2"] }
 # Launch at login, kept by the system (`sys::set_launch_at_login`).
 objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 # The menu bar item's pictures, drawn from the window's SVGs by the resvg

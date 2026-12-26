@@ -121,9 +121,11 @@ fn words_for(lang: &str) -> HashMap<&'static str, &'static str> {
 }
 
 /// A phrase in the language in use: a literal in the code, or a phrase
-/// the core hands the window (each such list is named in the test).
+/// the core hands the window (each such list is named in the test). A word
+/// that says two things is two phrases, what it says after a bar
+/// (`On|date`), which is never shown.
 pub fn t(en: &str) -> &str {
-    WORDS.read().ok().and_then(|w| w.as_ref().and_then(|(_, words)| words.get(en).copied())).unwrap_or(en)
+    WORDS.read().ok().and_then(|w| w.as_ref().and_then(|(_, words)| words.get(en).copied())).unwrap_or_else(|| en.split_once('|').map_or(en, |(said, _)| said))
 }
 
 /// A phrase with its blanks filled: `{name}` in it, in either language,
@@ -175,7 +177,7 @@ mod tests {
     #[test]
     fn every_flag_is_carried() {
         for (code, flag, _) in CHOICES {
-            assert!(crate::assets::Own::get(flag).is_some(), "{code}'s flag {flag} is not in assets/");
+            assert!(icons::load(flag).is_some(), "{code}'s flag {flag} is carried by nothing");
         }
     }
 
@@ -280,9 +282,19 @@ mod tests {
     #[test]
     fn every_phrase_asked_for_is_in_the_table() {
         let table = table();
-        let sources = [include_str!("main.rs"), include_str!("arrive.rs"), include_str!("card.rs"), include_str!("detail.rs"), include_str!("edit.rs"), include_str!("avatar.rs"), include_str!("faces.rs"), include_str!("toki.rs"), include_str!("settings.rs"), include_str!("shell.rs"), include_str!("views.rs"), include_str!("tasks.rs"), include_str!("widgets.rs"), include_str!("menu.rs"), include_str!("look.rs"), include_str!("sys.rs"), include_str!("info.rs"), include_str!("sources.rs"), include_str!("pages.rs"), include_str!("week.rs"), include_str!("panel.rs"), include_str!("weather.rs"), include_str!("second.rs")];
+        let mut sources = Vec::new();
+        let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(dir) = folders.pop() {
+            for path in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("src/i18n.rs") {
+                    sources.push(std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
         let mut asked: Vec<String> = Vec::new();
-        for src in sources {
+        for src in &sources {
             asked_in(src, &mut asked);
         }
         let missing: Vec<&String> = asked.iter().filter(|p| !p.is_empty() && !table.contains_key(p.as_str())).collect();

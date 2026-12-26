@@ -12,7 +12,54 @@ pub fn open(target: &str) {
         eprintln!("toki: opens {target}");
         return;
     }
-    let _ = opener::open(target);
+    try_open(target.to_string());
+}
+
+static UNOPENED: std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Hears of what no app took, or was not there (`try_open`).
+pub fn on_unopened(tell: impl Fn(String) + Send + Sync + 'static) {
+    let _ = UNOPENED.set(Box::new(tell));
+}
+
+/// Opened on a thread of its own: the system's `open` is waited for, which
+/// says whether an app took it.
+pub fn try_open(target: String) {
+    std::thread::spawn(move || {
+        if opener::open(&target).is_err() {
+            if let Some(tell) = UNOPENED.get() {
+                tell(target);
+            }
+        }
+    });
+}
+
+/// A file or a folder shown in the system's file manager.
+pub fn reveal(path: &std::path::Path) {
+    if std::env::var_os("TOKI_GO").is_some() {
+        eprintln!("toki: shows {}", path.display());
+        return;
+    }
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        if cfg!(target_os = "macos") {
+            let _ = toki_core::process::command("/usr/bin/open").arg("-R").arg(path).status();
+        } else if let Some(folder) = path.parent() {
+            let _ = opener::open(folder);
+        }
+    });
+}
+
+/// A file or a folder put in the trash.
+#[cfg(target_os = "macos")]
+pub fn trash(path: &std::path::Path) -> Result<(), String> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).map_err(|e| e.localizedDescription().to_string())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn trash(_path: &std::path::Path) -> Result<(), String> {
+    Err(crate::i18n::t("There is no trash here.").to_string())
 }
 
 /// The Dock icon, for a bare binary run from `target/`. A bundle carries
@@ -134,6 +181,8 @@ pub use backing::{Backing, Laid};
 mod dates;
 #[cfg(target_os = "macos")]
 mod status_item;
+#[cfg(target_os = "macos")]
+mod paper;
 
 // -- the clock and dates ------------------------------------------------------------
 
@@ -277,6 +326,63 @@ pub fn lasting_text(seconds: f64) -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 pub fn lasting_text(seconds: f64) -> Option<String> {
     Some(format!("{}:{:02}", seconds as u64 / 3600, seconds as u64 / 60 % 60))
+}
+
+/// A time in the file, in seconds since 1970.
+pub fn when_seconds(w: &toki_core::ics::When) -> f64 {
+    match &w.clock {
+        _ if w.whole_day => begins(w.at.day),
+        toki_core::ics::Clock::Utc => seconds_in(w.at, "UTC"),
+        toki_core::ics::Clock::Zone(z) if zone_known(z) => seconds_in(w.at, z),
+        _ => at(w.at),
+    }
+}
+
+/// How many of a week's days a year's first week has at the least, as the
+/// system's settings say: 1 in the United States, 4 in Europe.
+#[cfg(target_os = "macos")]
+pub fn least_days() -> u8 {
+    kept("least days", "", || objc2_foundation::NSCalendar::currentCalendar().minimumDaysInFirstWeek().clamp(1, 7) as u8)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn least_days() -> u8 {
+    4
+}
+
+/// Whether the person writes a date's day before its month.
+#[cfg(target_os = "macos")]
+pub fn day_first() -> bool {
+    kept("day first", "", dates::day_first)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn day_first() -> bool {
+    true
+}
+
+/// A zone's clocks through a year, for a file that carries them.
+#[cfg(target_os = "macos")]
+pub fn zone_clocks(name: &str, year: i32) -> toki_core::ics::Zone {
+    use objc2_foundation::{NSDate, NSString, NSTimeZone};
+    let begins = f64::from(Day::new(year, 1, 1).number()) * 86400.;
+    let mut out = toki_core::ics::Zone { name: name.into(), offset: 0, turns: Vec::new() };
+    let Some(zone) = NSTimeZone::timeZoneWithName(&NSString::from_str(name)) else { return out };
+    let ahead = |at: f64| (zone.secondsFromGMTForDate(&NSDate::dateWithTimeIntervalSince1970(at)) / 60) as i32;
+    out.offset = ahead(begins);
+    let mut at = begins;
+    while let Some(next) = zone.nextDaylightSavingTimeTransitionAfterDate(&NSDate::dateWithTimeIntervalSince1970(at)).map(|d| d.timeIntervalSince1970()).filter(|n| *n > at && *n < begins + 366. * 86400.) {
+        let (before, after) = (ahead(next - 1.), ahead(next + 1.));
+        // The hour on the clocks as they were.
+        let minutes = (next / 60.).round() as i64 + i64::from(before);
+        if before != after {
+            out.turns.push(toki_core::ics::Turn { at: Moment { day: Day::from_number(minutes.div_euclid(1440) as i32), minute: minutes.rem_euclid(1440) as u16 }, before, after });
+        }
+        at = next;
+    }
+    out
+}
+#[cfg(not(target_os = "macos"))]
+pub fn zone_clocks(name: &str, _: i32) -> toki_core::ics::Zone {
+    toki_core::ics::Zone { name: name.into(), offset: 0, turns: Vec::new() }
 }
 
 /// The day a week starts on in the system's settings, 0 for Sunday.
@@ -1132,6 +1238,57 @@ pub fn system_languages() -> Vec<String> {
     sys_locale::get_locales().collect()
 }
 
+/// The window hears of the pointer only where the window is what the
+/// pointer is over. AppKit sends every move to the active window, wherever
+/// the pointer is, and what opens from another app's menu bar icon (a
+/// calendar, a list) does not take that from it: with the pointer on such
+/// a panel, what lay under it in the window lit up and showed its label.
+/// The window server is asked which window is in front at that point, of
+/// any app. When it is not this one the window is told once that the
+/// pointer is far outside it, and nothing more until it is back. A move
+/// with a button down is another event, and a drag goes on.
+#[cfg(target_os = "macos")]
+pub fn hover_only_in_sight() {
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSWindow};
+    use objc2_foundation::NSPoint;
+    use std::ptr::NonNull;
+    thread_local! {
+        /// The window last told so, by its number.
+        static TOLD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    }
+    let seen = block2::RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        let as_it_is = event.as_ptr();
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return as_it_is };
+        let event = unsafe { event.as_ref() };
+        let Some(window) = event.window(mtm) else { return as_it_is };
+        let (ours, at) = (window.windowNumber(), window.convertPointToScreen(event.locationInWindow()));
+        if NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(at, 0, mtm) == ours {
+            TOLD.set(0);
+            return as_it_is;
+        }
+        if TOLD.replace(ours) == ours {
+            return std::ptr::null_mut();
+        }
+        let out = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            NSEventType::MouseMoved,
+            NSPoint::new(-10000., -10000.),
+            event.modifierFlags(),
+            event.timestamp(),
+            ours,
+            None,
+            0,
+            0,
+            0.,
+        );
+        out.map_or(as_it_is, Retained::autorelease_return)
+    });
+    // Kept for as long as the app runs.
+    std::mem::forget(unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::MouseMoved, &seen) });
+}
+#[cfg(not(target_os = "macos"))]
+pub fn hover_only_in_sight() {}
+
 /// The language the app was given of its own, if any: by its setting or
 /// by System Settings, Language & Region, Applications, which write the
 /// same key. Elsewhere the settings file keeps it.
@@ -1239,6 +1396,50 @@ pub fn shoot_window(window: &gpui::Window, path: &std::path::Path) -> Result<(),
 pub fn shoot_window(_window: &gpui::Window, _path: &std::path::Path) -> Result<(), String> {
     Err("a picture of the window is only taken on macOS".into())
 }
+
+/// The person's paper and the system's printing (`sys/paper.rs`).
+#[cfg(target_os = "macos")]
+pub use paper::{paper, print};
+#[cfg(not(target_os = "macos"))]
+pub fn paper() -> (f32, f32) {
+    (595., 842.)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn print(_window: &gpui::Window, _sheets: &crate::print::Sheets) -> Result<(), String> {
+    Err(crate::i18n::t("There is no printing here.").to_string())
+}
+
+/// The menu of that name is the one the system lists the open windows in.
+/// gpui names it by the English word alone.
+#[cfg(target_os = "macos")]
+pub fn name_window_menu(name: &str) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    let menu = app.mainMenu().and_then(|m| m.itemWithTitle(&objc2_foundation::NSString::from_str(name))).and_then(|i| i.submenu());
+    if let Some(menu) = menu {
+        app.setWindowsMenu(Some(&menu));
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn name_window_menu(_: &str) {}
+
+/// The menu of that name is the system's Help menu, which has a search of every
+/// menu at its head.
+#[cfg(target_os = "macos")]
+pub fn name_help_menu(name: &str) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    let menu = app.mainMenu().and_then(|m| m.itemWithTitle(&objc2_foundation::NSString::from_str(name))).and_then(|i| i.submenu());
+    if let Some(menu) = menu {
+        app.setHelpMenu(Some(&menu));
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn name_help_menu(_: &str) {}
 
 /// The window kept over every other app's, for a probe.
 #[cfg(target_os = "macos")]

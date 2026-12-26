@@ -28,7 +28,7 @@ use crate::i18n::{phrase, t, tf, weave};
 use crate::menu::Entry;
 use crate::sys::store::Kind;
 use crate::toki::{color, Escape, OpenSettings, Outcome, Toki};
-use crate::widgets::{choice_pill, hover_layer, kanji, lit, mix, page_in, small_pill, swallow_click, tip, wordmark, Press};
+use crate::widgets::{Lights as _, choice_pill, hover_layer, kanji, lit, mix, page_in, small_pill, swallow_click, tip, wordmark, Press};
 
 /// The window's size as it opens, and the least it is dragged to. It is
 /// never narrower than it opens: the rows are laid out for that width,
@@ -69,6 +69,7 @@ pub const SECTIONS: &[(&str, &str, &str)] = &[
     ("general", phrase("General"), "icons/settings.svg"),
     ("font", phrase("Font"), "icons/a-large-small.svg"),
     ("calendars", phrase("Calendars"), "icons/calendar.svg"),
+    ("files", phrase("Files"), "icons/folder-open.svg"),
     ("about", phrase("About"), "icons/info.svg"),
 ];
 
@@ -99,7 +100,7 @@ impl Render for SettingsView {
 pub fn open(toki: WeakEntity<Toki>, cx: &mut App) {
     let Some(m) = toki.upgrade() else { return };
     // In the Dock before the window opens, so it opens in front.
-    cx.set_menus(crate::app_menus());
+    crate::set_menus(cx);
     if let Some(handle) = m.read(cx).settings {
         if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
             cx.activate(true);
@@ -107,8 +108,6 @@ pub fn open(toki: WeakEntity<Toki>, cx: &mut App) {
         }
     }
     // A new window: nothing in it is under the pointer yet.
-    crate::widgets::forget_hovers("set-");
-    crate::widgets::forget_hovers("pill-");
     let bounds = Bounds::centered(None, size(SETTINGS_W, SETTINGS_H), cx);
     let titlebar = if cfg!(target_os = "macos") {
         TitlebarOptions { title: Some(t("Settings").into()), appears_transparent: true, traffic_light_position: Some(point(px(17.), px(19.))) }
@@ -326,6 +325,13 @@ pub(crate) fn passing_lifted(id: &str, note: impl IntoElement, said: &Cell<Said>
 
 impl Toki {
     pub(crate) fn render_settings(&mut self, focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        crate::widgets::drawing(window, cx);
+        self.settings_scrollers.begin();
+        self.settings_scrollers.name(&self.settings_scroll);
+        self.menus.name(&["language", "second"], &self.settings_scrollers);
+        if self.faces.open() {
+            self.settings_scrollers.name_over(&self.faces.scroll);
+        }
         let theme = cx.theme().clone();
         // The native window's ground is the page's, or it shows near white
         // under a dark page while the window is drawn or resized.
@@ -333,7 +339,7 @@ impl Toki {
             self.ground.set(Some(theme.popover));
             crate::sys::set_window_ground(window, theme.popover.to_rgb());
         }
-        let lang_fade = self.lang_at.map(|at| at.elapsed().as_secs_f32() / LANG_FADE.as_secs_f32()).filter(|run| *run < 1.).map(|run| ease_out_quint()(run));
+        let lang_fade = self.lang_at.map(|at| crate::widgets::run(at, LANG_FADE)).filter(|(_, moving)| *moving).map(|(t, _)| t);
         let section = self.settings_section;
         // The name's field belongs to this window, so it is made here.
         self.name_field(window, cx);
@@ -341,6 +347,7 @@ impl Toki {
             "about" => self.about_rows(cx),
             "font" => self.font_rows(cx),
             "calendars" => self.calendar_rows(cx),
+            "files" => self.file_rows(cx),
             _ => self.general_rows(cx),
         };
         let title = SECTIONS.iter().find(|(k, _, _)| *k == section).map(|(_, name, _)| t(name)).unwrap_or(t("General"));
@@ -379,6 +386,7 @@ impl Toki {
             }))
             .on_action(cx.listener(|_, _: &crate::CloseWindow, window, _| window.remove_window()))
             .on_action(cx.listener(|_, _: &OpenSettings, window, _| window.activate_window()))
+            .child(crate::scroll::router(&self.settings_scrollers, cx.entity_id()))
             .child(
                 h_flex()
                     .size_full()
@@ -395,12 +403,15 @@ impl Toki {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
+                            // The title, and at its right what the section offers. Where a
+                            // language's words leave no room for both, what is offered goes
+                            // under the title whole: it never meets the title, and never
+                            // leaves the page.
                             .child(
-                                drag_region(h_flex().h(TOP_H).flex_shrink_0().w_full().pl(PAGE_X).pr(PAGE_X + crate::csd::room(window, cx).1).items_center())
-                                    .child(page_in(format!("title-{section}"), div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title)))
-                                    .when_some(aside, |d, l| d.child(div().flex_1()).child(l)),
+                                drag_region(h_flex().min_h(TOP_H).flex_wrap().flex_shrink_0().w_full().pl(PAGE_X).pr(PAGE_X + crate::csd::room(window, cx).1).items_center())
+                                    .child(page_in(format!("title-{section}"), h_flex().h(TOP_H).flex_shrink_0().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title)))
+                                    .when_some(aside, |d, l| d.child(div().flex_1().min_w(px(20.))).child(h_flex().h(px(40.)).flex_shrink_0().child(l))),
                             )
-                            // One pane: the settings have no gesture to route.
                             .child({
                                 v_flex()
                                     .relative()
@@ -413,6 +424,8 @@ impl Toki {
             )
             .children(menu)
             .children(list)
+            // What could not be done, over the page's foot for its time.
+            .children(self.render_notice_in("settings-notice", 420., &theme, cx).map(|d| div().absolute().bottom(px(16.)).left(RAIL_W).right_0().flex().justify_center().child(d)))
             .children(crate::csd::chrome(window, TOP_H / 2. - px(12.), |window, _| window.remove_window(), cx))
             .into_any_element()
     }
@@ -440,7 +453,7 @@ impl Toki {
                 // which a press takes from the one to the other.
                 let hover = format!("set-nav-{key}");
                 let chosen = self.motion.amount(&format!("nav-{key}"), active, cx);
-                let plate = chosen.unwrap_or(if active { 1. } else { 0. }).max(0.6 * lit(&hover).0);
+                let plate = chosen.unwrap_or(if active { 1. } else { 0. }).max(0.6 * lit(&hover));
                 h_flex()
                     .id(SharedString::from(format!("settings-nav-{key}")))
                     .relative()
@@ -463,7 +476,7 @@ impl Toki {
                             this.faces.shut();
                             let mut ui = crate::ui_state::UiState::load();
                             ui.settings_section = Some(key.to_string());
-                            ui.save();
+                            this.kept(ui.save());
                         }
                         cx.notify();
                     }))
@@ -487,7 +500,8 @@ impl Toki {
             true,
             Rc::new(|this: &mut Self, key, window, cx| {
                 this.cfg.app.appearance = key.to_string();
-                let _ = Config::edit(|c| c.app.appearance = key.to_string());
+                let done = Config::edit(|c| c.app.appearance = key.to_string());
+                this.kept(done);
                 crate::look::apply(key, Some(window), cx);
                 cx.notify();
             }),
@@ -516,7 +530,8 @@ impl Toki {
                 .managed_tooltip(move |window, cx| tip(t(name), window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.cfg.app.accent = key.to_string();
-                    let _ = Config::edit(|c| c.app.accent = key.to_string());
+                    let done = Config::edit(|c| c.app.accent = key.to_string());
+                    this.kept(done);
                     crate::look::install(key, cx);
                     let appearance = this.cfg.app.appearance.clone();
                     crate::look::apply(&appearance, Some(window), cx);
@@ -530,7 +545,8 @@ impl Toki {
         let set = |this: &mut Self, to: u8, keep: bool, cx: &mut Context<Self>| {
             this.cfg.app.glass = to;
             if keep {
-                let _ = Config::edit(|c| c.app.glass = to);
+                let done = Config::edit(|c| c.app.glass = to);
+                this.kept(done);
             }
             this.show_look(cx);
             cx.notify();
@@ -538,7 +554,7 @@ impl Toki {
         let slider = self.motion.slider("glass", f32::from(at) / 100., 200., Rc::new(move |this: &mut Self, to, done, cx| set(this, (to * 100.).round() as u8, done, cx)), cx);
         let moved = at != GLASS;
         let moving = self.motion.amount("glass-reset", moved, cx);
-        let lit_reset = lit("set-glass-reset").0;
+        let lit_reset = lit("set-glass-reset");
         let reset = div().size(px(24.)).flex_shrink_0().when(moved || moving.is_some(), |d| {
             d.child(
                 div()
@@ -570,7 +586,7 @@ impl Toki {
         let theme = cx.theme().clone();
         let week = div().w(CONTROL_W).child(self.motion.segmented(
             "week-start",
-            vec![("system", "icons/device-desktop.svg", t("System").into()), ("sunday", "", t("Sunday").into()), ("monday", "", t("Monday").into())],
+            vec![("system", "", t("System").into()), ("sunday", "", t("Sunday").into()), ("monday", "", t("Monday").into())],
             match self.cfg.calendar.week_start.as_str() {
                 "sunday" => "sunday",
                 "monday" => "monday",
@@ -580,6 +596,7 @@ impl Toki {
             Rc::new(|this: &mut Self, key, _, cx| this.edit(|c| c.calendar.week_start = key.to_string(), false, cx)),
             cx,
         ));
+        let numbers = self.motion.switch("week-numbers", self.cfg.calendar.week_numbers, Rc::new(|this: &mut Self, on, _, cx| this.edit(|c| c.calendar.week_numbers = on, false, cx)), cx);
         // The weather's units: the system's, or one of the three ways
         // forecasts are told; under its name, what the one chosen is.
         let units_key = match self.cfg.calendar.units.as_deref() {
@@ -590,7 +607,7 @@ impl Toki {
         };
         let units = div().w(CONTROL_W).child(self.motion.segmented(
             "units",
-            vec![("system", "icons/device-desktop.svg", t("System").into()), ("metric", "", t("Metric").into()), ("us", "", t("US").into()), ("uk", "", t("UK").into())],
+            vec![("system", "", t("System").into()), ("metric", "", t("Metric").into()), ("us", "", t("US").into()), ("uk", "", t("UK").into())],
             units_key,
             true,
             Rc::new(|this: &mut Self, key, _, cx| this.edit(|c| c.calendar.units = Some(key.to_string()), false, cx)),
@@ -613,7 +630,7 @@ impl Toki {
             .border_1()
             .border_color(theme.foreground.opacity(0.16))
             .text_size(px(12.5))
-            .bg(theme.foreground.opacity(0.06 * lit("set-second").0))
+            .bg(theme.foreground.opacity(0.06 * lit("set-second")))
             .child(crate::widgets::anchor(&self.anchors, "second-pill"))
             .when(second_on, |d| {
                 d.cursor_pointer().child(hover_layer("set-second")).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
@@ -658,7 +675,7 @@ impl Toki {
             .w(CONTROL_W)
             .gap(px(8.))
             .items_center()
-            .child(self.avatar(28., cx).id("settings-avatar").relative().cursor_pointer().opacity(1. - 0.15 * lit("set-avatar").0).child(hover_layer("set-avatar")).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
+            .child(self.avatar(28., cx).id("settings-avatar").relative().cursor_pointer().opacity(1. - 0.15 * lit("set-avatar")).child(hover_layer("set-avatar")).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
             .child(small_pill("avatar-choose", "icons/image.svg", t("Choose…"), Press::Quiet, false, &theme).h(CONTROL_H).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
             .when(self.you.picture.is_some(), |d| d.child(small_pill("avatar-remove", "icons/trash.svg", t("Remove"), Press::Quiet, false, &theme).h(CONTROL_H).on_click(cx.listener(|this, _, _, cx| this.use_avatar(None, cx)))))
             .children(said)
@@ -684,6 +701,7 @@ impl Toki {
                 None,
                 vec![
                     line(t("Week starts on").into(), None, week.into_any_element(), &theme),
+                    line(t("Week numbers").into(), None, numbers, &theme),
                     line(t("Second calendar").into(), None, h_flex().gap(px(10.)).items_center().child(second_pill).child(lunar).into_any_element(), &theme),
                     line(t("Weather").into(), None, weather, &theme),
                     line(t("Units").into(), None, units, &theme),
@@ -703,6 +721,31 @@ impl Toki {
                 &theme,
             ),
         ]
+    }
+
+    /// What asks for a file: the studio's panel or the system's, and the
+    /// folders pinned in the one.
+    fn file_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let browser = div().w(CONTROL_W).child(self.motion.segmented(
+            "file-browser",
+            vec![("builtin", "icons/folder-open.svg", t("Built-in").into()), (crate::browser::SYSTEM, "icons/device-desktop.svg", t("The System's").into())],
+            if self.cfg.app.file_browser == crate::browser::SYSTEM { crate::browser::SYSTEM } else { "builtin" },
+            true,
+            Rc::new(|this: &mut Self, key, _, cx| {
+                crate::browser::take(key);
+                this.edit(|c| c.app.file_browser = key.to_string(), false, cx)
+            }),
+            cx,
+        ));
+        let made = file_browser::places_made(cx);
+        let places = choice_pill("places-reset", "icons/rotate.svg", t("Reset"), Press::Quiet, !made, &theme).when(made, |d| {
+            d.on_click(cx.listener(|_, _, _, cx| {
+                file_browser::places_reset(cx);
+                cx.notify();
+            }))
+        });
+        vec![group(Some(t("File browser").into()), None, vec![line(t("Open and save with").into(), None, browser.into_any_element(), &theme), line(t("Pinned folders").into(), None, places.into_any_element(), &theme)], &theme)]
     }
 
     /// What the system has said to a kind of thing: that it is given, or the
@@ -764,7 +807,7 @@ impl Toki {
                 let sign = if list.iter().all(|s| s.subscribed) {
                     "icons/rss.svg"
                 } else if account.eq_ignore_ascii_case("icloud") {
-                    "icons/weather/cloud.svg"
+                    "icons/cloud.svg"
                 } else if list.iter().all(|s| s.fixed || !s.writable) && list.iter().all(|s| s.url.is_none()) && !list.iter().any(|s| s.can_share) {
                     "icons/calendar.svg"
                 } else {
@@ -843,7 +886,7 @@ impl Toki {
             .border_color(mix(ink.opacity(0.55), ink, at))
             .bg(mix(theme.background, ink, at))
             .cursor_pointer()
-            .child(div().absolute().inset_0().rounded(px(PILL_H / 2.)).bg(theme.foreground.opacity(0.07 * lit(&hover).0)))
+            .child(div().absolute().inset_0().rounded(px(PILL_H / 2.)).bg(theme.foreground.opacity(0.07 * lit(&hover))))
             .child(hover_layer(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let id = id.clone();
@@ -871,7 +914,7 @@ impl Toki {
     /// first one is, the pills to the source and the notes, and the updates.
     fn about_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
-        let studio_lit = lit("set-studio").0;
+        let studio_lit = lit("set-studio");
         let studio = div()
             .id("studio-link")
             .relative()
@@ -890,8 +933,8 @@ impl Toki {
             .pb(px(28.))
             .child(weave(&t("{studio} presents"), vec![("studio", studio)], h_flex().text_size(px(14.)).text_color(theme.muted_foreground).gap(px(0.))))
             // The icon and the name open the source, as the GitHub pill does.
-            .child(div().id("about-icon").relative().mt(px(18.)).cursor_pointer().opacity(1. - 0.18 * lit("set-about-icon").0).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(hover_layer("set-about-icon")).child(img("icon/icon-512.png").size(px(88.))))
-            .child(h_flex().id("about-name").relative().mt(px(6.)).items_center().cursor_pointer().opacity(1. - 0.18 * lit("set-about-name").0).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(hover_layer("set-about-name")).child(wordmark("Toki", 42., theme.link, cx)).when_some(KANJI, |d, k| d.child(kanji(k, 42., theme.primary, cx))))
+            .child(div().id("about-icon").relative().mt(px(18.)).cursor_pointer().opacity(1. - 0.18 * lit("set-about-icon")).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(hover_layer("set-about-icon")).child(img("icon/icon-512.png").size(px(88.))))
+            .child(h_flex().id("about-name").relative().mt(px(6.)).items_center().cursor_pointer().opacity(1. - 0.18 * lit("set-about-name")).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(hover_layer("set-about-name")).child(wordmark("Toki", 42., theme.link, cx)).when_some(KANJI, |d, k| d.child(kanji(k, 42., theme.primary, cx))))
             .child(div().mt(px(4.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(tf("Version {version}", &[("version", &update::current_version())])));
         let pills = h_flex()
             .w_full()
@@ -929,7 +972,7 @@ impl Toki {
                 Some(div().id("update-said").min_w_0().truncate().managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)).child(w).into_any_element())
             }
             (None, Some(v)) => {
-                let (ink, notes_lit) = (theme.muted_foreground, lit("set-update-notes").0);
+                let (ink, notes_lit) = (theme.muted_foreground, lit("set-update-notes"));
                 Some(
                     div()
                         .id("update-notes")
@@ -969,7 +1012,8 @@ impl Toki {
             self.cfg.app.check_updates,
             Rc::new(|this: &mut Self, on, _, cx| {
                 this.cfg.app.check_updates = on;
-                let _ = Config::edit(|c| c.app.check_updates = on);
+                let done = Config::edit(|c| c.app.check_updates = on);
+                this.kept(done);
                 cx.notify();
             }),
             cx,
@@ -1007,8 +1051,7 @@ impl Toki {
             .border_color(theme.foreground.opacity(0.16))
             .text_size(px(12.5))
             .cursor_pointer()
-            .bg(theme.foreground.opacity(0.06 * lit("set-language").0))
-            .child(hover_layer("set-language"))
+            .lights("set-language", theme.foreground.opacity(0.06))
             // A press on it is not a drag of the window's top.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .relative()
@@ -1038,13 +1081,14 @@ impl Toki {
         if what == "language" {
             let code = id.to_string();
             self.cfg.app.language = code.clone();
-            let _ = Config::edit(|c| c.app.language = code.clone());
+            let done = Config::edit(|c| c.app.language = code.clone());
+            self.kept(done);
             // On a Mac the app's own `AppleLanguages` is the setting, which
             // System Settings writes too.
             crate::sys::set_own_language(if code == "system" { None } else { crate::i18n::LANGS.iter().find(|(c, _, _)| *c == code).map(|(_, _, bundle)| *bundle).or(Some("en")) });
             crate::i18n::set(&code);
             crate::sys::forget_dates();
-            cx.set_menus(crate::app_menus());
+            crate::set_menus(cx);
             self.name_menu();
             self.arrange();
             self.lang_at = Some(Instant::now());

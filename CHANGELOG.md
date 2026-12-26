@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.0.1
+
+1. **Move events by hand.** Drag an event to another day or time, pull either end to make it longer, and hold ⌥ to leave a copy.
+2. **Repeats.** Repeat every few days, weeks, months or years, on the weekdays you choose, and end on a day or after a number of times.
+3. **Calendar files.** Import `.ics` files, and export an event or a whole calendar.
+4. **Copy, paste and duplicate** events with ⌘C, ⌘V and ⌘D.
+5. **Print** the day, the week, the month, the year or your reminders with ⌘P.
+6. **Go to a date** by pressing the page's title, or with ⌘⇧T.
+7. **Week numbers,** in Settings, General.
+8. **Invitations.** A button opens the event in Calendar, where it can be answered.
+9. **New icons,** and a file browser of Toki's own, which Settings can turn back to the system's.
+
+**Fixes**
+
+- ⌘Z after deleting one time of a repeating event brings back that time alone.
+- Busy time counts each event at its real length.
+- Long lists of events and reminders draw faster.
+
 ## v2.0.0
 
 Toki now has a window of its own, beside the month in the menu bar.

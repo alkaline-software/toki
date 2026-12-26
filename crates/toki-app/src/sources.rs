@@ -9,7 +9,6 @@
 //! interface: the store asks for them only where the system answers, and
 //! where it does not they are not offered.
 
-use std::cell::Cell;
 
 use gpui::*;
 use gpui_component::input::{InputEvent, InputState};
@@ -86,8 +85,7 @@ impl Toki {
             let _ = this.update(cx, |this, cx| {
                 match said {
                     Err(why) => {
-                        this.notice_quiet = false;
-                        this.notice = Some((tf("It could not be written: {why}", &[("why", &why)]).into(), Cell::default()));
+                        this.say(tf("It could not be written: {why}", &[("why", &why)]));
                     }
                     Ok(Some(id)) => match made_events {
                         Some(true) => this.main.calendar = Some(id),

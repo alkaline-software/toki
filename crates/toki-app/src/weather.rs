@@ -22,7 +22,7 @@ use crate::i18n::{t, tf};
 use crate::sys::{day_text, Shape};
 use crate::toki::Toki;
 use crate::fonts::words;
-use crate::widgets::{hover_layer, lit, swallow_click};
+use crate::widgets::{Lights as _, swallow_click};
 
 /// What the app holds of the weather.
 #[derive(Default)]
@@ -49,6 +49,8 @@ pub(crate) struct Weather {
     pub record_read: bool,
 }
 
+/// The room of a sky's name on the card's line.
+const NAME_W: f32 = 124.;
 const RETRY: Duration = Duration::from_secs(300);
 /// How far ahead a day can have weather: the forecast's ten days, today's
 /// included.
@@ -244,7 +246,16 @@ impl Toki {
         // today's range and the day's rain, and the chevron. A press opens
         // the card or closes it.
         let big = current.as_ref().map(|s| temp(s.temp)).unwrap_or_default();
-        let mut under = if current.is_some() { vec![tf("H {high} L {low}", &[("high", &temp(d.high)), ("low", &temp(d.low))])] } else { Vec::new() };
+        // The two on one line where the sky's name leaves the room, one over
+        // the other where it is long.
+        let range = if current.is_some() {
+            let (high, whole) = (temp(d.high), tf("H {high} L {low}", &[("high", &temp(d.high)), ("low", &temp(d.low))]));
+            let cut = whole.find(&high).map_or(whole.len(), |i| i + high.len());
+            vec![whole[..cut].to_string(), whole[cut..].trim().to_string()]
+        } else {
+            Vec::new()
+        };
+        let mut under = Vec::new();
         if d.rain >= 0.2 {
             under.push(rain_text(d.rain));
         }
@@ -264,8 +275,7 @@ impl Toki {
             .rounded_t(px(14.))
             .rounded_b(px(14. * (1. - turned)))
             .cursor_pointer()
-            .bg(theme.foreground.opacity(0.05 * lit(key).0))
-            .child(hover_layer(key))
+            .lights(key, theme.foreground.opacity(0.05))
             .on_click(cx.listener(|m, _, window, cx| {
                 swallow_click(window, cx);
                 m.main.weather_open = !m.main.weather_open;
@@ -278,17 +288,27 @@ impl Toki {
             // three, or a long name (Partiellement nuageux) under it.
             .child(
                 v_flex()
-                    .min_w_0()
+                    .flex_shrink_0()
+                    .max_w(px(NAME_W))
                     .items_center()
                     .child(match &current {
                         Some(_) => div().whitespace_nowrap().text_size(px(24.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(words(big)),
                         // Another day: its warmest, then its coldest quieter.
                         None => h_flex().whitespace_nowrap().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child(words(temp(d.high))).child(span_low(temp(d.low), theme.muted_foreground)),
                     })
-                    .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(words(kind_name(kind)))),
+                    .child(div().max_w_full().text_center().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(words(kind_name(kind)))),
             )
-            .child(div().flex_1())
-            .child(v_flex().items_end().gap(px(2.)).text_size(px(11.5)).text_color(theme.muted_foreground).children(under.into_iter().map(|u| div().whitespace_nowrap().child(words(u)))))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_end()
+                    .gap(px(2.))
+                    .text_size(px(11.5))
+                    .text_color(theme.muted_foreground)
+                    .when(!range.is_empty(), |v| v.child(h_flex().w_full().flex_wrap().justify_end().gap_x(px(4.)).gap_y(px(2.)).children(range.into_iter().map(|u| div().whitespace_nowrap().child(words(u))))))
+                    .children(under.into_iter().map(|u: String| div().whitespace_nowrap().child(words(u)))),
+            )
             .child(Icon::default().path("icons/chevron-down.svg").with_size(px(14.)).text_color(theme.muted_foreground).rotate(radians(std::f32::consts::PI * turned)));
 
         // The hours: today's from now, another day's whole; each its time,
@@ -312,7 +332,10 @@ impl Toki {
                     .when(wet, |c| c.child(div().h(px(13.)).text_size(px(10.)).text_color(rain_ink(light)).when(s.rain >= 0.1, |d| d.child(words(rain_amount(s.rain))))))
             });
             let scroll = self.main.weather_scroll.clone();
-            div().mx(px(-12.)).px(px(HOURS_PAD)).child(h_flex().id("weather-hours").overflow_x_scroll().track_scroll(&scroll).children(cells))
+            // Told to the window's router: a stroke across them is theirs.
+            let across = scroll.clone();
+            let side = canvas(|b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal), move |_, hitbox, window, cx| gpui_component::scroll::name_side_handle(&hitbox, &across, window, cx)).absolute().inset_0();
+            div().relative().mx(px(-12.)).px(px(HOURS_PAD)).child(h_flex().id("weather-hours").overflow_x_scroll().track_scroll(&scroll).children(cells)).child(side)
         });
 
         // What else: as it feels or the rain, the wind, the air's water,
@@ -328,7 +351,7 @@ impl Toki {
         }
         facts.push(("icons/weather/wind.svg", t("Wind"), wind_text(wind)));
         if let Some(h) = humid {
-            facts.push(("icons/weather/droplet.svg", t("Humidity"), format!("{h:.0}%")));
+            facts.push(("icons/droplet.svg", t("Humidity"), format!("{h:.0}%")));
         }
         if let Some(u) = uv {
             facts.push(("icons/weather/uv-index.svg", t("UV index"), format!("{u:.0}")));
@@ -490,8 +513,7 @@ impl Toki {
             .rounded_t(px(14.))
             .rounded_b(px(14. * (1. - turned)))
             .cursor_pointer()
-            .bg(theme.foreground.opacity(0.05 * lit(key).0))
-            .child(hover_layer(key))
+            .lights(key, theme.foreground.opacity(0.05))
             .on_click(cx.listener(|m, _, window, cx| {
                 swallow_click(window, cx);
                 m.main.weather_open = !m.main.weather_open;
@@ -501,10 +523,11 @@ impl Toki {
             .child(symbol(kind, false, 34., light))
             .child(
                 v_flex()
-                    .min_w_0()
+                    .flex_shrink_0()
+                    .max_w(px(NAME_W))
                     .items_center()
                     .child(h_flex().whitespace_nowrap().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child(words(temp(k.high))).child(span_low(temp(k.low), theme.muted_foreground)))
-                    .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(words(kind_name(kind)))),
+                    .child(div().max_w_full().text_center().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(words(kind_name(kind)))),
             )
             .child(div().flex_1())
             .child(v_flex().items_end().gap(px(2.)).text_size(px(11.5)).text_color(theme.muted_foreground).when(k.rain >= 0.2, |d| d.child(div().whitespace_nowrap().child(words(rain_text(k.rain))))))
@@ -517,7 +540,7 @@ impl Toki {
                 facts.push(("icons/weather/wind.svg", t("Wind"), wind_text(w)));
             }
             if let Some(h) = k.humidity {
-                facts.push(("icons/weather/droplet.svg", t("Humidity"), format!("{h:.0}%")));
+                facts.push(("icons/droplet.svg", t("Humidity"), format!("{h:.0}%")));
             }
             if let Some(u) = k.uv {
                 facts.push(("icons/weather/uv-index.svg", t("UV index"), format!("{u:.0}")));
@@ -678,7 +701,7 @@ impl Toki {
         let key = |dashed: bool, label: &'static str| {
             h_flex().gap(px(5.)).items_center().child(if dashed { h_flex().gap(px(2.)).children((0..3).map(|_| div().w(px(3.)).h(px(1.5)).bg(theme.muted_foreground))).into_any_element() } else { div().w(px(13.)).h(px(2.)).rounded_full().bg(theme.muted_foreground).into_any_element() }).child(words(label))
         };
-        let foot = h_flex().gap(px(12.)).items_center().text_size(px(10.5)).text_color(theme.muted_foreground).child(key(false, t("This year"))).child(key(true, t("10-year average"))).child(div().flex_1()).child(words(t("NASA POWER")));
+        let foot = h_flex().flex_wrap().gap_x(px(12.)).gap_y(px(3.)).items_center().text_size(px(10.5)).text_color(theme.muted_foreground).child(key(false, t("This year"))).child(key(true, t("10-year average"))).child(div().ml_auto().child(words(t("NASA POWER"))));
         let card = v_flex()
             .p(px(12.))
             .gap(px(10.))
@@ -739,8 +762,7 @@ impl Toki {
                 .items_center()
                 .rounded(px(8.))
                 .cursor_pointer()
-                .bg(theme.foreground.opacity(0.06 * lit(&key).0))
-                .child(hover_layer(key))
+                .lights(key, theme.foreground.opacity(0.06))
                 .on_click(cx.listener(move |m, _, window, cx| {
                     swallow_click(window, cx);
                     m.main_choose(day, cx);
@@ -764,11 +786,11 @@ fn span_low(low: String, ink: Hsla) -> impl IntoElement {
 /// Drawn in, a little at a time, the first time it comes.
 fn coming(el: Div, came: Option<Instant>) -> Div {
     let Some(at) = came else { return el };
-    let t = (at.elapsed().as_secs_f32() / 0.3).min(1.);
-    if t >= 1. {
+    let (t, moving) = crate::widgets::run(at, Duration::from_millis(300));
+    if !moving {
         return el;
     }
-    el.opacity(gpui::ease_out_quint()(t)).child(crate::widgets::next_frame())
+    el.opacity(t).child(crate::widgets::next_frame())
 }
 
 /// A day's range on the week's: a track, the range on it from cool to warm,
@@ -922,6 +944,8 @@ fn snow_ink(light: bool) -> Hsla {
 fn wash(k: Kind, night: bool, light: bool) -> Hsla {
     let ink = match k {
         Kind::Clear | Kind::Fair if night => moon_ink(light),
+        // The sun's yellow laid thin on a dark ground is olive: there the day's sky is.
+        Kind::Clear | Kind::Fair | Kind::Partly if !light => hsla(0.57, 0.6, 0.62, 1.),
         Kind::Clear | Kind::Fair | Kind::Partly => sun_ink(light),
         Kind::LightRain | Kind::Rain | Kind::HeavyRain | Kind::Thunder | Kind::Sleet => rain_ink(light),
         Kind::Snow => snow_ink(light),

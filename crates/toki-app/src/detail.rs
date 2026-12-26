@@ -16,16 +16,16 @@ use gpui::*;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Root, Sizable as _, Theme};
 
-use toki_core::agenda::{notes, place_links, with_links, web_link, Event, Group, Link, Reminder, Reply};
+use toki_core::agenda::{notes, place_links, with_links, web_link, Event, Link, Reminder, Reply};
 
 use crate::bubble::{Bubble, Fade, Side, ARROW_H, ARROW_W, GO, RADIUS, SHADE};
-use crate::card::{cut_edges, group_name, lay, line, marked_title, named, seen, CARD_W, SIDE};
+use crate::card::{cut_edges, lay, line, marked_title, named, seen, CARD_W, SIDE};
 use crate::edit::{alert_name, due_alert_name, Draft, Editor, Sources, Target};
 use crate::fonts::words;
 use crate::i18n::t;
 use crate::sys::{day_text, links_in, time_text, Backing, Shape};
 use crate::toki::{color, event_key, row_key, Escape, Toki};
-use crate::widgets::{choice_pill, hover_layer, lit, small_pill, swallow_click, Motion, Press};
+use crate::widgets::{Lights as _, choice_pill, hover_layer, lit, small_pill, swallow_click, Motion, Press};
 
 actions!(toki_detail, [SaveEdit, EditThing, DeleteThing, NextField, PrevField]);
 
@@ -34,7 +34,7 @@ pub const CONTEXT: &str = "Detail";
 
 const WIDE: f32 = 344.;
 const MOST_H: f32 = 660.;
-const PAD: f32 = 16.;
+pub(crate) const PAD: f32 = 16.;
 /// The room round the calendar's list in its window, for its shadow.
 const MENU_PAD: f32 = 16.;
 /// How far past the calendar's edge the arrow's tip reaches: to the rows.
@@ -97,6 +97,15 @@ pub(crate) struct Beside {
     pub leftward: bool,
     /// Beside a place in the main window: the details are a part of it.
     pub main: bool,
+}
+
+/// What the details ask of a repeating event.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Asking {
+    /// Which of its times to put away.
+    Delete,
+    /// Which go where one of them was carried (`carry.rs`).
+    Carry,
 }
 
 /// What the details are of, kept as it was should it go meanwhile.
@@ -170,8 +179,9 @@ pub struct Detail {
     pub(crate) info: Option<crate::info::Info>,
     /// The card of several events a file brought.
     pub(crate) arrival: Option<crate::arrive::Arrival>,
-    /// A repeating event to put away: which of its times.
-    asking: bool,
+    /// A repeating event to put away or carried elsewhere: which of its
+    /// times.
+    asking: Option<Asking>,
     pub(crate) motion: Motion,
     said: Said,
     /// The row's middle and the card's left, on the screens; the first y
@@ -192,6 +202,7 @@ pub struct Detail {
     backing: Option<Option<Backing>>,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    scrollers: Rc<crate::scroll::Scrollers>,
     /// Where its calendar's line was drawn, and the list it drops there:
     /// a small window of its own over the details, which keep their size.
     anchors: crate::widgets::Anchors,
@@ -232,7 +243,7 @@ impl Toki {
     /// The details of a row, beside it: at the calendar's left, or its
     /// right where the screen has no room there.
     pub(crate) fn open_detail(&mut self, key: String, cx: &mut Context<Self>) {
-        self.open_panel(key, None, false, cx);
+        self.open_panel(key, None, None, cx);
     }
 
     /// The editor beside the place named `place`: a row, a day's square,
@@ -249,7 +260,7 @@ impl Toki {
                 return;
             }
         }
-        self.open_panel(place, Some((target, was, draft)), false, cx);
+        self.open_panel(place, Some((target, was, draft)), None, cx);
     }
 
     /// A calendar's or a list's info beside the place named `place` in the
@@ -257,22 +268,22 @@ impl Toki {
     pub(crate) fn open_info_at(&mut self, place: String, seed: crate::info::InfoSeed, cx: &mut Context<Self>) {
         let key = format!("info:{}", seed.source.id);
         let Some(beside) = self.main_beside(&place, cx).or_else(|| self.main_beside("main:new", cx)) else { return };
-        self.open_with(key, beside, None, Some(seed), false, cx);
+        self.open_with(key, beside, None, Some(seed), None, cx);
     }
 
     /// The card of several events a file brought (`arrive.rs`), beside the
     /// main window's button for something new.
     pub(crate) fn open_arrival(&mut self, cx: &mut Context<Self>) {
         let Some(beside) = self.main_beside("main:new", cx) else { return };
-        self.open_with("arrival".into(), beside, None, None, false, cx);
+        self.open_with("arrival".into(), beside, None, None, None, cx);
     }
 
     /// A repeating event's details, asking which of its times to put away.
     pub(crate) fn open_asking(&mut self, key: String, cx: &mut Context<Self>) {
-        self.open_panel(key, None, true, cx);
+        self.open_panel(key, None, Some(Asking::Delete), cx);
     }
 
-    fn open_panel(&mut self, key: String, edit: Option<(Target, Option<Draft>, Draft)>, asking: bool, cx: &mut Context<Self>) {
+    fn open_panel(&mut self, key: String, edit: Option<(Target, Option<Draft>, Draft)>, asking: Option<Asking>, cx: &mut Context<Self>) {
         // The main window's: beside its place there.
         let place = self.main_anchor.clone().unwrap_or_else(|| key.clone());
         if let Some(beside) = self.main_beside(&place, cx) {
@@ -289,11 +300,11 @@ impl Toki {
     }
 
     /// The details beside a place on the screens.
-    pub(crate) fn open_beside(&mut self, key: String, beside: Beside, edit: Option<(Target, Option<Draft>, Draft)>, asking: bool, cx: &mut Context<Self>) {
+    pub(crate) fn open_beside(&mut self, key: String, beside: Beside, edit: Option<(Target, Option<Draft>, Draft)>, asking: Option<Asking>, cx: &mut Context<Self>) {
         self.open_with(key, beside, edit, None, asking, cx);
     }
 
-    fn open_with(&mut self, key: String, beside: Beside, edit: Option<(Target, Option<Draft>, Draft)>, info: Option<crate::info::InfoSeed>, asking: bool, cx: &mut Context<Self>) {
+    fn open_with(&mut self, key: String, beside: Beside, edit: Option<(Target, Option<Draft>, Draft)>, info: Option<crate::info::InfoSeed>, asking: Option<Asking>, cx: &mut Context<Self>) {
         if self.detail_editing {
             return;
         }
@@ -320,7 +331,7 @@ impl Toki {
         let weak = cx.entity().downgrade();
         let wrote = thing.clone();
         let said = cx.background_spawn(async move { wrote.as_ref().map(Said::of).unwrap_or_default() });
-        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, editor: None, pending_info: info, info: None, arrival, asking, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), anchors: Default::default(), sources_window: None, shut_by_press: false });
+        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, editor: None, pending_info: info, info: None, arrival, asking, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), scrollers: Rc::default(), anchors: Default::default(), sources_window: None, shut_by_press: false });
         let most = MOST_H.min(screen.1 - screen.0);
         let place = view.read(cx).frame(most, screen.0);
         let bounds = Bounds::new(place.origin - b.origin, place.size);
@@ -431,12 +442,14 @@ impl Toki {
         let beside = self.detail.as_ref().filter(|d| d.key == key).map(|d| d.beside);
         self.end_detail(cx);
         match (beside, self.edit_of(&key)) {
-            (Some(beside), Some(edit)) => self.open_beside(key, beside, Some(edit), false, cx),
+            (Some(beside), Some(edit)) => self.open_beside(key, beside, Some(edit), None, cx),
             _ => self.begin_edit(key, cx),
         }
     }
 
     pub(crate) fn end_detail(&mut self, cx: &mut Context<Self>) {
+        // What was asked of an event let go elsewhere is let be.
+        self.answer_carried(None, cx);
         self.detail_editing = false;
         let Some(open) = self.detail.take() else { return };
         cx.notify();
@@ -497,7 +510,7 @@ impl Detail {
         let source = toki.source(thing.source());
         let ink = source.map(|s| seen(color(s), theme)).unwrap_or(theme.primary);
         let plate = |d: Div| d.px(px(12.)).py(px(10.)).rounded(px(10.)).bg(theme.foreground.opacity(0.045));
-        let changes = self.mine(toki) && !self.asking;
+        let changes = self.mine(toki) && self.asking.is_none();
         let (head_facts, more) = facts(&thing, &self.said, source, theme);
         // Its name, and its calendar on a chip at the right: where it may
         // move, the chip drops the others (`drop_sources`).
@@ -506,7 +519,7 @@ impl Detail {
         let chip = source.map(|s| {
             let key = "detail-source";
             let moves = changes && others;
-            let on = if moves { lit(key).0.max(if self.sources_window.is_some() { 1. } else { 0. }) } else { 0. };
+            let on = if moves { lit(key).max(if self.sources_window.is_some() { 1. } else { 0. }) } else { 0. };
             h_flex()
                 .id(key)
                 .relative()
@@ -543,7 +556,7 @@ impl Detail {
                 let name = div().flex_1().min_w_0().relative().mx(px(-6.)).px(px(6.)).py(px(2.)).rounded(px(8.)).text_size(px(17.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD);
                 let key = "detail-title";
                 if changes {
-                    name.id(key).cursor_pointer().bg(theme.foreground.opacity(0.06 * lit(key).0)).child(hover_layer(key)).child(self.said.title.draw("title", theme)).on_click(cx.listener(|this, _, window, cx| {
+                    name.id(key).cursor_pointer().lights(key, theme.foreground.opacity(0.06)).child(self.said.title.draw("title", theme)).on_click(cx.listener(|this, _, window, cx| {
                         swallow_click(window, cx);
                         this.edit_at(Some("title"), cx);
                     })).into_any_element()
@@ -588,7 +601,7 @@ impl Detail {
         }
         when.push(v_flex().pt(px(2.)).gap(px(3.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.foreground.opacity(0.78)).children(head_facts).into_any_element());
         let key = "detail-head";
-        let lift = if changes { lit(key).0 } else { 0. };
+        let lift = if changes { lit(key) } else { 0. };
         let card = h_flex()
             .id(key)
             .relative()
@@ -641,7 +654,7 @@ impl Detail {
             if !changes {
                 return d.into_any_element();
             }
-            let lift = lit(key).0;
+            let lift = lit(key);
             d.id(key)
                 .relative()
                 .cursor_pointer()
@@ -691,6 +704,19 @@ impl Detail {
                             .into_any_element(),
                     );
                 }
+                // Only the system's Calendar may answer (`answer_in_calendar`).
+                if e.invite.is_some() {
+                    let asked = e.clone();
+                    rows.push(
+                        div()
+                            .pt(px(4.))
+                            .child(choice_pill("detail-answer", "icons/external-link.svg", t("Answer in Calendar"), if e.invite.as_ref().is_some_and(|i| i.reply == Reply::Waiting) { Press::Primary } else { Press::Quiet }, false, theme).w_full().justify_center().on_click(move |_, window, cx| {
+                                swallow_click(window, cx);
+                                Toki::answer_in_calendar(&asked);
+                            }))
+                            .into_any_element(),
+                    );
+                }
                 parts.push(plate(v_flex()).gap(px(6.)).children(rows).into_any_element());
             }
         }
@@ -707,6 +733,15 @@ impl Detail {
 
 impl Render for Detail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::widgets::drawing(window, cx);
+        self.scrollers.begin();
+        self.scrollers.name(&self.scroll);
+        if let Some(a) = &self.arrival {
+            self.scrollers.name(&a.scroll);
+        }
+        if let Some(e) = &self.editor {
+            e.menus.name(&["calendar", "repeat", "alert", "alert0", "alert1", "alert2", "zone", "zone-all", "priority"], &self.scrollers);
+        }
         let theme = cx.theme().clone();
         let Some(toki) = self.toki.upgrade() else { return div().into_any_element() };
         let (sources, font, glass) = {
@@ -715,7 +750,7 @@ impl Render for Detail {
         };
         // A list or a card open in the editor stands over what opened it:
         // that control's tooltip, coming or shown, is put away.
-        if self.editor.as_ref().is_some_and(|e| e.menus.open.is_some()) || self.editor_has_days() || self.editor_has_custom() {
+        if self.editor.as_ref().is_some_and(|e| e.menus.open.is_some()) || self.editor_has_days() || self.editor_has_custom() || self.editor.as_ref().is_some_and(|e| e.repeating.is_some()) {
             gpui_component::tooltip::hide_tooltips(window, cx);
         }
         let content = if self.arrival.is_some() { self.arrival_content(&sources.calendars, &theme, cx) } else if self.info.is_some() { self.info_content(&theme, cx) } else if self.editor.is_some() { self.editor_content(&sources, &theme, cx) } else { { let body = self.content(&sources, &theme, cx); body.child(self.foot(&sources, &theme, cx)) } };
@@ -790,7 +825,13 @@ impl Render for Detail {
             .on_action(cx.listener(|this, _: &NextField, window, cx| this.step_field(1, window, cx)))
             .on_action(cx.listener(|this, _: &PrevField, window, cx| this.step_field(-1, window, cx)))
             .on_action(cx.listener(|this, _: &DeleteThing, _, cx| this.delete(false, cx)))
+            // What the main window's keys do to the thing whose details are
+            // open, with the keyboard here.
+            .on_action(cx.listener(|this, _: &gpui_component::input::Copy, _, cx| this.for_thing(|m, key, cx| { m.copy_thing(Some(key), cx); }, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::Duplicate, _, cx| this.for_thing(|m, key, cx| m.duplicate(Some(key), cx), cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::Export, _, cx| this.for_thing(|m, key, cx| m.export_event(&key, cx), cx)))
             .child(shape)
+            .child(crate::scroll::router(&self.scrollers, cx.entity_id()))
             .child(
                 div()
                     .absolute()
@@ -819,6 +860,11 @@ impl Render for Detail {
 }
 
 impl Detail {
+    /// Where the card's left edge is in its window.
+    pub(crate) fn card_left(&self) -> Pixels {
+        px(if self.side == Side::Left { PAST + ARROW_H } else { SHADE })
+    }
+
     /// How tall the window stands, its shade included, once placed.
     pub(crate) fn placed_h(&self) -> f32 {
         self.placed.map_or(MOST_H, |(h, _)| h) + SHADE
@@ -839,8 +885,17 @@ impl Detail {
             self.info_escape(cx);
             return;
         }
+        if self.editor_has_days() {
+            self.shut_days(cx);
+            cx.notify();
+            return;
+        }
         if self.editor_has_custom() {
             self.shut_custom(cx);
+            return;
+        }
+        if self.editor.as_ref().is_some_and(|e| e.repeating.is_some()) {
+            self.shut_repeating(cx);
             return;
         }
         if self.editor.as_ref().is_some_and(|e| e.menus.open.is_some()) || self.editor_has_days() {
@@ -849,8 +904,10 @@ impl Detail {
         }
         if self.editor.is_some() {
             self.cancel(cx);
-        } else if self.asking {
-            self.asking = false;
+        } else if self.asking == Some(Asking::Carry) {
+            self.shut(cx);
+        } else if self.asking.is_some() {
+            self.asking = None;
             cx.notify();
         } else {
             self.shut(cx);
@@ -1000,12 +1057,12 @@ impl Detail {
     fn delete(&mut self, future: bool, cx: &mut Context<Self>) {
         let (Some(key), toki) = (self.key(), self.toki.clone()) else { return };
         let repeating = match &self.thing {
-            Some(Thing::Event(e)) => e.repeats.is_some(),
-            Some(Thing::Reminder(r)) => r.repeats.is_some() && r.due.is_some() && !r.done,
+            Some(Thing::Event(e)) => e.rule.is_some(),
+            Some(Thing::Reminder(r)) => r.rule.is_some() && r.due.is_some() && !r.done,
             None => false,
         };
-        if repeating && !self.asking {
-            self.asking = true;
+        if repeating && self.asking.is_none() {
+            self.asking = Some(Asking::Delete);
             cx.notify();
             return;
         }
@@ -1014,7 +1071,7 @@ impl Detail {
             let _ = toki.update(cx, |m, cx| {
                 m.end_detail(cx);
                 match thing {
-                    Some(Thing::Event(e)) if e.repeats.is_some() => m.remove(Target::of_event(&e), Draft::Event(crate::sys::event_draft(&e)), future, cx),
+                    Some(Thing::Event(e)) if e.rule.is_some() => m.remove(Target::of_event(&e), Draft::Event(crate::sys::event_draft(&e)), future, cx),
                     // A repeating reminder: this time skipped, as the
                     // system's Reminders does, or the reminder put away.
                     Some(Thing::Reminder(r)) if repeating && !future => m.skip(r.id.clone(), None, crate::edit::Way::Done, cx),
@@ -1033,7 +1090,10 @@ impl Detail {
         if !self.mine(toki) {
             return div().into_any_element();
         }
-        if self.asking {
+        if self.asking == Some(Asking::Carry) {
+            return self.carried_foot(theme, cx);
+        }
+        if self.asking.is_some() {
             let reminder = matches!(self.thing, Some(Thing::Reminder(_)));
             let (said, one, all) = if reminder { (t("This is a repeating reminder."), t("Delete This Reminder"), t("Delete All Future Reminders")) } else { (t("This is a repeating event."), t("Delete This Event"), t("Delete All Future Events")) };
             // One under another, as wide as the card, the one most asked
@@ -1055,14 +1115,13 @@ impl Detail {
                 })))
                 .child(button("delete-cancel", "icons/close.svg", t("Cancel"), Press::Quiet).on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
-                    this.asking = false;
+                    this.asking = None;
                     cx.notify();
                 })))
                 .into_any_element();
         }
+        // In the card's own room: ending where the plates over it end.
         h_flex()
-            .px(px(PAD))
-            .pb(px(PAD))
             .pt(px(4.))
             .gap(px(6.))
             .justify_end()
@@ -1074,6 +1133,40 @@ impl Detail {
                 swallow_click(window, cx);
                 this.begin_edit(cx);
             })))
+            .into_any_element()
+    }
+
+    /// Something of the calendar's done to the thing shown, once this window
+    /// is done with the key.
+    fn for_thing(&mut self, what: impl FnOnce(&mut Toki, String, &mut Context<Toki>) + 'static, cx: &mut Context<Self>) {
+        let (Some(key), None, toki) = (self.key(), &self.editor, self.toki.clone()) else { return };
+        cx.defer(move |cx| {
+            let _ = toki.update(cx, |m, cx| what(m, key, cx));
+        });
+    }
+
+    /// Which of a repeating event's times go where one was carried.
+    fn carried_foot(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let button = |id: &'static str, icon: &'static str, label: &'static str, kind: Press, future: Option<bool>, cx: &mut Context<Self>| {
+            choice_pill(id, icon, label, kind, false, theme).w_full().h(px(30.)).justify_center().on_click(cx.listener(move |this, _, window, cx| {
+                swallow_click(window, cx);
+                let toki = this.toki.clone();
+                cx.defer(move |cx| {
+                    let _ = toki.update(cx, |m, cx| {
+                        m.answer_carried(future, cx);
+                        m.end_detail(cx);
+                    });
+                });
+            }))
+        };
+        v_flex()
+            .mt(px(12.))
+            .gap(px(8.))
+            .child(div().h(px(1.)).bg(line(theme)))
+            .child(div().pt(px(2.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(words(t("This is a repeating event."))))
+            .child(button("carry-one", "icons/calendar.svg", t("This Event"), Press::Primary, Some(false), cx))
+            .child(button("carry-future", "icons/repeat.svg", t("All Future Events"), Press::Quiet, Some(true), cx))
+            .child(button("carry-cancel", "icons/close.svg", t("Cancel"), Press::Quiet, None, cx))
             .into_any_element()
     }
 
@@ -1128,8 +1221,8 @@ pub(crate) fn facts(thing: &Thing, said: &Said, _source: Option<&toki_core::agen
                     _ => {}
                 }
             }
-            if let Some((every, n)) = e.repeats {
-                facts.push(fact(icon("icons/refresh.svg"), words(group_name(Group::Each(every, n))).into_any_element()));
+            if let Some(rule) = &e.rule {
+                facts.push(fact(icon("icons/repeat.svg"), words(crate::repeating::rule_name(Some(rule))).into_any_element()));
             }
             if !e.alerts.is_empty() {
                 let said: Vec<String> = e.alerts.iter().map(|a| alert_name(Some(*a), e.all_day)).collect();
@@ -1143,8 +1236,8 @@ pub(crate) fn facts(thing: &Thing, said: &Said, _source: Option<&toki_core::agen
             if r.alert.is_some() && r.due.is_some_and(|d| d.time.is_some()) {
                 facts.push(fact(icon("icons/bell.svg"), words(due_alert_name(r.alert)).into_any_element()));
             }
-            if let Some((every, n)) = r.repeats {
-                facts.push(fact(icon("icons/refresh.svg"), words(group_name(Group::Each(every, n))).into_any_element()));
+            if let Some(rule) = &r.rule {
+                facts.push(fact(icon("icons/repeat.svg"), words(crate::repeating::rule_name(Some(rule))).into_any_element()));
             }
         }
     }
@@ -1167,7 +1260,8 @@ pub struct SourceMenu {
 }
 
 impl Render for SourceMenu {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::widgets::drawing(window, cx);
         let pick = Rc::new(|this: &mut SourceMenu, _: &'static str, id: SharedString, _: &mut Window, cx: &mut Context<SourceMenu>| {
             let id = id.to_string();
             let detail = this.detail.clone();
