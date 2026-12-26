@@ -408,7 +408,8 @@ function panel(t) {
     words('H 27°  L 16°', WEATHER.x + 108, WEATHER.y + 42, `400 12px ${SERIF}`, MUTED);
     chevron(WEATHER.x + WEATHER.w - 18, WEATHER.y + 28, 1, MUTED, 3.5);
     if (open > 0.01) {
-      ctx.save(); ctx.globalAlpha *= open;
+      // The hours come out from under the card's edge as it opens.
+      ctx.save(); ctx.globalAlpha *= open; rr(WEATHER.x, WEATHER.y, WEATHER.w, wh, 14); ctx.clip();
       hair(WEATHER.x + 12, WEATHER.y + 58, WEATHER.x + WEATHER.w - 12, WEATHER.y + 58, hex(SUN, 0.3), 1);
       [['Now', '24°'], ['11 AM', '25°'], ['12 PM', '26°'], ['1 PM', '27°'], ['2 PM', '27°']].forEach(([h, v], i) => {
         const hx = WEATHER.x + 22 + i * (WEATHER.w - 44) / 4;
@@ -453,8 +454,11 @@ function panel(t) {
 function details(t) {
   const k = detail(t);
   if (k < 0.004) return;
-  const w = 312, h = 214, point = 40;
-  const x = DINNER.x + DINNER.w + 14, y = DINNER.y + DINNER.h / 2 - point;
+  const w = 312, h = 214;
+  // Kept inside the window, as the app's is: as high as its foot asks, the
+  // arrow at the chip wherever the card stands.
+  const x = DINNER.x + DINNER.w + 14, chip = DINNER.y + DINNER.h / 2;
+  const y = Math.min(chip - 40, WIN.y + WIN.h - h - 24), point = chip - y;
   ctx.save(); ctx.globalAlpha *= k; ctx.translate(x + (1 - k) * -8, y);
   bubble(w, h, { left: point });
   rr(18, 21, 4, 18, 2); ctx.fillStyle = SUN; ctx.fill();
