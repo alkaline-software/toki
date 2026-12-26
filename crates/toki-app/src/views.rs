@@ -10,7 +10,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
-use toki_core::agenda::{on_day, Event, Item};
+use toki_core::agenda::{Event, Item};
 use toki_core::day::{grid, month_from, Day};
 use toki_core::edit::Hold;
 
@@ -85,7 +85,7 @@ impl Toki {
                 // of its own over the squares' things; what has no lane left
                 // is counted in each of its days' more.
                 let (first, last) = (row[0], row[6]);
-                let mut long: Vec<Event> = self.events.iter().filter(|e| e.from.day != e.last_day() && e.from.day <= last && e.last_day() >= first).cloned().collect();
+                let mut long: Vec<Event> = self.several(first, last).into_iter().cloned().collect();
                 let col = |d: Day| (d.number() - first.number()).clamp(0, 6) as usize;
                 long.sort_by_key(|e| (col(e.from.day), std::cmp::Reverse(col(e.last_day())), e.start as i64));
                 let spans: Vec<(usize, usize)> = long.iter().map(|e| (col(e.from.day), col(e.last_day()))).collect();
@@ -141,7 +141,7 @@ impl Toki {
         let on = self.motion.amount(&format!("main-chosen-{}", day.number()), chosen, cx).unwrap_or(if chosen { 1. } else { 0. });
         // What lasts more than a day is the week's bar, over the lanes kept
         // at the square's top.
-        let items: Vec<Item> = on_day(&self.events, &self.reminders, day).into_iter().filter(|i| !matches!(i, Item::Event(e) if skip.contains(&event_key(e)))).collect();
+        let items: Vec<Item> = self.on(day).into_iter().filter(|i| !matches!(i, Item::Event(e) if skip.contains(&event_key(e)))).collect();
         let room = room.saturating_sub(lanes);
         let (shown, more) = if items.len() + hidden > room { (room.saturating_sub(1).min(items.len()), items.len() + hidden - room.saturating_sub(1).min(items.len())) } else { (items.len(), 0) };
         let owned: Vec<Owned> = items.iter().take(shown).map(|i| match i {
@@ -399,7 +399,7 @@ impl Toki {
 
     /// What is on a day, owned.
     pub(crate) fn day_things(&self, day: Day) -> Vec<Owned> {
-        on_day(&self.events, &self.reminders, day)
+        self.on(day)
             .into_iter()
             .map(|i| match i {
                 Item::Event(e) => Owned::Event(e.clone()),

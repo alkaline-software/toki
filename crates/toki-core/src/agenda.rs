@@ -424,8 +424,13 @@ impl<'a> Item<'a> {
 /// What a day holds, in the order it is shown: what has no time first,
 /// then by the time each starts.
 pub fn on_day<'a>(events: &'a [Event], reminders: &'a [Reminder], day: Day) -> Vec<Item<'a>> {
-    let mut found: Vec<(Option<u16>, Item)> = events.iter().filter(|e| e.is_on(day)).map(|e| (e.hours_on(day).0, Item::Event(e))).collect();
-    found.extend(reminders.iter().filter_map(|r| r.due.filter(|d| d.on() == day).map(|d| (d.minute(), Item::Reminder(r)))));
+    on_day_of(events.iter(), reminders.iter(), day)
+}
+
+/// The same from those that may be on it.
+pub(crate) fn on_day_of<'a>(events: impl Iterator<Item = &'a Event>, reminders: impl Iterator<Item = &'a Reminder>, day: Day) -> Vec<Item<'a>> {
+    let mut found: Vec<(Option<u16>, Item)> = events.filter(|e| e.is_on(day)).map(|e| (e.hours_on(day).0, Item::Event(e))).collect();
+    found.extend(reminders.filter_map(|r| r.due.filter(|d| d.on() == day).map(|d| (d.minute(), Item::Reminder(r)))));
     found.sort_by_key(|(at, _)| *at);
     found.into_iter().map(|(_, item)| item).collect()
 }

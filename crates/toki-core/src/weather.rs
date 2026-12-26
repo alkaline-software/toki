@@ -253,6 +253,10 @@ pub struct Climate {
     pub this: Vec<Option<(f32, f32)>>,
     /// The same over the ten years before.
     pub usual: Vec<Option<(f32, f32)>>,
+    /// The day those ten years were fetched: they are done and stay as they
+    /// are, so they are asked for again once a month (`usual_holds`).
+    #[serde(default)]
+    pub usual_at: i32,
     /// The days of the year back as measured, kept with the months so a
     /// fetch's are there for the record however often it is read again.
     #[serde(default)]
@@ -283,9 +287,26 @@ impl Climate {
     }
 }
 
+/// How long the ten years before are kept, in days.
+const USUAL_KEPT: i32 = 30;
+/// NASA's days are all in by this day of January, and no year before it is
+/// whole until then.
+const LATE_DAYS: u8 = 15;
+
+impl Climate {
+    /// Whether the ten years before may stand as they are kept: for this
+    /// place and year, fetched within the month, and since the last year was
+    /// whole.
+    fn usual_holds(&self, lat: f64, lon: f64, today: Day) -> bool {
+        let whole = Day::new(today.year, 1, LATE_DAYS).number();
+        self.lat == lat && self.lon == lon && self.year == today.year && self.usual_at >= whole && (0..USUAL_KEPT).contains(&(today.number() - self.usual_at)) && self.usual.iter().any(Option::is_some)
+    }
+}
+
 /// The year's months fetched for a place, to today, with the days of the
-/// year back as they were measured.
-pub fn fetch_climate(place: (f64, f64), today: Day, client: &str) -> Result<Climate, String> {
+/// year back as they were measured. The ten years before come from what was
+/// `kept` where they hold.
+pub fn fetch_climate(place: (f64, f64), today: Day, kept: Option<&Climate>, client: &str) -> Result<Climate, String> {
     let (lat, lon) = (round2(place.0), round2(place.1));
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(60)).user_agent(client).build();
     let ymd = |d: Day| format!("{:04}{:02}{:02}", d.year, d.month, d.day);
@@ -309,10 +330,13 @@ pub fn fetch_climate(place: (f64, f64), today: Day, client: &str) -> Result<Clim
     };
     // The months from the highs and lows of the years; the days of the
     // year back with all that is shown of a day.
-    let (this, usual) = months(&ask("T2M_MAX,T2M_MIN", Day::new(today.year - YEARS_BACK, 1, 1))?, today.year)?;
+    let held = kept.filter(|k| k.usual_holds(lat, lon, today));
+    let first = Day::new(if held.is_some() { today.year } else { today.year - YEARS_BACK }, 1, 1);
+    let (this, usual) = months(&ask("T2M_MAX,T2M_MIN", first)?, today.year)?;
+    let (usual, usual_at) = held.map_or((usual, today.number()), |k| (k.usual.clone(), k.usual_at));
     let from = today.plus(-KEEP_DAYS);
     let days = measured(&ask(DAY_PARAMETERS, from)?, from)?;
-    Ok(Climate { lat, lon, year: today.year, fetched: today.number(), this, usual, days })
+    Ok(Climate { lat, lon, year: today.year, fetched: today.number(), this, usual, usual_at, days })
 }
 
 /// What NASA POWER is asked of each day of the year back: its high and
@@ -651,6 +675,20 @@ fn severity(base: &str) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ten years before are asked for once a month, and again for
+    /// another place, another year, and until January's first days are in.
+    #[test]
+    fn the_years_before_are_kept_a_month() {
+        let day = Day::new(2026, 6, 1);
+        let kept = Climate { lat: 35.65, lon: 139.74, year: 2026, usual_at: day.number(), usual: vec![Some((20., 10.))], ..Climate::default() };
+        let holds = |c: &Climate, d: Day| c.usual_holds(35.65, 139.74, d);
+        assert!(holds(&kept, day) && holds(&kept, day.plus(29)));
+        assert!(!holds(&kept, day.plus(30)) && !holds(&kept, day.plus(-1)) && !kept.usual_holds(1., 1., day));
+        assert!(!holds(&Climate { usual_at: 0, ..kept.clone() }, day));
+        let early = Climate { year: 2027, usual_at: Day::new(2027, 1, 3).number(), ..kept };
+        assert!(!holds(&early, Day::new(2027, 1, 4)) && !holds(&early, Day::new(2027, 1, 20)));
+    }
 
     #[test]
     fn a_zone_has_its_city_place() {

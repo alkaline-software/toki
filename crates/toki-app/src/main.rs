@@ -392,6 +392,12 @@ fn main() {
         cx.bind_keys(key_bindings());
         set_menus(cx);
 
+        cx.on_app_quit(|_| {
+            ui_state::finish();
+            async {}
+        })
+        .detach();
+
         // A window closed by any way (its button, ⌘W, Escape).
         cx.on_window_closed(|cx, id| {
             let m = toki::get(cx);
@@ -457,7 +463,7 @@ fn main() {
         let mut ui = ui_state::UiState::load();
         if !ui.opened {
             ui.opened = true;
-            let _ = ui.save();
+            ui.save();
         }
         // Once the bar has settled: the item in sight.
         cx.spawn(async move |cx| {

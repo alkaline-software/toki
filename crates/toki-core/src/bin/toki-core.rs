@@ -63,7 +63,7 @@ fn main() {
             };
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let today = Day::from_number((now / 86400) as i32);
-            match weather::fetch_climate(place, today, &format!("Toki/{} github.com/{}", update::current_version(), update::REPO)) {
+            match weather::fetch_climate(place, today, None, &format!("Toki/{} github.com/{}", update::current_version(), update::REPO)) {
                 Ok(c) => {
                     println!("{} days measured, {} with cloud, the last {:?}", c.days.len(), c.days.iter().filter(|k| k.cloud.is_some()).count(), c.days.last().map(|k| (Day::from_number(k.day), k.high, k.low, k.rain, k.wind, k.humidity, k.sky())));
                     for m in 0..12 {

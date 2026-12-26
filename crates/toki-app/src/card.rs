@@ -388,7 +388,7 @@ impl Toki {
         self.pinned = !self.pinned;
         let mut ui = UiState::load();
         ui.pinned = self.pinned;
-        self.kept(ui.save());
+        ui.save();
         cx.notify();
     }
 
@@ -947,7 +947,7 @@ impl Toki {
                     .child(div().flex_shrink_0().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(words(day_text(Shape::Long, day))))
                     .children(almanac.map(|w| div().flex_1().min_w_0().text_right().truncate().text_size(px(12.)).text_color(theme.muted_foreground).child(words(w)))),
             );
-        let here: std::collections::HashSet<String> = on_day(&self.events, &self.reminders, day).into_iter().map(|i| match i {
+        let here: std::collections::HashSet<String> = self.on(day).into_iter().map(|i| match i {
             Item::Event(e) => event_key(e),
             Item::Reminder(r) => row_key(r),
         }).collect();
@@ -1428,7 +1428,7 @@ impl Toki {
     /// For a script: the key of the row at this place on the tab showing.
     pub(crate) fn nth_row(&self, n: usize) -> Option<String> {
         if self.tab == "calendar" {
-            return on_day(&self.events, &self.reminders, self.chosen).get(n).map(|i| match i {
+            return self.on(self.chosen).get(n).map(|i| match i {
                 Item::Event(e) => event_key(e),
                 Item::Reminder(r) => row_key(r),
             });

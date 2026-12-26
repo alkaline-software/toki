@@ -577,7 +577,7 @@ impl Toki {
                 };
                 let mut now = self.reminders.clone();
                 now.iter_mut().filter(|x| x.id == id).for_each(|x| x.due = due);
-                self.reminders = now;
+                *self.reminders = now;
                 Task::ready(Ok(()))
             }
         };
@@ -749,7 +749,7 @@ impl Toki {
                 let (before, were) = (self.events.clone(), self.reminders.clone());
                 let done = self.write_here(job, future);
                 self.fold_events(&before, cx);
-                let now = std::mem::replace(&mut self.reminders, were);
+                let now = std::mem::replace(&mut *self.reminders, were);
                 self.take_reminders(now, cx);
                 Task::ready(done)
             }

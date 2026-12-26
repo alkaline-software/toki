@@ -55,7 +55,7 @@ pub fn fill(toki: &mut Toki) {
         use toki_core::agenda::Reply::*;
         review.people = vec![person("Sadie Bender", Accepted, true, false), person("Kyle Wilson", Accepted, false, false), person("Jun Park", Maybe, false, false), person("You", Waiting, false, true), person("Mia Chen", Declined, false, false)];
     }
-    toki.events = vec![
+    *toki.events = vec![
         event("holidays", "Winter begins", (0, 0), (0, 1439), true),
         plan,
         lunch,
@@ -79,7 +79,7 @@ pub fn fill(toki: &mut Toki) {
     call.notes = Some("The book on tides is overdue by a week.".into());
     let mut stamps = reminder("errands", "Buy stamps", Some((0, None)), None);
     stamps.done = true;
-    toki.reminders = vec![
+    *toki.reminders = vec![
         call,
         stamps,
         reminder("errands", "Find a frame for the print", None, None),
@@ -91,7 +91,7 @@ pub fn fill(toki: &mut Toki) {
         reminder("bills", "Renew the passport", Some((-200, None)), Some((Every::Year, 10))),
         reminder("bills", "Home insurance", Some((40, None)), Some((Every::Year, 1))),
     ];
-    for e in &mut toki.events {
+    for e in toki.events.iter_mut() {
         e.meeting = e.find_meeting();
     }
     weather(toki);
@@ -176,7 +176,7 @@ fn weather(toki: &mut Toki) {
         at += i64::from(hours) * 3600;
     }
     let w = &mut toki.main.weather;
-    (w.forecast, w.sample, w.loaded) = (Some(Forecast { lat: 0., lon: 0., fetched: now, expires: now + 86400, modified: None, steps }), true, true);
+    (w.forecast, w.sample, w.loaded) = (Some(std::sync::Arc::new(Forecast { lat: 0., lon: 0., fetched: now, expires: now + 86400, modified: None, steps })), true, true);
     // A southern year by month: this year's to the month under way, and
     // the ten before's a little cooler in winter.
     let usual = [(26., 15.5), (25.3, 15.1), (24.2, 14.7), (20.3, 12.2), (16.6, 9.6), (13.6, 7.5), (13., 6.7), (13.9, 7.1), (16.1, 8.1), (18.7, 9.7), (20.9, 11.7), (23.6, 13.2)];
@@ -208,6 +208,7 @@ fn weather(toki: &mut Toki) {
         fetched: today.number(),
         this: this.iter().enumerate().map(|(i, v)| (i < month).then_some(*v)).collect(),
         usual: usual.iter().map(|v| Some(*v)).collect(),
+        usual_at: today.number(),
         days: Vec::new(),
     });
 }

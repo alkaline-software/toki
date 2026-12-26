@@ -471,7 +471,20 @@ function details(t) {
 }
 
 // A card with an arrow: over its top at `up`, or at its left side at `left`.
-function bubble(w, h, { up, left }) {
+// Drawn whole on a sheet of its own and laid down from it: WebKit draws what
+// has a shadow at full strength whatever the alpha, so a card on its way in
+// or out stood whole while its words faded.
+const sheet = document.createElement('canvas');
+function bubble(w, h, at) {
+  if (sheet.width !== canvas.width || sheet.height !== canvas.height) { sheet.width = canvas.width; sheet.height = canvas.height; }
+  const g = sheet.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, sheet.width, sheet.height);
+  g.setTransform(ctx.getTransform());
+  plate(g, w, h, at);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(sheet, 0, 0); ctx.restore();
+}
+
+function plate(ctx, w, h, { up, left }) {
   const r = 18;
   ctx.beginPath(); ctx.moveTo(r, 0);
   if (up !== undefined) { ctx.lineTo(up - 11, 0); ctx.quadraticCurveTo(up - 5, 0, up - 2, -7); ctx.quadraticCurveTo(up, -10, up + 2, -7); ctx.quadraticCurveTo(up + 5, 0, up + 11, 0); }

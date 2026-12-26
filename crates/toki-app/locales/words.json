@@ -440,14 +440,14 @@
     "de": "Monate",
     "es": "meses"
   },
-  "No app opens {what}": {
-    "zh-Hans": "没有 App 能打开 {what}",
-    "zh-Hant": "沒有 App 能打開 {what}",
-    "ja": "{what} を開けるAppがありません",
-    "ko": "{what}을(를) 여는 앱이 없습니다",
-    "fr": "Aucune app n’ouvre {what}",
-    "de": "Keine App öffnet {what}",
-    "es": "Ninguna app abre {what}"
+  "No app on this computer opens {what}": {
+    "zh-Hans": "这台电脑上没有可打开 {what} 的 App",
+    "zh-Hant": "這部電腦上沒有可打開 {what} 的 App",
+    "ja": "このコンピュータには {what} を開くアプリがありません",
+    "ko": "이 컴퓨터에 {what}을(를) 여는 앱이 없습니다",
+    "fr": "Aucune app de cet ordinateur n’ouvre {what}",
+    "de": "Keine App auf diesem Computer öffnet {what}",
+    "es": "Ninguna app de este ordenador abre {what}"
   },
   "On|date": {
     "zh-Hans": "日期",

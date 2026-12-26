@@ -9,7 +9,7 @@
 
 use gpui::*;
 
-use toki_core::agenda::{groups, on_day, Event, Item, Reminder};
+use toki_core::agenda::{groups, Item, Reminder};
 use toki_core::day::{grid, month_from, Day};
 
 use crate::card::{group_name, marked_title, named};
@@ -163,7 +163,7 @@ impl Toki {
             }
             // What lasts more than a day is one bar across them.
             let (first, last) = (row[0], row[6]);
-            let mut long: Vec<&Event> = self.events.iter().filter(|e| e.from.day != e.last_day() && e.from.day <= last && e.last_day() >= first).collect();
+            let mut long = self.several(first, last);
             let col = |d: Day| (d.number() - first.number()).clamp(0, 6) as usize;
             long.sort_by_key(|e| (col(e.from.day), std::cmp::Reverse(col(e.last_day())), e.start as i64));
             let spans: Vec<(usize, usize)> = long.iter().map(|e| (col(e.from.day), col(e.last_day()))).collect();
@@ -193,7 +193,7 @@ impl Toki {
                 if !inside {
                     continue;
                 }
-                let items: Vec<Item> = on_day(&self.events, &self.reminders, *day).into_iter().filter(|i| !matches!(i, Item::Event(e) if skip.contains(&event_key(e)))).collect();
+                let items: Vec<Item> = self.on(*day).into_iter().filter(|i| !matches!(i, Item::Event(e) if skip.contains(&event_key(e)))).collect();
                 let hidden = spans.iter().zip(&lanes).filter(|((a, b), l)| *a <= c && c <= *b && **l >= used).count();
                 let free = room.saturating_sub(used);
                 let shown = if items.len() + hidden > free { free.saturating_sub(1).min(items.len()) } else { items.len() };
@@ -343,7 +343,7 @@ impl Toki {
                 let (cx, cy) = (x + cell * (n % 7) as f32, y + 28. + 18. * (n / 7) as f32);
                 out.push(set(words(day.day.to_string(), (cx, cy), cell, 9., BLACK), Align::Middle));
                 let mut inks: Vec<Ink> = Vec::new();
-                for item in on_day(&self.events, &self.reminders, day) {
+                for item in self.on(day) {
                     let ink = self.ink_of(item.source());
                     if inks.len() < 3 && !inks.contains(&ink) {
                         inks.push(ink);

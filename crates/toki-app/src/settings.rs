@@ -476,7 +476,7 @@ impl Toki {
                             this.faces.shut();
                             let mut ui = crate::ui_state::UiState::load();
                             ui.settings_section = Some(key.to_string());
-                            this.kept(ui.save());
+                            ui.save();
                         }
                         cx.notify();
                     }))

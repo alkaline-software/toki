@@ -63,7 +63,7 @@ impl Host for Toki {
     fn keep(&self, kept: Kept, _: &mut App) {
         let mut ui = UiState::load();
         ui.browser = kept;
-        let _ = ui.save();
+        ui.save();
     }
 
     fn system(&self, _: &App) -> bool {

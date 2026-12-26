@@ -8,7 +8,6 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use std::collections::HashMap;
 
-use toki_core::agenda::on_day;
 use toki_core::day::{grid, month_from, Day};
 
 use crate::card::seen;
@@ -57,7 +56,7 @@ impl Toki {
                         return Vec::new();
                     }
                     let mut from: Vec<&str> = Vec::new();
-                    for item in on_day(&self.events, &self.reminders, *d) {
+                    for item in self.on(*d) {
                         if !from.contains(&item.source()) && from.len() < 3 {
                             from.push(item.source());
                         }

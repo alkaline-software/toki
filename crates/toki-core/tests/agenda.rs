@@ -222,3 +222,34 @@ fn an_online_meeting_is_found_where_it_is_written() {
     e.url = Some("https://meet.google.com/abc-defg-hij".into());
     assert_eq!(e.find_meeting().map(|m| m.url), Some("https://meet.google.com/abc-defg-hij".into()));
 }
+
+/// Found by its day or looked for in the whole list, a day has the same
+/// things in the same order, also after either list changes.
+#[test]
+fn a_day_kept_is_the_day_looked_for() {
+    use toki_core::by_day::{ByDay, Watched};
+    let (mut events, mut reminders): (Watched<Event>, Watched<Reminder>) = Default::default();
+    let mut n = 7i32;
+    let mut next = |most: i32| {
+        n = (n * 31 + 17) % 10_007;
+        n % most
+    };
+    for i in 0..400 {
+        let (from, long) = (TODAY.plus(next(120) - 60), [0, 0, 0, 1, 3, 9, 200][next(7) as usize]);
+        events.push(event(&format!("e{i}"), (from, next(1440) as u16), (from.plus(long), next(1440) as u16), next(5) == 0));
+        reminders.push(reminder(&format!("r{i}"), (next(4) > 0).then(|| (TODAY.plus(next(120) - 60), (next(2) == 0).then_some((9, 30)))), None));
+    }
+    let mut by = ByDay::default();
+    let mut same = |events: &Watched<Event>, reminders: &Watched<Reminder>| {
+        for d in (-80..220).map(|d| TODAY.plus(d)) {
+            assert_eq!(names(&by.on(events, reminders, d)), names(&on_day(events, reminders, d)));
+            let (a, b) = (d, d.plus(6));
+            assert_eq!(by.several(events, reminders, a, b).iter().map(|e| &e.id).collect::<Vec<_>>(), events.iter().filter(|e| e.from.day != e.last_day() && e.from.day <= b && e.last_day() >= a).map(|e| &e.id).collect::<Vec<_>>());
+        }
+    };
+    same(&events, &reminders);
+    events.retain(|e| !e.id.ends_with('3'));
+    same(&events, &reminders);
+    reminders.iter_mut().for_each(|r| r.due = r.due.map(|d| Due { month: d.month % 12 + 1, day: 1, ..d }));
+    same(&events, &reminders);
+}

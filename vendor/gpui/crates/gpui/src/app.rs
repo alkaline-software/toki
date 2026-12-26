@@ -384,6 +384,21 @@ impl Application {
         self
     }
 
+    /// Registers what is asked before the app ends, whoever asks it to end:
+    /// its own menu and [`App::quit`], the Dock, the system as the person logs
+    /// out or shuts down. False keeps the app, and stops the log out. macOS
+    /// alone; elsewhere it is never asked. (Studio addition.)
+    pub fn on_should_quit<F>(&self, mut callback: F) -> &Self
+    where
+        F: 'static + FnMut(&mut App) -> bool,
+    {
+        let this = Rc::downgrade(&self.0);
+        self.0.borrow_mut().platform.on_should_quit(Box::new(move || {
+            this.upgrade().is_none_or(|app| callback(&mut app.borrow_mut()))
+        }));
+        self
+    }
+
     /// Returns a handle to the [`BackgroundExecutor`] associated with this app, which can be used to spawn futures in the background.
     pub fn background_executor(&self) -> BackgroundExecutor {
         self.0.borrow().background_executor.clone()

@@ -146,9 +146,8 @@ impl Rule {
         let last = |d: Day| d.plus(7).month != d.month;
         for w in r.days.iter_mut().filter(|w| w.1 == from.weekday()) {
             w.1 = to.weekday();
-            if w.0 > 0 {
-                w.0 = nth(to);
-            } else if w.0 == -1 && !last(to) {
+            // The last of its month stays the last where it lands on one.
+            if w.0 > 0 || w.0 == -1 && !last(to) {
                 w.0 = nth(to);
             }
         }

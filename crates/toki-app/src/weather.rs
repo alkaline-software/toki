@@ -10,6 +10,7 @@
 //! A symbol is drawn in layers, each in its own color (a sun before a cloud,
 //! rain under one), from `icons/weather/`.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
@@ -27,7 +28,9 @@ use crate::widgets::{Lights as _, swallow_click};
 /// What the app holds of the weather.
 #[derive(Default)]
 pub(crate) struct Weather {
-    pub forecast: Option<Forecast>,
+    pub forecast: Option<Arc<Forecast>>,
+    /// The forecast by day, worked out once for the zone shown.
+    daily: Option<(Arc<Forecast>, String, Arc<Vec<Daily>>)>,
     /// A fetch under way.
     pub asking: bool,
     /// When the last fetch failed.
@@ -86,7 +89,7 @@ impl Toki {
 
     /// The forecast to draw, fetched first where it is missing, for another
     /// place, or past its Expires.
-    pub(crate) fn forecast(&mut self, cx: &mut Context<Self>) -> Option<&Forecast> {
+    pub(crate) fn forecast(&mut self, cx: &mut Context<Self>) -> Option<Arc<Forecast>> {
         if !self.weather_on() {
             return None;
         }
@@ -96,7 +99,22 @@ impl Toki {
             self.ask_weather(cx);
         }
         let place = self.weather_place().map(|(_, p)| p);
-        self.main.weather.forecast.as_ref().filter(|f| self.main.weather.sample || place.is_some_and(|p| f.is_for(p)))
+        self.main.weather.forecast.clone().filter(|f| self.main.weather.sample || place.is_some_and(|p| f.is_for(p)))
+    }
+
+    /// Its days, on the clocks of the zone shown: a frame asks for them, and
+    /// they change with the forecast and the zone alone.
+    fn by_day(&mut self, forecast: &Arc<Forecast>) -> Arc<Vec<Daily>> {
+        let zone = crate::sys::shown_zone();
+        if let Some((_, _, days)) = self.main.weather.daily.as_ref().filter(|(f, z, _)| Arc::ptr_eq(f, forecast) && *z == zone) {
+            return days.clone();
+        }
+        let days = Arc::new(weather::days(&forecast.steps, |at| {
+            let m = crate::sys::moment(at as f64);
+            (m.day, m.minute)
+        }));
+        self.main.weather.daily = Some((forecast.clone(), zone, days.clone()));
+        days
     }
 
     fn ask_weather(&mut self, cx: &mut Context<Self>) {
@@ -110,7 +128,7 @@ impl Toki {
         if fresh && w.loaded {
             return;
         }
-        let (kept, loaded, read) = (w.forecast.clone(), w.loaded, w.record_read);
+        let (kept, loaded, read) = (w.forecast.as_deref().cloned(), w.loaded, w.record_read);
         self.main.weather.asking = true;
         let client = format!("Toki/{} github.com/{}", toki_core::update::current_version(), toki_core::update::REPO);
         let task = cx.background_executor().spawn(async move {
@@ -141,7 +159,7 @@ impl Toki {
                             w.came = Some(Instant::now());
                         }
                         if f.is_some() {
-                            w.forecast = f;
+                            w.forecast = f.map(Arc::new);
                         }
                         m.note_today(cx);
                     }
@@ -222,13 +240,13 @@ impl Toki {
         let (zone, place) = self.weather_place().unwrap_or_default();
         let sample = self.main.weather.sample;
         let came = self.main.weather.came;
-        let forecast = self.forecast(cx)?.clone();
+        let forecast = self.forecast(cx)?;
         let theme = cx.theme().clone();
         let local = |at: i64| {
             let m = crate::sys::moment(at as f64);
             (m.day, m.minute)
         };
-        let days = weather::days(&forecast.steps, local);
+        let days = self.by_day(&forecast);
         let today = day == self.today;
         let d = days.iter().find(|d| d.day == day)?.clone();
         let now = crate::sys::now() as i64;
@@ -404,10 +422,10 @@ impl Toki {
         let task = cx.background_executor().spawn(async move {
             let record = (!read).then(Record::load).flatten();
             let kept = kept.or_else(Climate::load);
-            if let Some(k) = kept.filter(|k| k.fresh(place, today)) {
-                return (Ok(k), record);
+            if let Some(k) = kept.as_ref().filter(|k| k.fresh(place, today)) {
+                return (Ok(k.clone()), record);
             }
-            let got = weather::fetch_climate(place, today, &client);
+            let got = weather::fetch_climate(place, today, kept.as_ref(), &client);
             if let Ok(c) = &got {
                 let _ = c.save();
             }
@@ -463,11 +481,7 @@ impl Toki {
     fn note_today(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.main.weather.forecast.clone() else { return };
         let today = self.today;
-        let days = weather::days(&f.steps, |at| {
-            let m = crate::sys::moment(at as f64);
-            (m.day, m.minute)
-        });
-        let Some(d) = days.into_iter().find(|d| d.day == today) else { return };
+        let Some(d) = self.by_day(&f).iter().find(|d| d.day == today).cloned() else { return };
         if let Some(r) = self.main.weather.record.as_mut() {
             r.note(&d);
         }
@@ -717,21 +731,17 @@ impl Toki {
     /// range on a bar from the week's coldest to its warmest.
     pub(crate) fn weather_week(&mut self, first: Day, cx: &mut Context<Self>) -> Option<AnyElement> {
         let came = self.main.weather.came;
-        let forecast = self.forecast(cx)?.clone();
+        let forecast = self.forecast(cx)?;
         let theme = cx.theme().clone();
-        let local = |at: i64| {
-            let m = crate::sys::moment(at as f64);
-            (m.day, m.minute)
-        };
-        let all = weather::days(&forecast.steps, local);
+        let all = self.by_day(&forecast);
         // A day gone as it was kept, a day to come as it is forecast.
         let today = self.today;
-        let record = self.main.weather.record.clone();
+        let record = self.main.weather.record.as_ref();
         let week: Vec<Daily> = (0..7)
             .filter_map(|n| {
                 let day = first.plus(n);
                 if day < today {
-                    let k = record.as_ref()?.get(day)?;
+                    let k = record?.get(day)?;
                     return Some(Daily { day, high: k.high, low: k.low, symbol: Some(k.sky()), rain: k.rain, chance: None, wind: k.wind.unwrap_or(0.), uv: k.uv });
                 }
                 all.iter().find(|d| d.day == day).cloned()

@@ -4,7 +4,7 @@ Where each part is, a line a file.
 
 ```
 Cargo.toml                 the workspace and the one version
-crates/toki-core/       everything without a window: paths, config, process, update, the faces fetched (faces.rs, packs.rs), the person kept once for every app of the studio (you.rs, the standards' copy), the weather fetched from MET Norway and summed by day (weather.rs), the CLI
+crates/toki-core/       everything without a window: paths, config, process, update, what is on each day (agenda.rs, kept by day in by_day.rs), the faces fetched (faces.rs, packs.rs), the person kept once for every app of the studio (you.rs, the standards' copy), the weather fetched from MET Norway and summed by day (weather.rs), the CLI
 crates/icons/           the studio's icons and their motion, the standards' copy (`../standards/docs/components.md`)
 crates/file-browser/    the studio's file browser, the standards' copy
 crates/toki-app/        the window

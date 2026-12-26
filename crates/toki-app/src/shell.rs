@@ -25,7 +25,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, IconName, Root, Sizable as _};
 
-use toki_core::agenda::{on_day, Access, Source};
+use toki_core::agenda::{Access, Source};
 use toki_core::config::Config;
 use toki_core::day::{grid, month_from, Day};
 
@@ -506,7 +506,7 @@ impl Toki {
         ui.view = Some(self.main.view.to_string());
         ui.list = Some(self.main.list.clone());
         ui.calendar = self.main.calendar.clone();
-        let _ = ui.save();
+        ui.save();
     }
 
     pub(crate) fn remember_main(&self, cx: &mut Context<Self>) {
@@ -526,7 +526,7 @@ impl Toki {
                 ui.list = Some(list);
                 ui.calendar = calendar;
                 ui.weather_open = Some(weather_open);
-                let _ = ui.save();
+                ui.save();
             });
         });
     }
@@ -1619,7 +1619,7 @@ impl Toki {
             let colors: HashMap<&str, Hsla> = self.calendars.iter().chain(&self.lists).map(|s| (s.id.as_str(), color(s))).collect();
             let dots = days.iter().map(|d| {
                 let mut from: Vec<&str> = Vec::new();
-                for item in on_day(&self.events, &self.reminders, *d) {
+                for item in self.on(*d) {
                     if !from.contains(&item.source()) && from.len() < 3 {
                         from.push(item.source());
                     }
@@ -1715,11 +1715,20 @@ impl Toki {
     fn render_lists(&mut self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let mut out: Vec<AnyElement> = Vec::new();
         if self.reminders_access == Access::Given || (!self.asks() && !self.lists.is_empty()) {
-            let open: Vec<toki_core::agenda::Reminder> = self.reminders.iter().filter(|r| !r.done).cloned().collect();
+            // Counted in one going through: they are thousands for some.
             let today = self.today;
+            let (mut due, mut scheduled, mut in_list) = (0, 0, HashMap::<String, usize>::new());
+            for r in self.reminders.iter().filter(|r| !r.done) {
+                due += usize::from(r.due.is_some_and(|d| d.on() <= today));
+                scheduled += usize::from(r.due.is_some());
+                match in_list.get_mut(&r.source) {
+                    Some(n) => *n += 1,
+                    None => { in_list.insert(r.source.clone(), 1); }
+                }
+            }
             let smart = [
-                ("today", "icons/calendar.svg", phrase("Today"), open.iter().filter(|r| r.due.is_some_and(|d| d.on() <= today)).count()),
-                ("scheduled", "icons/clock.svg", phrase("Scheduled"), open.iter().filter(|r| r.due.is_some()).count()),
+                ("today", "icons/calendar.svg", phrase("Today"), due),
+                ("scheduled", "icons/clock.svg", phrase("Scheduled"), scheduled),
             ];
             for (key, icon, name, n) in smart {
                 out.push(self.list_row(key.to_string(), Icon::default().path(icon).with_size(px(15.)).text_color(theme.muted_foreground).into_any_element(), t(name).to_string(), n, false, theme, cx));
@@ -1738,7 +1747,7 @@ impl Toki {
                     .iter()
                     .filter(|s| s.account == account)
                     .map(|s| {
-                        let n = open.iter().filter(|r| r.source == s.id).count();
+                        let n = in_list.get(&s.id).copied().unwrap_or(0);
                         let dot = div().size(px(10.)).rounded_full().bg(seen(color(s), theme)).into_any_element();
                         self.list_row(s.id.clone(), dot, s.title.clone(), n, true, theme, cx)
                     })

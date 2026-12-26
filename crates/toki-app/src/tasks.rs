@@ -44,7 +44,7 @@ impl Toki {
     pub(crate) fn render_tasks(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let all = self.shown_reminders();
-        let found: Vec<(Group, Vec<Reminder>)> = groups(&all, self.today).into_iter().map(|(g, l)| (g, l.into_iter().cloned().collect())).collect();
+        let found = groups(&all, self.today);
         let count = all.iter().filter(|r| !self.left.contains_key(&row_key(r))).count();
         let one_list = self.lists.iter().any(|s| s.id == self.main.list);
         let ink = self.lists.iter().find(|s| s.id == self.main.list).map_or(theme.foreground, |s| seen(color(s), &theme));
@@ -62,10 +62,10 @@ impl Toki {
             rows.passes(Some(GROUP_H), true);
             rows.row(name);
             for r in list {
-                let key = row_key(&r);
+                let key = row_key(r);
                 let tall = self.main.places.borrow().get(&format!("main:task-{key}")).map(|b| f32::from(b.size.height));
                 if !rows.passes(tall, self.left.contains_key(&key) || self.detail.as_ref().is_some_and(|d| d.key == key)) {
-                    rows.row(self.render_task(&r, !one_list, cx));
+                    rows.row(self.render_task(r, !one_list, cx));
                 }
             }
         }

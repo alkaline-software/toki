@@ -117,7 +117,7 @@ impl Toki {
         let theme = cx.theme().clone();
         if self.main.year_sums.as_ref().is_none_or(|s| s.year != year) {
             let mut events = [0u32; 12];
-            for e in &self.events {
+            for e in self.events.iter() {
                 if e.from.day.year == year {
                     events[usize::from(e.from.day.month - 1)] += 1;
                 }

@@ -19,6 +19,7 @@ use gpui::*;
 use gpui_component::Root;
 
 use toki_core::agenda::{Access, Event, Reminder, Source};
+use toki_core::by_day::{ByDay, Watched};
 use toki_core::almanac::traditional;
 use toki_core::config::Config;
 use toki_core::day::{grid, month_from, Day};
@@ -86,8 +87,10 @@ pub struct Toki {
     pub(crate) lists: Vec<Source>,
     /// The accounts a new calendar and a new list may be made in.
     pub(crate) accounts: (Vec<(String, String)>, Vec<(String, String)>),
-    pub(crate) events: Vec<Event>,
-    pub(crate) reminders: Vec<Reminder>,
+    pub(crate) events: Watched<Event>,
+    pub(crate) reminders: Watched<Reminder>,
+    /// Which of them each day has (`Toki::on`).
+    by_day: RefCell<ByDay>,
     /// The days whose events are here.
     pub(crate) read: Option<(Day, Day)>,
     /// For a script: refused as a person refuses.
@@ -314,7 +317,25 @@ impl Toki {
             use futures::StreamExt as _;
             while let Some(what) = unopened.next().await {
                 let told = this.update(cx, |this: &mut Self, cx| {
-                    this.say(tf("No app opens {what}", &[("what", &what)]));
+                    this.say(tf("No app on this computer opens {what}", &[("what", &what)]));
+                    cx.notify();
+                });
+                if told.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // What the windows remember, not written: said as a setting is.
+        let (unkept_tx, mut unkept) = futures::channel::mpsc::unbounded::<std::io::Error>();
+        crate::ui_state::on_unkept(move |why| {
+            let _ = unkept_tx.unbounded_send(why);
+        });
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(why) = unkept.next().await {
+                let told = this.update(cx, |this: &mut Self, cx| {
+                    this.kept(Err(why));
                     cx.notify();
                 });
                 if told.is_err() {
@@ -350,8 +371,9 @@ impl Toki {
             calendars: Vec::new(),
             lists: Vec::new(),
             accounts: Default::default(),
-            events: Vec::new(),
-            reminders: Vec::new(),
+            events: Watched::default(),
+            reminders: Watched::default(),
+            by_day: RefCell::default(),
             read: None,
             denied: false,
             reading: false,
@@ -489,7 +511,7 @@ impl Toki {
             let _ = this.update(cx, |this, cx| {
                 this.reading = false;
                 if let Ok((events, rest)) = found {
-                    let before = std::mem::replace(&mut this.events, events);
+                    let before = std::mem::replace(&mut *this.events, events);
                     this.fold_events(&before, cx);
                     this.read = Some((from, to));
                     if let Some((calendars, lists, reminders, defaults, accounts)) = rest {
@@ -531,7 +553,7 @@ impl Toki {
             })
             .detach();
         }
-        self.reminders = now;
+        *self.reminders = now;
         self.flips.retain(|id, _| self.telling.contains(id));
     }
 
@@ -563,6 +585,17 @@ impl Toki {
         .detach();
     }
 
+    /// What is on a day, in the order it is shown (`agenda::on_day`).
+    pub(crate) fn on(&self, day: Day) -> Vec<toki_core::agenda::Item<'_>> {
+        self.by_day.borrow_mut().on(&self.events, &self.reminders, day)
+    }
+
+    /// The events of more than a day that touch the days from one to
+    /// another.
+    pub(crate) fn several(&self, first: Day, last: Day) -> Vec<&Event> {
+        self.by_day.borrow_mut().several(&self.events, &self.reminders, first, last)
+    }
+
     /// The month's squares made again, from the days and what they hold.
     /// Where the sun is on each day is worked out here, once a change, and
     /// never as a frame is drawn.
@@ -576,7 +609,7 @@ impl Toki {
             .into_iter()
             .map(|day| {
                 let mut from: Vec<&str> = Vec::new();
-                for item in toki_core::agenda::on_day(&self.events, &self.reminders, day) {
+                for item in self.on(day) {
                     if !from.contains(&item.source()) && from.len() < 3 {
                         from.push(item.source());
                     }
@@ -1562,7 +1595,7 @@ impl Toki {
                 }
                 "thing" => {
                     let day = self.main.day;
-                    if let Some(key) = toki_core::agenda::on_day(&self.events, &self.reminders, day).get(value.parse().unwrap_or(0)).map(|i| match i {
+                    if let Some(key) = self.on(day).get(value.parse().unwrap_or(0)).map(|i| match i {
                         toki_core::agenda::Item::Event(e) => event_key(e),
                         toki_core::agenda::Item::Reminder(r) => row_key(r),
                     }) {
@@ -1579,7 +1612,7 @@ impl Toki {
                 }
                 // What is written now, a line of it.
                 "rows" => {
-                    for e in toki_core::agenda::on_day(&self.events, &self.reminders, self.chosen) {
+                    for e in self.on(self.chosen) {
                         match e {
                             toki_core::agenda::Item::Event(e) => eprintln!("toki: event {:?} {}–{} all day {} at {:?} repeats {:?} alerts {:?}", e.title, crate::sys::time_text(e.from.minute), crate::sys::time_text(e.to.minute), e.all_day, e.location, e.rule.as_ref().map(|r| r.text()), e.alerts),
                             toki_core::agenda::Item::Reminder(r) => eprintln!("toki: reminder {:?} due {:?} done {} priority {}", r.title, r.due, r.done, r.priority),
@@ -1621,7 +1654,7 @@ impl Toki {
                 "few" => {
                     let n: usize = value.parse().unwrap_or(2);
                     let day = self.chosen;
-                    self.events = toki_core::agenda::on_day(&self.events, &[], day).into_iter().filter_map(|i| if let toki_core::agenda::Item::Event(e) = i { Some(e.clone()) } else { None }).take(n).collect();
+                    *self.events = toki_core::agenda::on_day(&self.events, &[], day).into_iter().filter_map(|i| if let toki_core::agenda::Item::Event(e) = i { Some(e.clone()) } else { None }).take(n).collect();
                     self.reminders.retain(|r| !r.done);
                     self.reminders.truncate(n);
                     self.arrange();

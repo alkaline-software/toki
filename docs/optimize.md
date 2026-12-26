@@ -25,6 +25,46 @@ About keeping Toki fast and light: the three aims of a pass, how one is done, an
 
 Newest first.
 
+### v2.0.1, December 27, 2026: the studio's standards
+
+`78e2de7..` the commit that adds this entry: the release of v2.0.0, gpui 0.3.0 and the toolkit from `vendor/`, the studio's icons and file browser, and what came with the standards (an event carried by the hand, repeats, calendar files, print, Go to a date, week numbers, long lists drawn where they show). Looked at: each page's frame and its first frame as it turns, with ordinary days and with 5,000 events and 1,000 reminders spread over a year; the card opened from the menu bar; at rest with a window and with none; what a new day does; the footprint over 60 pages turned; what is written to the disk and what is fetched. Release builds run as probe copies, the old and the new turn about, three rounds each. Several other builds ran on the machine (load average 70 to 150), so the medians of the rounds are given as a spread.
+
+| | Before | This pass |
+|---|---|---|
+| The year turned, 5,000 events, its first frame | 6.4 to 6.8 ms | 3.1 to 3.3 ms |
+| The month turned, the same | 8.6 to 8.9 ms | 7.8 to 8.2 ms |
+| The week turned, the same | 9.0 to 9.6 ms | 8.5 to 9.2 ms |
+| A frame of the month, the same | 3.5 to 3.6 ms | 3.2 ms |
+| A frame of the reminders, 5,000 of them | 3.3 to 3.4 ms | 2.8 to 2.9 ms |
+| The month's squares made, 5,000 events | 0.31 ms | 0.03 ms |
+| What the windows remember written, on the main thread (a view, the sidebar, the pin, a window moved) | 4.6 to 5.1 ms, 9 at the longest | 0.02 ms at most |
+| The year's temperatures fetched, each day but one in thirty | 134 KB, 1.2 s | 13 KB, 0.7 s |
+| The program | 41.4 MB | 31.3 MB |
+
+Found and fixed:
+
+- **Every day asked for went through every event and reminder.** The month asks for 42 days a frame and the year for each of its own as it turns. Each day's are found once now and kept until either list changes (`by_day::ByDay`); a list says so by itself, whatever way it is changed (`Watched`). A test holds a day found this way to one looked for in the whole lists. The month and the week gain little by it: what is left of a turn is the shaping of names not seen before.
+- **The sidebar copied every open reminder at each frame** to count them, and the reminders' page copied each twice: counted in one going through, and copied once.
+- **The weather's days were worked out from the forecast again at each frame,** and the week's page copied the forecast and a year's record: worked out once for a forecast and a zone (`Toki::by_day` in `weather.rs`). Left for later by the last pass. Its part of a frame was not timed alone.
+- **What the windows remember was written on the main thread,** at the press that sets a page moving, and a write waits for the disk to have it whole. It is held in memory and written by a thread of its own, the last of several changes once, what is remembered already not at all, and the quit waits for it (`ui_state.rs`). A write that fails is said as before. Left for later by the last pass.
+- **The ten years before were fetched again each day** with this year's temperatures. They are kept for thirty days (`Climate::usual_holds`), and not before January 15, when NASA has the last year whole. Left for later by the last pass.
+
+- **Two engines for SVGs were linked in,** 0.46 for the menu's pictures and the shared crates and 0.49 for gpui: one now. All 1,060 pictures it draws of the icons, at the menu's two sizes, are the same byte for byte.
+- **The release is linked as one** (`lto = "fat"`, `codegen-units = 1`), a quarter smaller with the engine. From its start to its model made it takes as long, 177 ms and 178 (twelve starts each, turn about), and a frame costs the same within what each run differs.
+
+Left as it is:
+
+- The card from its press to its first frame: 25 to 32 ms, with 5,000 events as with a few; it is the making of the window.
+- At rest: none to 0.02 s of CPU over 20 s, with the main window, with the card and with none. Memory: 106 to 121 MB with the main window, 77 with the card, 60 with none, in a bare copy. After 60 pages turned with 5,000 events the footprint is what it was.
+- A new day with nothing open reads no calendar: the zone and what was written of dates are let go, and today moves on. With a window open the calendar is read once.
+- A setting is written on the main thread at its press, 5 ms: one press, and the disk's answer is said beside it. The slider writes as it is let go.
+- The avatar looks at its file twice a frame, which is two looks at the disk's memory.
+
+For later, since a probe has no calendar of the system's to time:
+
+- A write of Toki's own reads the calendar, and the store's notice of it reads it again.
+- Every read takes every done reminder in the lists, a number that only grows; and works out each event's meeting and people again.
+
 ### v2.0.0, December 22, 2026: the main window
 
 Covered what is new since `v1.7.0` (the main window with its sidebar, its four pages and its panel, the editor, the weather, the calendars' sharing), with the list left at v1.7.0. Looked at: each page's frame with ordinary, hardest (`hard`) and crowded (`crowd=60`) days, the card, the details and the editor; what each frame asks of the system; the calendar's reads; the weather's files and fetches; at rest; memory; the main window opened and closed 40 times. Three readings of the code first, then each suspect timed in release builds, and a profile of the hardest frames with `sample` on a build with line tables. The machine was busy with other builds (load average 10 to 23).
