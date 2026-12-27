@@ -25,6 +25,21 @@ About keeping Toki fast and light: the three aims of a pass, how one is done, an
 
 Newest first.
 
+### v2.0.1, December 28, 2026: written over in place, and what fades stays
+
+From the entry below to the commit that adds this one: a name, a place and notes written over where they stand (`over.rs`), one page a stroke of the wheel, the lines and the fades, the bars and the corners. Looked at: the details' frame with what is hardest to draw, read and written over (`sweepdetail=60`, dev builds, the Mac busy with other builds).
+
+| A frame of the details | Before | This pass |
+|---|---|---|
+| Notes of 120 lines with 240 links, read | 1.6 ms | 1.6 ms |
+| The same, written over | 28.4 ms | 2.4 ms |
+
+Where the links stand in each row was looked for again at every frame, every link in every row: kept now by the row's words (`fonts::split_with_links`).
+
+The engine's part of it (a box's round corners told to what is laid in it, a scroll bar that asks for them, a frame owed when no drawable was had) was timed in Sekai, the build before this work beside this one, turn about: a frame of six kinds of file within 0.03 ms of what it was, the launch the same, nothing taken at rest (`sekai/docs/optimize.md`). The look for what clashes is a debug build's alone.
+
+Left for later: nothing.
+
 ### v2.0.1, December 27, 2026: the studio's standards
 
 `78e2de7..` the commit that adds this entry: the release of v2.0.0, gpui 0.3.0 and the toolkit from `vendor/`, the studio's icons and file browser, and what came with the standards (an event carried by the hand, repeats, calendar files, print, Go to a date, week numbers, long lists drawn where they show). Looked at: each page's frame and its first frame as it turns, with ordinary days and with 5,000 events and 1,000 reminders spread over a year; the card opened from the menu bar; at rest with a window and with none; what a new day does; the footprint over 60 pages turned; what is written to the disk and what is fetched. Release builds run as probe copies, the old and the new turn about, three rounds each. Several other builds ran on the machine (load average 70 to 150), so the medians of the rounds are given as a spread.

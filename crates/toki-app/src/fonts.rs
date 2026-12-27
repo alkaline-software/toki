@@ -21,7 +21,7 @@
 //! Windows and Linux.
 
 use std::borrow::Cow;
-
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -265,8 +265,21 @@ type Split = Rc<dyn Fn(&str, Vec<TextRun>) -> Vec<TextRun>>;
 /// set by the one and written over in the other stay as they are. Each of
 /// `links` still there in what is typed is in the link's ink.
 pub fn split_with_links(links: Vec<String>, ink: Hsla) -> Split {
+    // Where they stand in a row is asked for each row at every frame, and with
+    // hundreds of links in a note that is most of one: kept by the row's words.
+    let found: std::cell::RefCell<HashMap<String, Rc<Vec<Range<usize>>>>> = Default::default();
     Rc::new(move |text, runs| {
-        let places = link_places(text, &links);
+        let known = found.borrow().get(text).cloned();
+        let places = known.unwrap_or_else(|| {
+            let places = Rc::new(if links.is_empty() { Vec::new() } else { link_places(text, &links) });
+            let mut found = found.borrow_mut();
+            // Rows typed through and gone are let go of with the rest.
+            if found.len() > 4000 {
+                found.clear();
+            }
+            found.insert(text.to_string(), places.clone());
+            places
+        });
         let cut = FACES_NOW.with(|f| stretches(text, &places, &f.borrow()));
         cut_runs(cut, &places, ink, runs)
     })
