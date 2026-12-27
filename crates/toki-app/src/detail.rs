@@ -19,9 +19,10 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Root, Sizable as _,
 use toki_core::agenda::{notes, place_links, with_links, web_link, Event, Link, Reminder, Reply};
 
 use crate::bubble::{Bubble, Fade, Side, ARROW_H, ARROW_W, GO, RADIUS, SHADE};
-use crate::card::{cut_edges, lay, line, marked_title, named, seen, CARD_W, SIDE};
+use crate::card::{cut_edges, lay, line, named, seen, CARD_W, SIDE};
 use crate::edit::{alert_name, due_alert_name, Draft, Editor, Sources, Target};
 use crate::fonts::words;
+use crate::over::Part;
 use crate::i18n::t;
 use crate::sys::{day_text, links_in, time_text, Backing, Shape};
 use crate::toki::{color, event_key, row_key, Escape, Toki};
@@ -65,13 +66,18 @@ impl Opened {
         let (Some(window), view) = (self.window, self.view.clone()) else { return };
         let (name, value) = (name.to_string(), value.to_string());
         cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| view.update(cx, |d, cx| if d.info.is_some() { d.info_probe(&name, &value, window, cx) } else { d.probe(&name, &value, window, cx) }));
+            let _ = window.update(cx, |_, window, cx| view.update(cx, |d, cx| if d.info.is_some() { d.info_probe(&name, &value, window, cx) } else if d.over.is_some() || name == "over" { d.probe_over(&name, &value, window, cx) } else { d.probe(&name, &value, window, cx) }));
         });
     }
 
     /// A color the system's panel chose, for the calendar's info open.
     pub(crate) fn set_info_color(&self, color: [f32; 3], cx: &mut App) {
         self.view.update(cx, |d, cx| d.info_color(color, cx));
+    }
+
+    /// For a script: where their top stands on the screens.
+    pub fn top(&self, cx: &App) -> Option<f32> {
+        self.view.read(cx).placed.map(|(_, top)| top)
     }
 
     /// For a script: the links in them and what each opens.
@@ -104,6 +110,8 @@ pub(crate) struct Beside {
 pub(crate) enum Asking {
     /// Which of its times to put away.
     Delete,
+    /// Which what was written over (`over.rs`) is for.
+    Words,
     /// Which go where one of them was carried (`carry.rs`).
     Carry,
 }
@@ -120,13 +128,25 @@ pub(crate) enum Thing {
 /// for the longest notes, and a frame asks nothing.
 #[derive(Default)]
 pub(crate) struct Written {
-    text: String,
+    pub(crate) text: String,
     links: Vec<Link>,
 }
 
 impl Written {
     fn of(text: String) -> Self {
         Self { links: links_in(&text), text }
+    }
+
+    /// Words just written over, the links that were in them known by their
+    /// own: what is new in them is found meanwhile.
+    pub(crate) fn again(text: &str, links: &[String]) -> Self {
+        let links = links.iter().filter(|l| l.contains("://")).filter_map(|l| text.find(l.as_str()).map(|at| Link { at: at..at + l.len(), url: l.clone() })).collect();
+        Self { text: text.to_string(), links }
+    }
+
+    /// The words of each link in it.
+    pub(crate) fn link_words(&self) -> Vec<String> {
+        self.links.iter().map(|l| self.text[l.at.clone()].to_string()).collect()
     }
 
     pub(crate) fn draw(&self, id: &'static str, theme: &Theme) -> AnyElement {
@@ -138,7 +158,7 @@ impl Written {
 #[derive(Default)]
 pub(crate) struct Said {
     pub title: Written,
-    place: Option<Written>,
+    pub place: Option<Written>,
     pub notes: Option<Written>,
     url: Option<Written>,
 }
@@ -147,7 +167,7 @@ impl Said {
     pub(crate) fn of(thing: &Thing) -> Self {
         let (title, place, said, url) = match thing {
             Thing::Event(e) => (named(e.title.clone()), e.location.as_deref().map(|l| (l, e.on_map)), &e.notes, &e.url),
-            Thing::Reminder(r) => (marked_title(r), None, &r.notes, &r.url),
+            Thing::Reminder(r) => (named(r.title.clone()), None, &r.notes, &r.url),
         };
         let place = place.map(|(l, on_map)| {
             // A place from a map has its name and its address on two lines.
@@ -168,7 +188,7 @@ impl Said {
 
 pub struct Detail {
     pub(crate) toki: WeakEntity<Toki>,
-    thing: Option<Thing>,
+    pub(crate) thing: Option<Thing>,
     /// What is made or changed here, once the window is there to type in;
     /// the editor then.
     pending: Option<(Target, Option<Draft>, Draft)>,
@@ -181,9 +201,13 @@ pub struct Detail {
     pub(crate) arrival: Option<crate::arrive::Arrival>,
     /// A repeating event to put away or carried elsewhere: which of its
     /// times.
-    asking: Option<Asking>,
+    pub(crate) asking: Option<Asking>,
+    /// A part of it being written over where it stands, and what one of a
+    /// repeating event holds until its times are chosen (`over.rs`).
+    pub(crate) over: Option<crate::over::Over>,
+    pub(crate) kept: Option<crate::over::Kept>,
     pub(crate) motion: Motion,
-    said: Said,
+    pub(crate) said: Said,
     /// The row's middle and the card's left, on the screens; the first y
     /// and the last the card may take there.
     row: f32,
@@ -197,10 +221,14 @@ pub struct Detail {
     /// the window was given for it.
     holds: Rc<Cell<f32>>,
     placed: Option<(f32, f32)>,
+    /// Its top on the screens once it is seen, where it stays: what it holds
+    /// grows and shrinks at its foot, and the editor opens on the details'
+    /// own top.
+    stays: Option<f32>,
     fade: Fade,
     alpha_set: Cell<Option<f32>>,
     backing: Option<Option<Backing>>,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     scroll: ScrollHandle,
     scrollers: Rc<crate::scroll::Scrollers>,
     /// Where its calendar's line was drawn, and the list it drops there:
@@ -317,6 +345,7 @@ impl Toki {
         let editing = edit.is_some() || arrival.is_some() || info.as_ref().is_some_and(|i| i.focus != crate::info::InfoFocus::Nothing);
         let informing = info.is_some();
         let focus_on = self.edit_focus.take();
+        let stays = self.edit_top.take();
         self.detail_editing = editing;
         let Beside { left, right, row, middle, leftward, main } = beside;
         let main_window = if main { self.main.window } else { None };
@@ -331,7 +360,7 @@ impl Toki {
         let weak = cx.entity().downgrade();
         let wrote = thing.clone();
         let said = cx.background_spawn(async move { wrote.as_ref().map(Said::of).unwrap_or_default() });
-        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, editor: None, pending_info: info, info: None, arrival, asking, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), scrollers: Rc::default(), anchors: Default::default(), sources_window: None, shut_by_press: false });
+        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, editor: None, pending_info: info, info: None, arrival, asking, over: None, kept: None, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, stays, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), scrollers: Rc::default(), anchors: Default::default(), sources_window: None, shut_by_press: false });
         let most = MOST_H.min(screen.1 - screen.0);
         let place = view.read(cx).frame(most, screen.0);
         let bounds = Bounds::new(place.origin - b.origin, place.size);
@@ -439,7 +468,10 @@ impl Toki {
     /// main window's page as from the card's row.
     pub(crate) fn edit_in_place(&mut self, key: String, focus: Option<&'static str>, cx: &mut Context<Self>) {
         self.edit_focus = focus;
-        let beside = self.detail.as_ref().filter(|d| d.key == key).map(|d| d.beside);
+        let open = self.detail.as_ref().filter(|d| d.key == key);
+        let beside = open.map(|d| d.beside);
+        // The words both have stay where they are.
+        self.edit_top = open.and_then(|d| d.view.read(cx).placed).map(|(_, top)| top);
         self.end_detail(cx);
         match (beside, self.edit_of(&key)) {
             (Some(beside), Some(edit)) => self.open_beside(key, beside, Some(edit), None, cx),
@@ -452,6 +484,9 @@ impl Toki {
         self.answer_carried(None, cx);
         self.detail_editing = false;
         let Some(open) = self.detail.take() else { return };
+        // What was being written over in them is kept.
+        let view = open.view.clone();
+        cx.defer(move |cx| view.update(cx, |d, cx| d.leave_over(cx)));
         cx.notify();
         let Some(handle) = open.window else { return };
         let card = self.window.filter(|_| self.is_open());
@@ -510,7 +545,8 @@ impl Detail {
         let source = toki.source(thing.source());
         let ink = source.map(|s| seen(color(s), theme)).unwrap_or(theme.primary);
         let plate = |d: Div| d.px(px(12.)).py(px(10.)).rounded(px(10.)).bg(theme.foreground.opacity(0.045));
-        let changes = self.mine(toki) && self.asking.is_none();
+        let mine = self.mine(toki);
+        let changes = mine && self.asking.is_none();
         let (head_facts, more) = facts(&thing, &self.said, source, theme);
         // Its name, and its calendar on a chip at the right: where it may
         // move, the chip drops the others (`drop_sources`).
@@ -535,8 +571,11 @@ impl Detail {
                 .child(crate::widgets::anchor(&self.anchors, key))
                 .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(ink))
                 .child(div().min_w_0().truncate().child(words(s.title.clone())))
+                // Its mark stays while something is asked: the chip narrower,
+                // the name beside it broke its lines elsewhere.
+                .when(mine && others, |d| d.child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(11.)).text_color(theme.muted_foreground)))
                 .when(moves, |d| {
-                    d.cursor_pointer().child(hover_layer(key)).child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(11.)).text_color(theme.muted_foreground)).on_click(cx.listener(move |this, _, window, cx| {
+                    d.cursor_pointer().child(hover_layer(key)).on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         let Some(m) = this.toki.upgrade() else { return };
                         let m = m.read(cx);
@@ -551,17 +590,27 @@ impl Detail {
             .items_center()
             .child(div().w(px(4.)).h(px(26.)).flex_shrink_0().rounded_full().bg(ink))
             .child({
-                // Its name pressed, where it may change: the editor, all of
-                // the name chosen to be typed over.
-                let name = div().flex_1().min_w_0().relative().mx(px(-6.)).px(px(6.)).py(px(2.)).rounded(px(8.)).text_size(px(17.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD);
+                // Its name pressed, where it may change: written over where
+                // it stands, all of it chosen (`over.rs`).
+                let (size, tall) = Part::Title.set();
+                let name = h_flex().items_start().flex_1().min_w_0().relative().mx(px(-6.)).px(px(6.)).py(px(2.)).rounded(px(8.)).text_size(px(size)).line_height(px(tall)).font_weight(FontWeight::SEMIBOLD);
+                // A reminder's marks stand before its name, which alone is
+                // written over.
+                let marks = if let Thing::Reminder(r) = &thing { crate::card::marks(r.priority) } else { "" };
+                let name = name.when(!marks.is_empty(), |d| d.child(div().flex_shrink_0().child(words(format!("{marks} ")))));
                 let key = "detail-title";
-                if changes {
-                    name.id(key).cursor_pointer().lights(key, theme.foreground.opacity(0.06)).child(self.said.title.draw("title", theme)).on_click(cx.listener(|this, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.edit_at(Some("title"), cx);
-                    })).into_any_element()
+                if let Some(field) = self.over_field(Part::Title, theme) {
+                    name.child(field).into_any_element()
                 } else {
-                    name.child(self.said.title.draw("title", theme)).into_any_element()
+                    let name = name.child(div().flex_1().min_w_0().child(self.said.title.draw("title", theme)));
+                    if changes {
+                        name.id(key).cursor_pointer().lights(key, theme.foreground.opacity(0.06)).on_click(cx.listener(|this, _, window, cx| {
+                            swallow_click(window, cx);
+                            this.write_over(Part::Title, None, window, cx);
+                        })).into_any_element()
+                    } else {
+                        name.into_any_element()
+                    }
                 }
             })
             .children(chip);
@@ -648,10 +697,11 @@ impl Detail {
             }),
             Thing::Reminder(_) => false,
         };
-        // A part one may change, pressed: the editor, the keyboard in its
-        // field. Its links still open as they are pressed.
-        let pressed = |d: Div, key: &'static str, field: &'static str, cx: &mut Context<Self>| -> AnyElement {
-            if !changes {
+        // A part one may change, pressed: written over where it stands. Its
+        // links still open as they are pressed.
+        let writing = self.over_part();
+        let pressed = |d: Div, key: &'static str, part: Part, cx: &mut Context<Self>| -> AnyElement {
+            if !changes || writing == Some(part) {
                 return d.into_any_element();
             }
             let lift = lit(key);
@@ -660,14 +710,16 @@ impl Detail {
                 .cursor_pointer()
                 .bg(theme.foreground.opacity(0.045 + 0.04 * lift))
                 .child(hover_layer(key))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                     swallow_click(window, cx);
-                    this.edit_at(Some(field), cx);
+                    this.write_over(part, Some(e.position()), window, cx);
                 }))
                 .into_any_element()
         };
         if let Some(place) = self.said.place.as_ref().filter(|p| !names_meeting(&p.text)) {
-            parts.push(pressed(plate(v_flex()).text_size(px(12.5)).line_height(px(18.)).child(fact(icon("icons/map-pin.svg"), place.draw("where", theme))), "detail-place", "place", cx));
+            let (size, tall) = Part::Place.set();
+            let said = self.over_field(Part::Place, theme).unwrap_or_else(|| place.draw("where", theme));
+            parts.push(pressed(plate(v_flex()).text_size(px(size)).line_height(px(tall)).child(fact(icon("icons/map-pin.svg"), said)), "detail-place", Part::Place, cx));
         }
         // The people, the one who asked first, each with how they answered.
         if let Thing::Event(e) = &thing {
@@ -725,7 +777,9 @@ impl Detail {
             parts.push(plate(v_flex()).gap(px(5.)).text_size(px(12.5)).line_height(px(18.)).text_color(theme.foreground.opacity(0.78)).children(more).into_any_element());
         }
         if let Some(n) = self.said.notes.as_ref() {
-            parts.push(pressed(plate(v_flex()).text_size(px(13.)).line_height(px(19.)).child(n.draw("notes", theme)), "detail-notes", "notes", cx));
+            let (size, tall) = Part::Notes.set();
+            let said = self.over_field(Part::Notes, theme).unwrap_or_else(|| n.draw("notes", theme));
+            parts.push(pressed(plate(v_flex()).text_size(px(size)).line_height(px(tall)).child(said), "detail-notes", Part::Notes, cx));
         }
         v_flex().p(px(PAD)).gap(px(8.)).children(parts)
     }
@@ -766,9 +820,10 @@ impl Render for Detail {
         let holds = if holds > 0. { holds + foot_h } else { holds };
         let over = holds > most + 0.5;
         if holds > 0. {
-            // Its middle at the row's, where the screen has the room.
+            // Its middle at the row's, where the screen has the room; once
+            // it is seen its top stays.
             let h = holds.ceil().min(most);
-            let top = (self.row - h / 2.).clamp(self.screen.0, (self.screen.1 - h).max(self.screen.0)).round();
+            let top = self.stays.unwrap_or(self.row - h / 2.).clamp(self.screen.0, (self.screen.1 - h).max(self.screen.0)).round();
             if self.placed != Some((h, top)) {
                 self.placed = Some((h, top));
                 crate::sys::set_window_frame(window, self.frame(h, top), cx);
@@ -785,6 +840,8 @@ impl Render for Detail {
         }
         if !self.fade.done() {
             window.request_animation_frame();
+        } else if self.stays.is_none() {
+            self.stays = self.placed.map(|(_, top)| top);
         }
         let x = if self.side == Side::Left { PAST + ARROW_H } else { SHADE };
         let least = RADIUS + ARROW_W / 2.;
@@ -818,12 +875,12 @@ impl Render for Detail {
                 this.shut_by_press = this.sources_window.is_some();
                 this.shut_sources(cx);
             }))
-            .on_action(cx.listener(|this, _: &Escape, _, cx| this.escape(cx)))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| if this.over.is_some() { this.done_over(false, window, cx) } else { this.escape(cx) }))
             .on_action(cx.listener(|this, _: &crate::CloseWindow, _, cx| this.escape(cx)))
-            .on_action(cx.listener(|this, _: &SaveEdit, window, cx| if this.info.is_some() { this.info_save(window, cx) } else if this.editor.is_some() { this.save(window, cx) }))
+            .on_action(cx.listener(|this, _: &SaveEdit, window, cx| if this.info.is_some() { this.info_save(window, cx) } else if this.editor.is_some() { this.save(window, cx) } else if this.over.is_some() { this.done_over(true, window, cx) }))
             .on_action(cx.listener(|this, _: &EditThing, _, cx| this.begin_edit(cx)))
-            .on_action(cx.listener(|this, _: &NextField, window, cx| this.step_field(1, window, cx)))
-            .on_action(cx.listener(|this, _: &PrevField, window, cx| this.step_field(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NextField, window, cx| if this.over.is_some() { this.step_over(1, window, cx) } else { this.step_field(1, window, cx) }))
+            .on_action(cx.listener(|this, _: &PrevField, window, cx| if this.over.is_some() { this.step_over(-1, window, cx) } else { this.step_field(-1, window, cx) }))
             .on_action(cx.listener(|this, _: &DeleteThing, _, cx| this.delete(false, cx)))
             // What the main window's keys do to the thing whose details are
             // open, with the keyboard here.
@@ -906,6 +963,8 @@ impl Detail {
             self.cancel(cx);
         } else if self.asking == Some(Asking::Carry) {
             self.shut(cx);
+        } else if self.asking == Some(Asking::Words) {
+            self.answer_over(None, cx);
         } else if self.asking.is_some() {
             self.asking = None;
             cx.notify();
@@ -915,7 +974,7 @@ impl Detail {
     }
 
     /// The thing's key, as its row has it.
-    fn key(&self) -> Option<String> {
+    pub(crate) fn key(&self) -> Option<String> {
         match self.thing.as_ref()? {
             Thing::Event(e) => Some(event_key(e)),
             Thing::Reminder(r) => Some(row_key(r)),
@@ -938,7 +997,8 @@ impl Detail {
 
     /// The editor on what is shown, its keyboard in the field `focus`
     /// names (`place`, `notes`), or in its name.
-    fn edit_at(&mut self, focus: Option<&'static str>, cx: &mut Context<Self>) {
+    pub(crate) fn edit_at(&mut self, focus: Option<&'static str>, cx: &mut Context<Self>) {
+        self.end_over(true, cx);
         let (Some(key), toki) = (self.key(), self.toki.clone()) else { return };
         cx.defer(move |cx| {
             let _ = toki.update(cx, |m, cx| m.edit_in_place(key, focus, cx));
@@ -1092,6 +1152,9 @@ impl Detail {
         }
         if self.asking == Some(Asking::Carry) {
             return self.carried_foot(theme, cx);
+        }
+        if self.asking == Some(Asking::Words) {
+            return self.over_foot(theme, cx);
         }
         if self.asking.is_some() {
             let reminder = matches!(self.thing, Some(Thing::Reminder(_)));

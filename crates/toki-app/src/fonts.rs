@@ -23,6 +23,7 @@
 use std::borrow::Cow;
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{font, px, AnyElement, App, Bounds, Element, ElementId, Font, FontFallbacks, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveText, IntoElement, LayoutId, Pixels, SharedString, StyledText, TextRun, TextStyle, UnderlineStyle, Window};
 use toki_core::agenda::Link;
@@ -257,6 +258,83 @@ fn stretches(text: &str, whole: &[Range<usize>], faces: &Faces) -> Vec<(usize, O
     out
 }
 
+/// How a field cuts its runs before they are shaped.
+type Split = Rc<dyn Fn(&str, Vec<TextRun>) -> Vec<TextRun>>;
+
+/// A field's runs cut as `Words` cuts a text's, for `set_split_runs`: words
+/// set by the one and written over in the other stay as they are. Each of
+/// `links` still there in what is typed is in the link's ink.
+pub fn split_with_links(links: Vec<String>, ink: Hsla) -> Split {
+    Rc::new(move |text, runs| {
+        let places = link_places(text, &links);
+        let cut = FACES_NOW.with(|f| stretches(text, &places, &f.borrow()));
+        cut_runs(cut, &places, ink, runs)
+    })
+}
+
+/// The least of a link that is known for one at a row's start or end, where
+/// the field broke it.
+const LINK_LEAST: usize = 4;
+
+/// Where `links` stand in a field's row, whole or, broken by the row's end,
+/// in part.
+fn link_places(row: &str, links: &[String]) -> Vec<Range<usize>> {
+    let mut places: Vec<Range<usize>> = Vec::new();
+    for link in links.iter().filter(|l| !l.is_empty()) {
+        let whole = row.match_indices(link.as_str()).map(|(at, _)| at..at + link.len());
+        let cuts: Vec<usize> = link.char_indices().map(|(at, _)| at).skip(1).collect();
+        let begun = cuts.iter().rev().find(|at| **at >= LINK_LEAST && row.ends_with(&link[..**at])).map(|at| row.len() - at..row.len());
+        let ended = cuts.iter().find(|at| row == &link[**at..] || link.len() - **at >= LINK_LEAST && row.starts_with(&link[**at..])).map(|at| 0..link.len() - at);
+        let within = (row.len() >= LINK_LEAST && link.contains(row)).then_some(0..row.len());
+        for p in whole.chain(within).chain(begun).chain(ended) {
+            if !places.iter().any(|q| q.start < p.end && p.start < q.end) {
+                places.push(p);
+            }
+        }
+    }
+    places
+}
+
+/// A field's runs cut so, with no links in it.
+pub fn split_for_fields() -> Split {
+    split_with_links(Vec::new(), Hsla::default())
+}
+
+/// `runs` cut where a face, a link or a run itself ends, each piece in its
+/// face, and a link's in its ink, underlined.
+fn cut_runs(faces: Vec<(usize, Option<SharedString>)>, links: &[Range<usize>], ink: Hsla, runs: Vec<TextRun>) -> Vec<TextRun> {
+    let mut out = Vec::with_capacity(faces.len().max(runs.len()));
+    let mut runs = runs.into_iter();
+    let (mut at, mut run) = (0, runs.next());
+    for (len, family) in faces {
+        let end = at + len;
+        while at < end {
+            let Some(from) = run.as_mut() else { return out };
+            let link = links.iter().find(|r| r.contains(&at));
+            let to = link.map_or_else(|| links.iter().map(|r| r.start).filter(|s| *s > at).min().unwrap_or(end), |r| r.end).min(end).min(at + from.len);
+            let mut piece = from.clone();
+            piece.len = to - at;
+            if let Some(family) = &family {
+                piece.font.family = family.clone();
+                piece.font.fallbacks = None;
+            }
+            if link.is_some() {
+                piece.color = ink;
+                piece.underline = Some(UnderlineStyle { thickness: px(1.), color: Some(ink.opacity(0.4)), wavy: false });
+            }
+            out.push(piece);
+            from.len -= to - at;
+            if from.len == 0 {
+                run = runs.next();
+            }
+            at = to;
+        }
+    }
+    out.extend(run.filter(|r| r.len > 0));
+    out.extend(runs);
+    out
+}
+
 /// A text in the calendar's faces, at the size, the weight and the color
 /// of what it is drawn in, with each link in it one that opens. Every word
 /// the calendar and the details show is one of these.
@@ -278,30 +356,8 @@ impl Words {
     fn runs(&self, style: &TextStyle) -> Vec<TextRun> {
         let places: Vec<Range<usize>> = self.links.iter().flat_map(|(_, l, _)| l.iter().map(|l| l.at.clone())).collect();
         let cut = FACES_NOW.with(|f| stretches(&self.text, &places, &f.borrow()));
-        let mut at = 0;
-        let mut out = Vec::with_capacity(cut.len());
-        for (len, family) in cut {
-            let mut font = style.font();
-            if let Some(family) = family {
-                font.family = family;
-                font.fallbacks = None;
-            }
-            // Cut once more where a link begins or ends.
-            let end = at + len;
-            while at < end {
-                let link = places.iter().find(|r| r.contains(&at));
-                let to = link.map_or_else(|| places.iter().map(|r| r.start).filter(|s| *s > at).min().unwrap_or(end), |r| r.end).min(end);
-                let mut run = style.to_run(to - at);
-                run.font = font.clone();
-                if let (Some(_), Some((_, _, ink))) = (link, &self.links) {
-                    run.color = *ink;
-                    run.underline = Some(UnderlineStyle { thickness: px(1.), color: Some(ink.opacity(0.4)), wavy: false });
-                }
-                out.push(run);
-                at = to;
-            }
-        }
-        out
+        let ink = self.links.as_ref().map(|(_, _, ink)| *ink).unwrap_or_default();
+        cut_runs(cut, &places, ink, vec![style.to_run(self.text.len())])
     }
 
     /// How wide the text is on one line in a window's calendar font at

@@ -11,6 +11,7 @@
 7. **Week numbers,** in Settings, General.
 8. **Invitations.** A button opens the event in Calendar, where it can be answered.
 9. **New icons,** and a file browser of Toki's own, which Settings can turn back to the system's.
+10. **Write in place.** Change an event's name, place or notes where its details show them.
 
 **Fixes**
 

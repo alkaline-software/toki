@@ -1827,7 +1827,7 @@ impl Toki {
         let plated = self.motion.amount(&format!("main-picked-{}", s.id), picked, cx);
         let plate = plated.unwrap_or(if picked { 1. } else { 0. });
         let pick = s.id.clone();
-        let name = self.rename_field(events, &s.id, cx).unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_color(if on { theme.foreground.opacity(0.9) } else { theme.muted_foreground }).when(picked, |d| d.font_weight(FontWeight::SEMIBOLD)).child(s.title.clone()).into_any_element());
+        let name = self.name_or_field(events, &s.id, s.title.clone(), if on { theme.foreground.opacity(0.9) } else { theme.muted_foreground }, picked, cx);
         // How it is kept, at its end: followed at an address, or shared.
         let kept = if s.subscribed { Some("icons/rss.svg") } else if !s.sharees.is_empty() || s.owner.is_some() { Some("icons/users.svg") } else { None };
         // Which calendars are shown is chosen once and seldom changed, so
@@ -1908,31 +1908,25 @@ impl Toki {
             .into_any_element()
     }
 
-    /// The field a calendar or a list is renamed in, where its name stands.
-    fn rename_field(&self, events: bool, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let r = self.main.renaming.as_ref().filter(|r| r.events == events && r.id == id)?;
-        Some(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h(px(22.))
-                .px(px(5.))
-                .flex()
-                .items_center()
-                .rounded(px(5.))
-                .border_1()
-                .border_color(gpui::hsla(0., 0., 0.5, 0.35))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                // Escape leaves the name as it was; Return and a press away keep what is typed.
-                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                    if e.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        this.end_rename(false, cx);
-                    }
-                }))
-                .child(gpui_component::input::Input::new(&r.input).appearance(false).bordered(false).px_0().with_size(gpui_component::Size::Small))
-                .into_any_element(),
-        )
+    /// A calendar's or a list's name in its row, or in its very place the
+    /// field it is renamed in, with a line round it that takes no room.
+    fn name_or_field(&self, events: bool, id: &str, name: String, ink: Hsla, heavy: bool, cx: &mut Context<Self>) -> AnyElement {
+        let row = div().flex_1().min_w_0().text_color(ink).when(heavy, |d| d.font_weight(FontWeight::SEMIBOLD));
+        let Some(r) = self.main.renaming.as_ref().filter(|r| r.events == events && r.id == id) else { return row.truncate().child(name).into_any_element() };
+        row.relative()
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // Escape leaves the name as it was; Return and a press away keep what is typed.
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.end_rename(false, true, cx);
+                }
+            }))
+            .child(div().absolute().top(px(-1.)).bottom(px(-1.)).left(px(-6.)).right(px(-4.)).rounded(px(5.)).border_1().border_color(gpui::hsla(0., 0., 0.5, 0.35)))
+            // Past its end by the caret's own room.
+            .child(div().mr(px(-2.)).child(gpui_component::input::Input::new(&r.input).in_place()))
+            .into_any_element()
     }
 
     /// A list of reminders, or one of all of them: chosen, the reminders'
@@ -1979,7 +1973,7 @@ impl Toki {
                 this.remember_main(cx);
             }))
             .child(div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(mark))
-            .child(self.rename_field(false, &key, cx).unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_color(theme.foreground.opacity(0.9)).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).child(name).into_any_element()))
+            .child(self.name_or_field(false, &key, name, theme.foreground.opacity(0.9), on, cx))
             .when(n > 0, |d| d.child(div().text_size(px(11.5)).text_color(theme.muted_foreground).child(n.to_string())))
             .into_any_element()
     }

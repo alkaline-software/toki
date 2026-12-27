@@ -1189,7 +1189,7 @@ pub(crate) struct Editor {
     pub draft: Draft,
     /// The draft as the editor opened with it.
     first: Draft,
-    title: Entity<InputState>,
+    title: Entity<TextareaState>,
     place: Entity<InputState>,
     notes: Entity<TextareaState>,
     link: Entity<InputState>,
@@ -1232,14 +1232,25 @@ impl Editor {
             Draft::Reminder(d) => (d.due.and_then(|d| d.minute()).unwrap_or(toki_core::edit::FIRST_HOUR), 0),
         };
         let named = if matches!(draft, Draft::Event(_)) { t("New Event") } else { t("New Reminder") };
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder(named).default_value(title));
+        // Of as many lines as it takes, as the details have it; Return saves.
+        let title = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder(named).default_value(title));
         let place = cx.new(|cx| InputState::new(window, cx).placeholder(t("Add a place")).default_value(place));
         let notes = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).placeholder(t("Add notes")).default_value(notes));
         let link = cx.new(|cx| InputState::new(window, cx).placeholder(t("Add a link")).default_value(url));
         let untimed = matches!(&draft, Draft::Reminder(d) if d.due.is_none_or(|d| d.time.is_none()));
         let from_time = Clock::new((!untimed).then_some(from), window, cx);
         let to_time = Clock::new(Some(to), window, cx);
-        for input in [&title, &place, &link] {
+        cx.subscribe_in(&title, window, |this: &mut Detail, _, ev: &InputEvent, window, cx| match ev {
+            InputEvent::Change => this.take_words(cx),
+            InputEvent::PressEnter { .. } => this.save(window, cx),
+            _ => {}
+        })
+        .detach();
+        // In the faces the details have the same words in.
+        title.update(cx, |s, _| s.set_split_runs(Some(crate::fonts::split_for_fields())));
+        notes.update(cx, |s, _| s.set_split_runs(Some(crate::fonts::split_for_fields())));
+        for input in [&place, &link] {
+            input.update(cx, |s, _| s.set_split_runs(Some(crate::fonts::split_for_fields())));
             cx.subscribe_in(input, window, |this: &mut Detail, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => this.take_words(cx),
                 InputEvent::PressEnter { .. } => this.save(window, cx),
@@ -1314,7 +1325,7 @@ impl Detail {
     /// The words of the editor's fields into its draft, as they are typed.
     fn take_words(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.editor.as_mut() else { return };
-        let (title, place, notes, url) = (e.title.read(cx).value().to_string(), e.place.read(cx).value().to_string(), e.notes.read(cx).value().to_string(), e.link.read(cx).value().to_string());
+        let (title, place, notes, url) = (e.title.read(cx).value().replace('\n', " "), e.place.read(cx).value().to_string(), e.notes.read(cx).value().to_string(), e.link.read(cx).value().to_string());
         match &mut e.draft {
             Draft::Event(d) => {
                 (d.title, d.location, d.notes, d.url) = (title, place, notes, url);
@@ -1835,8 +1846,8 @@ impl Detail {
         };
         match name {
             "type" => {
-                let title = e.title.clone();
-                set(&title, value, window, cx);
+                let (title, value) = (e.title.clone(), value.to_string());
+                title.update(cx, |s, cx| s.set_value(value, window, cx));
                 self.take_words(cx);
             }
             "link" => {
@@ -1897,10 +1908,10 @@ impl Detail {
             return r.fields().into_iter().map(FocusHandleOf::Input).collect();
         }
         match &e.draft {
-            Draft::Event(d) if d.all_day => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
-            Draft::Event(_) => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.from_time.hour.clone()), FocusHandleOf::Input(e.from_time.minute.clone()), FocusHandleOf::Input(e.to_time.hour.clone()), FocusHandleOf::Input(e.to_time.minute.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
-            Draft::Reminder(d) if d.due.is_some() => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Input(e.from_time.hour.clone()), FocusHandleOf::Input(e.from_time.minute.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
-            Draft::Reminder(_) => vec![FocusHandleOf::Input(e.title.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
+            Draft::Event(d) if d.all_day => vec![FocusHandleOf::Area(e.title.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
+            Draft::Event(_) => vec![FocusHandleOf::Area(e.title.clone()), FocusHandleOf::Input(e.from_time.hour.clone()), FocusHandleOf::Input(e.from_time.minute.clone()), FocusHandleOf::Input(e.to_time.hour.clone()), FocusHandleOf::Input(e.to_time.minute.clone()), FocusHandleOf::Input(e.place.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
+            Draft::Reminder(d) if d.due.is_some() => vec![FocusHandleOf::Area(e.title.clone()), FocusHandleOf::Input(e.from_time.hour.clone()), FocusHandleOf::Input(e.from_time.minute.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
+            Draft::Reminder(_) => vec![FocusHandleOf::Area(e.title.clone()), FocusHandleOf::Area(e.notes.clone()), FocusHandleOf::Input(e.link.clone())],
         }
     }
 
@@ -1999,7 +2010,12 @@ impl Detail {
             .gap(px(10.))
             .items_center()
             .child(div().w(px(4.)).h(px(26.)).flex_shrink_0().rounded_full().bg(ink))
-            .child(div().flex_1().min_w_0().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(Input::new(&e.title).appearance(false).bordered(false).px_0().with_size(Size::Large)))
+            .child({
+                // As the details have it: opened from them, it stays where it is.
+                let (size, tall) = crate::over::Part::Title.set();
+                let marks = if let Draft::Reminder(d) = &e.draft { crate::card::marks(d.priority) } else { "" };
+                h_flex().items_start().flex_1().min_w_0().py(px(2.)).text_size(px(size)).line_height(px(tall)).font_weight(FontWeight::SEMIBOLD).when(!marks.is_empty(), |d| d.child(div().flex_shrink_0().child(words(format!("{marks} "))))).child(crate::over::over_area(&e.title, size, tall, theme))
+            })
             .child(chip);
         // A press that drops something, quiet until lit.
         let pressed = |id: &'static str, off: bool| -> Stateful<Div> {
@@ -2013,17 +2029,18 @@ impl Detail {
         let (am, pm) = crate::sys::day_halves();
         let hour = |clock: &Clock, field: Field, time: Option<u16>, off: bool, cx: &mut Context<Self>| -> AnyElement {
             let id = if field == Field::To { "to-time" } else { "from-time" };
-            // The hour as wide as its digits, so a time of one stands in the
-            // middle as one of two does. The minute is centered: a field
-            // keeps room for its caret past words set left (ten points) and
-            // scrolled them under the colon as it took the keyboard.
-            let one = clock.hour.read(cx).value().len() == 1;
-            let digits = |input: &Entity<InputState>, minute: bool, w: f32, cx: &mut Context<Self>| {
+            // Each as wide as its digits, whatever they are, so the time
+            // stands in the tile's middle: the words set the room, unseen,
+            // and the field is over them, past their end by the caret's.
+            let digits = |input: &Entity<InputState>, minute: bool, cx: &mut Context<Self>| {
+                let said = Some(input.read(cx).value().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| "--".into());
                 div()
                     .key_context(CLOCK)
+                    .relative()
                     .on_action(cx.listener(move |this, _: &ClockUp, window, cx| this.step_time(field, minute, true, window, cx)))
                     .on_action(cx.listener(move |this, _: &ClockDown, window, cx| this.step_time(field, minute, false, window, cx)))
-                    .child(Input::new(input).appearance(false).bordered(false).px_0().w(px(w)).h(px(26.)).text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::BOLD).text_align(if minute { TextAlign::Center } else { TextAlign::Right }).disabled(off))
+                    .child(div().opacity(0.).child(said))
+                    .child(div().absolute().top_0().left_0().right(px(-2.)).child(Input::new(input).in_place().disabled(off)))
             };
             let half_key = format!("detail-{id}-half");
             let half = time.map(|m| if m >= 720 { pm.clone() } else { am.clone() });
@@ -2034,15 +2051,15 @@ impl Detail {
                 .h(px(50.))
                 .items_center()
                 .justify_center()
+                // The same room over its digits as under the words.
+                .pb(px(4.))
                 .rounded(px(9.))
                 .bg(tile_bg)
                 .border_1()
                 .border_color(theme.foreground.opacity(0.09))
                 .child(anchor(&anchors, id))
                 .when(off, |d| d.opacity(0.4))
-                // Back by the room its fields keep at their left, so the
-                // digits stand over the middle of the word under them.
-                .child(h_flex().relative().left(px(-2.5)).items_center().child(digits(&clock.hour, false, if one { 16. } else { 29. }, cx)).child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).pb(px(2.)).mr(px(-2.)).child(":")).child(digits(&clock.minute, true, 29., cx)))
+                .child(h_flex().h(px(28.)).items_center().text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(digits(&clock.hour, false, cx)).child(div().pb(px(2.)).child(":")).child(digits(&clock.minute, true, cx)))
                 .child(
                     div()
                         .id(SharedString::from(format!("{id}-half")))

@@ -144,6 +144,9 @@ pub struct Toki {
     /// The field the next editor opened from the details takes the
     /// keyboard in (`place`, `notes`), or its name.
     pub(crate) edit_focus: Option<&'static str>,
+    /// The top the next editor opens with, the details' it takes the place
+    /// of.
+    pub(crate) edit_top: Option<f32>,
     /// The main window (`shell.rs`).
     pub(crate) main: crate::shell::Main,
     /// The place in the main window the details or the editor about to
@@ -404,6 +407,7 @@ impl Toki {
             menu_on: None,
             detail_editing: false,
             edit_focus: None,
+            edit_top: None,
             main: crate::shell::Main::new(today, cx),
             main_anchor: None,
             menu_place: None,
@@ -1391,7 +1395,7 @@ impl Toki {
                 "sweep" => self.sweep(value.parse().unwrap_or(120), false, cx),
                 "sweepdetail" => self.sweep(value.parse().unwrap_or(120), true, cx),
                 // Where things stand, a line of it.
-                "say" => eprintln!("toki: tab {} month {:?} day {:?} detail {} pinned {} open {} weeks {} menu {} list {} latin {}", self.tab, self.month, self.chosen, self.detail.is_some(), self.pinned, self.is_open(), self.squares.len() / 7, self.menus.open.is_some(), self.faces.open(), self.cfg.font.latin),
+                "say" => eprintln!("toki: tab {} month {:?} day {:?} detail {} at {:?} pinned {} open {} weeks {} menu {} list {} latin {}", self.tab, self.month, self.chosen, self.detail.is_some(), self.detail.as_ref().and_then(|d| d.top(cx)), self.pinned, self.is_open(), self.squares.len() / 7, self.menus.open.is_some(), self.faces.open(), self.cfg.font.latin),
                 "reopen" => self.open(cx),
                 "shutdetail" => self.close_detail(cx),
                 "tab" => self.show_tab(if value == "reminders" { "reminders" } else { "calendar" }, cx),
@@ -1573,7 +1577,7 @@ impl Toki {
                         let me = cx.entity().downgrade();
                         cx.defer(move |cx| {
                             let _ = w.update(cx, |_, window, cx| input.update(cx, |s, cx| s.set_value(text, window, cx)));
-                            let _ = me.update(cx, |m, cx| m.end_rename(true, cx));
+                            let _ = me.update(cx, |m, cx| m.end_rename(true, true, cx));
                         });
                     }
                 }
@@ -1605,7 +1609,7 @@ impl Toki {
                 }
                 // The editor's fields as a person fills them: `type=Lunch`
                 // names it, `save` writes it.
-                "type" | "save" | "cancel" | "kind" | "draft" | "allday" | "place" | "link" | "starts" | "ends" | "repeat" | "custom" | "alert" | "alertmore" | "alert1" | "alert2" | "evzone" | "zonelist" | "floating" | "days" | "focus" | "address" | "person" | "color" | "view-only" | "public" | "away" => {
+                "type" | "save" | "cancel" | "kind" | "draft" | "allday" | "place" | "link" | "starts" | "ends" | "repeat" | "custom" | "alert" | "alertmore" | "alert1" | "alert2" | "evzone" | "zonelist" | "floating" | "days" | "focus" | "address" | "person" | "color" | "view-only" | "public" | "away" | "over" => {
                     if let Some(d) = &self.detail {
                         d.probe(name, value, cx);
                     }

@@ -212,11 +212,17 @@ impl Toki {
     /// The field asked for, made in the main window.
     pub(crate) fn make_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((events, id)) = self.main.rename_asked.take() else { return };
-        self.end_rename(true, cx);
+        self.end_rename(true, false, cx);
         let Some(title) = self.source_of(events, &id).map(|s| s.title.clone()) else { return };
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
-        cx.subscribe_in(&input, window, |this: &mut Self, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::PressEnter { .. } | InputEvent::Blur => this.end_rename(true, cx),
+        cx.subscribe_in(&input, window, |this: &mut Self, input, ev: &InputEvent, window, cx| match ev {
+            InputEvent::PressEnter { .. } => this.end_rename(true, true, cx),
+            // What the person went to in the window keeps the keyboard; gone
+            // to another window, the field no longer has it here.
+            InputEvent::Blur => {
+                let back = input.read(cx).focus_handle(cx).is_focused(window);
+                this.end_rename(true, back, cx)
+            }
             _ => {}
         })
         .detach();
@@ -227,8 +233,9 @@ impl Toki {
         cx.notify();
     }
 
-    /// The field put away: with `keep`, what it holds is the name.
-    pub(crate) fn end_rename(&mut self, keep: bool, cx: &mut Context<Self>) {
+    /// The field put away: with `keep`, what it holds is the name; with
+    /// `back`, the window has the keyboard again.
+    pub(crate) fn end_rename(&mut self, keep: bool, back: bool, cx: &mut Context<Self>) {
         let Some(r) = self.main.renaming.take() else { return };
         let title = r.input.read(cx).value().trim().to_string();
         let was = self.source_of(r.events, &r.id).map(|s| s.title.clone());
@@ -239,7 +246,7 @@ impl Toki {
             self.run_source(SourceJob::Change { id: r.id, change: SourceChange { title: Some(title), ..Default::default() } }, cx);
         }
         let focus = self.main.focus.clone();
-        if let Some(handle) = self.main.window {
+        if let Some(handle) = self.main.window.filter(|_| back) {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
             });
@@ -277,7 +284,7 @@ impl Toki {
     /// the keyboard in `focus`.
     pub(crate) fn open_info(&mut self, events: bool, id: &str, ask: Option<crate::info::Ask>, focus: crate::info::InfoFocus, cx: &mut Context<Self>) {
         let Some(source) = self.source_of(events, id).cloned() else { return };
-        self.end_rename(true, cx);
+        self.end_rename(true, true, cx);
         let seed = crate::info::InfoSeed { events, kind: crate::info::InfoKind::Info, source, ask, focus, accounts: Vec::new() };
         self.open_info_at(format!("main:side-{id}"), seed, cx);
     }

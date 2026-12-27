@@ -17,6 +17,7 @@ crates/toki-app/        the window
   src/days.rs                the small month the editor's day, a repeat's end and Go to a date are chosen on
   src/carry.rs               an event carried to another day or time, and pulled longer
   src/share.rs               calendar files in and out, copy, paste, duplicate, an invitation's answer
+  src/over.rs                a thing's name, place and notes written over where the details have them
   src/print.rs               the page on paper, as marks on a sheet
   src/browser.rs             the file browser's host: small pictures, calendar files, where it was left
   src/stand.rs               the made-up days written in, in the system's place

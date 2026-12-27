@@ -1448,11 +1448,19 @@ enum Owned {
 /// its priority.
 pub(crate) fn marked_title(r: &Reminder) -> String {
     let title = named(r.title.clone());
-    match r.priority {
-        1..=4 => format!("!!! {title}"),
-        5 => format!("!! {title}"),
-        6..=9 => format!("! {title}"),
-        _ => title,
+    match marks(r.priority) {
+        "" => title,
+        marks => format!("{marks} {title}"),
+    }
+}
+
+/// What a reminder's priority says before its name; nothing, without one.
+pub(crate) fn marks(priority: u8) -> &'static str {
+    match priority {
+        1..=4 => "!!!",
+        5 => "!!",
+        6..=9 => "!",
+        _ => "",
     }
 }
 
