@@ -60,6 +60,14 @@ impl Opened {
         self.view.read(cx).sources_window.map(Into::into)
     }
 
+    /// For a script: scrolled that far down.
+    pub fn scroll_to(&self, y: f32, cx: &mut App) {
+        self.view.update(cx, |d, cx| {
+            d.scroll.set_offset(point(px(0.), px(-y)));
+            cx.notify();
+        });
+    }
+
     /// For a script: the editor's fields filled and its buttons pressed as
     /// a person does (`docs/probing.md`).
     pub fn probe(&self, name: &str, value: &str, cx: &mut App) {
@@ -807,7 +815,7 @@ impl Render for Detail {
         if self.editor.as_ref().is_some_and(|e| e.menus.open.is_some()) || self.editor_has_days() || self.editor_has_custom() || self.editor.as_ref().is_some_and(|e| e.repeating.is_some()) {
             gpui_component::tooltip::hide_tooltips(window, cx);
         }
-        let content = if self.arrival.is_some() { self.arrival_content(&sources.calendars, &theme, cx) } else if self.info.is_some() { self.info_content(&theme, cx) } else if self.editor.is_some() { self.editor_content(&sources, &theme, cx) } else { { let body = self.content(&sources, &theme, cx); body.child(self.foot(&sources, &theme, cx)) } };
+        let content = if self.arrival.is_some() { self.arrival_content(&sources.calendars, &theme, cx) } else if self.info.is_some() { self.info_content(&theme, cx) } else if self.editor.is_some() { self.editor_content(&sources, &theme, cx) } else { { let body = self.content(&sources, &theme, cx); body.children(self.foot(&sources, &theme, cx)) } };
         // The editor's Cancel and Save stand under what scrolls, always in
         // view.
         let foot = (self.info.is_none() && self.arrival.is_none() && self.editor.is_some()).then(|| self.editor_foot(&theme, cx));
@@ -896,6 +904,8 @@ impl Render for Detail {
                     .top(px(SHADE))
                     .w(px(WIDE))
                     .h(px(h))
+                    // The shape under it is drawn by the system: what is in it hears of its corners here.
+                    .rounded(px(RADIUS))
                     .overflow_hidden()
                     .child(
                         v_flex()
@@ -906,9 +916,10 @@ impl Render for Detail {
                                     .flex_1()
                                     .min_h_0()
                                     .child(div().id("detail-body").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(content.relative().flex_shrink_0().child(measured.absolute().inset_0())))
-                                    .when(over, |d| d.children(cut_edges(&self.scroll, glass, px(RADIUS - 1.), &theme)).vertical_scrollbar(&self.scroll)),
+                                    .when(over, |d| d.children(cut_edges(&self.scroll, glass, (px(RADIUS - 1.), px(if foot.is_some() { 0. } else { RADIUS - 1. })), &theme)).vertical_scrollbar(&self.scroll)),
                             )
-                            .children(foot),
+                            // What scrolls goes under a hairline, as the card's list does.
+                            .children(foot.map(|f| f.when(over, |f| f.border_t_1().border_color(crate::card::line(&theme))))),
                     ),
             )
             .children(overlays)
@@ -1144,17 +1155,17 @@ impl Detail {
 
     /// The buttons under the details: to change it and to put it away, or
     /// for a repeating event being put away, which of its times.
-    fn foot(&self, toki: &Sources, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn foot(&self, toki: &Sources, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         // One Toki may not change (a meeting with people, whom a change
-        // would be sent to, or a followed calendar's) has nothing to press.
+        // would be sent to, or a followed calendar's) has nothing to press, and no room is kept under it for that.
         if !self.mine(toki) {
-            return div().into_any_element();
+            return None;
         }
         if self.asking == Some(Asking::Carry) {
-            return self.carried_foot(theme, cx);
+            return Some(self.carried_foot(theme, cx));
         }
         if self.asking == Some(Asking::Words) {
-            return self.over_foot(theme, cx);
+            return Some(self.over_foot(theme, cx));
         }
         if self.asking.is_some() {
             let reminder = matches!(self.thing, Some(Thing::Reminder(_)));
@@ -1163,7 +1174,7 @@ impl Detail {
             // for first, as the system's Calendar and Reminders ask.
             let button = |id: &'static str, icon: &'static str, label: &'static str, kind: Press| choice_pill(id, icon, label, kind, false, theme).w_full().h(px(30.)).justify_center().text_size(px(12.5));
             // Both put something away: in red.
-            return v_flex()
+            let asked = v_flex()
                 .mt(px(12.))
                 .gap(px(8.))
                 .child(div().h(px(1.)).bg(line(theme)))
@@ -1182,9 +1193,10 @@ impl Detail {
                     cx.notify();
                 })))
                 .into_any_element();
+            return Some(asked);
         }
         // In the card's own room: ending where the plates over it end.
-        h_flex()
+        let foot = h_flex()
             .pt(px(4.))
             .gap(px(6.))
             .justify_end()
@@ -1196,7 +1208,8 @@ impl Detail {
                 swallow_click(window, cx);
                 this.begin_edit(cx);
             })))
-            .into_any_element()
+            .into_any_element();
+        Some(foot)
     }
 
     /// Something of the calendar's done to the thing shown, once this window

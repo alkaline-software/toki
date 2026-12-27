@@ -18,6 +18,9 @@
 - ⌘Z after deleting one time of a repeating event brings back that time alone.
 - Busy time counts each event at its real length.
 - Long lists of events and reminders draw faster.
+- One scroll turns one month, week or day, however far it goes.
+- A long day's list goes under a line above the buttons.
+- Scroll bars keep clear of round corners and of names, and what fades in or out stays where it is.
 
 ## v2.0.0
 

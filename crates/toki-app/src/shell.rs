@@ -288,12 +288,10 @@ pub(crate) struct Main {
     pub waiting: Option<crate::carry::Waiting>,
     /// How tall the window's inside was at its last frame.
     pub view_h: Cell<f32>,
-    /// Where the calendar's page is, which the wheel turns, a page a notch
-    /// or a gesture; and the gesture so far.
+    /// Where the calendar's page is, which the wheel turns, a page a
+    /// stroke.
     pub page_at: Rc<Cell<Bounds<Pixels>>>,
-    pub wheel_at: Option<Instant>,
-    pub wheel: f32,
-    pub wheel_steps: u32,
+    pub turns: crate::scroll::Turns,
     /// The weather beside the calendar (`weather.rs`), and its hours'
     /// scroller.
     pub weather: crate::weather::Weather,
@@ -377,9 +375,7 @@ impl Main {
             waiting: None,
             view_h: Cell::new(800.),
             page_at: Rc::default(),
-            wheel_at: None,
-            wheel: 0.,
-            wheel_steps: 0,
+            turns: Default::default(),
             weather: Default::default(),
             weather_scroll: ScrollHandle::new(),
             weather_open: ui.weather_open.unwrap_or(false),
@@ -654,33 +650,10 @@ impl Toki {
     }
 
     /// The wheel over the calendar's page: down or to the right goes on a
-    /// page, as the button after Today does. A finger's gesture turns one
-    /// page once it has gone far enough and another only far after; a
-    /// mouse's wheel a page a notch.
+    /// page, as the button after Today does, one a stroke.
     pub(crate) fn main_wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
-        use crate::card::{FIRST_STEP, NEXT_STEP, NOTCH};
-        let pause = self.main.wheel_at.map_or(Duration::MAX, |at| at.elapsed());
-        self.main.wheel_at = Some(Instant::now());
-        let along = |p: Point<f32>| if p.x.abs() > p.y.abs() { p.x } else { p.y };
-        match e.delta {
-            ScrollDelta::Lines(lines) => {
-                let by = along(lines);
-                if by != 0. && pause > NOTCH {
-                    self.main_step(if by < 0. { 1 } else { -1 }, cx);
-                }
-            }
-            ScrollDelta::Pixels(p) => {
-                if e.touch_phase == TouchPhase::Started || pause > Duration::from_millis(150) {
-                    (self.main.wheel, self.main.wheel_steps) = (0., 0);
-                }
-                self.main.wheel += along(p.map(f32::from));
-                if self.main.wheel.abs() >= if self.main.wheel_steps == 0 { FIRST_STEP } else { NEXT_STEP } {
-                    let on = self.main.wheel < 0.;
-                    self.main.wheel = 0.;
-                    self.main.wheel_steps += 1;
-                    self.main_step(if on { 1 } else { -1 }, cx);
-                }
-            }
+        if let Some(by) = self.main.turns.hear(e, true) {
+            self.main_step(by, cx);
         }
     }
 
@@ -900,7 +873,7 @@ impl Toki {
                 let at = self.main.page_at.clone();
                 canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0()
             }).child(page_in(format!("main-{}", self.main.view), v_flex().size_full().child(page)))).children(panel))
-            .child(round_corners(CARD_R, frame, None))
+            .child(round_corners(CARD_R, frame))
             // What could not be done, over the page's foot for its time.
             .children(self.render_notice_in("main-notice", 420., &theme, cx).map(|d| div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().child(d)));
         let pick = Rc::new(|this: &mut Self, _: &'static str, id: SharedString, _: &mut Window, cx: &mut Context<Self>| this.card_pick(&id, cx));
@@ -1225,7 +1198,7 @@ impl Toki {
                     .id("main-rail-fly")
                     .occlude()
                     .absolute()
-                    .left(RAIL_W + px(4. - 6. * (1. - k)))
+                    .left(RAIL_W + px(4.))
                     .top(RAIL_TOP)
                     .bottom(FRAME + px(8.))
                     .w(width)

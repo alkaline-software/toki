@@ -88,21 +88,16 @@ const DAY_HEAD: f32 = 38.;
 const NONE_H: f32 = 36.;
 const LIST_FOOT: f32 = 12.;
 const BUTTON: f32 = 28.;
-/// The foot under both tabs, its two buttons for something new.
+/// The foot under both tabs: a hairline the list goes under, and its two
+/// buttons for something new with the card's room on every side.
 const NEW_H: f32 = 34.;
-const FOOT_H: f32 = NEW_H + PAD;
+const FOOT_H: f32 = 1. + PAD + NEW_H + PAD;
 /// The column a row's time or day stands in: this wide, and wider for a
 /// list with longer ones in it, up to a point (`Toki::when_width`).
 const WHEN_W: f32 = 70.;
 const WHEN_MOST: f32 = 128.;
 const WHEN_PX: f32 = 11.;
 const TICK: f32 = 16.;
-/// The wheel's way to the first month of a gesture, and to each after it:
-/// a flick goes a month, and a long one goes on.
-pub(crate) const FIRST_STEP: f32 = 36.;
-pub(crate) const NEXT_STEP: f32 = 240.;
-/// Two notches of a mouse's wheel closer than this are one.
-pub(crate) const NOTCH: Duration = Duration::from_millis(90);
 
 /// The window's root: the app's `Toki`, drawn as the calendar.
 pub struct Card(WeakEntity<Toki>);
@@ -408,31 +403,10 @@ impl Toki {
     }
 
     /// The wheel over the month: down or to the right goes on a month, as
-    /// a page would. A finger's gesture goes by how far it went, a mouse's
-    /// wheel by its notches.
+    /// a page would, one a stroke.
     fn turn_wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
-        let pause = self.wheel_at.map_or(Duration::MAX, |at| at.elapsed());
-        self.wheel_at = Some(Instant::now());
-        let along = |p: Point<f32>| if p.x.abs() > p.y.abs() { p.x } else { p.y };
-        match e.delta {
-            ScrollDelta::Lines(lines) => {
-                let by = along(lines);
-                if by != 0. && pause > NOTCH {
-                    self.step_month(if by < 0. { 1 } else { -1 }, cx);
-                }
-            }
-            ScrollDelta::Pixels(p) => {
-                if e.touch_phase == TouchPhase::Started || pause > Duration::from_millis(150) {
-                    (self.wheel, self.wheel_steps) = (0., 0);
-                }
-                self.wheel += along(p.map(f32::from));
-                if self.wheel.abs() >= if self.wheel_steps == 0 { FIRST_STEP } else { NEXT_STEP } {
-                    let on = self.wheel < 0.;
-                    self.wheel = 0.;
-                    self.wheel_steps += 1;
-                    self.step_month(if on { 1 } else { -1 }, cx);
-                }
-            }
+        if let Some(by) = self.turns.hear(e, true) {
+            self.step_month(by, cx);
         }
     }
 }
@@ -1077,11 +1051,11 @@ impl Toki {
                     .into_any_element()
             })
             .collect();
-        (!buttons.is_empty()).then(|| h_flex().flex_shrink_0().h(px(FOOT_H)).px(px(PAD)).pb(px(PAD)).gap(px(8.)).children(buttons).into_any_element())
+        (!buttons.is_empty()).then(|| h_flex().flex_shrink_0().h(px(FOOT_H)).p(px(PAD)).border_t_1().border_color(line(theme)).gap(px(8.)).children(buttons).into_any_element())
     }
 
     /// A list in its room, what is cut fading at its edges, its foot round
-    /// as the card's is.
+    /// as the card's is where no buttons are under it.
     fn scroller(&self, list: AnyElement, handle: &ScrollHandle, theme: &Theme) -> Div {
         div()
             .relative()
@@ -1091,7 +1065,8 @@ impl Toki {
             // On its way to its height the card is shorter than its list for
             // a moment, and nothing is cut then.
             .when(self.over, |d| {
-                d.children(cut_edges(handle, self.glass(), px(0.), theme)).vertical_scrollbar(handle)
+                let foot = if self.foot_h() > 0. { 0. } else { RADIUS - 1. };
+                d.children(cut_edges(handle, self.glass(), (px(0.), px(foot)), theme)).vertical_scrollbar(handle)
             })
     }
 
@@ -1485,12 +1460,12 @@ pub(crate) fn line(theme: &Theme) -> Hsla {
 /// it fades into it; where something shows through there is no one color to
 /// fade into, and a hairline at the top says the list goes under what is
 /// over it.
-pub(crate) fn cut_edges(handle: &ScrollHandle, glass: f32, top: Pixels, theme: &Theme) -> Vec<AnyElement> {
+pub(crate) fn cut_edges(handle: &ScrollHandle, glass: f32, (top, foot): (Pixels, Pixels), theme: &Theme) -> Vec<AnyElement> {
     if glass > 0. {
         let gone = handle.offset().y < px(-1.);
         return gone.then(|| div().absolute().top_0().left_0().right_0().h(px(1.)).bg(line(theme)).into_any_element()).into_iter().filter(|_| top == px(0.)).collect();
     }
-    [edge_fade(handle, theme.background, true, top), edge_fade(handle, theme.background, false, px(RADIUS - 1.))].into_iter().flatten().collect()
+    [edge_fade(handle, theme.background, true, top), edge_fade(handle, theme.background, false, foot)].into_iter().flatten().collect()
 }
 
 /// How much of its ground a window keeps with this much showing through:

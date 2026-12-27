@@ -157,10 +157,8 @@ pub struct Toki {
     pub(crate) notice: Option<(SharedString, Cell<Said>)>,
     /// The notice says what was done, not what went wrong.
     pub(crate) notice_quiet: bool,
-    /// How far the wheel has gone toward the next month.
-    pub(crate) wheel: f32,
-    pub(crate) wheel_at: Option<Instant>,
-    pub(crate) wheel_steps: u32,
+    /// The wheel, by which the months are turned.
+    pub(crate) turns: crate::scroll::Turns,
 
     // -- the calendar's window
     pub(crate) window: Option<WindowHandle<Root>>,
@@ -413,9 +411,7 @@ impl Toki {
             menu_place: None,
             notice: None,
             notice_quiet: false,
-            wheel: 0.,
-            wheel_at: None,
-            wheel_steps: 0,
+            turns: Default::default(),
             window: None,
             going: false,
             fade: Fade::default(),
@@ -1325,6 +1321,12 @@ impl Toki {
                 "press" => self.press(value, false, cx),
                 // The same in a row's details, from that card's top left.
                 "pressdetail" => self.press(value, true, cx),
+                // The open details scrolled that far down.
+                "scrolldetail" => {
+                    if let Some(d) = &self.detail {
+                        d.scroll_to(value.parse().unwrap_or(0.), cx);
+                    }
+                }
                 // The same in the list a details' calendar drops, from that
                 // list's top left.
                 "presssources" => {

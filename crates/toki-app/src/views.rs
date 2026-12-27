@@ -681,7 +681,8 @@ impl Toki {
                                     m.what = "main";
                                 }
                             }))
-                            .child(div().w(px(4.)).h_full().flex_shrink_0().bg(ink))
+                            // As round as the block at its left: a strip this thin cannot be so by itself.
+                            .child(div().w(px(4.)).h_full().flex_shrink_0().overflow_hidden().child(div().w(px(24.)).h_full().rounded_l(px(7.)).bg(ink)))
                             .child(
                                 v_flex()
                                     .flex_1()
