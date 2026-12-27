@@ -509,7 +509,6 @@ impl Toki {
         ));
         let dark = theme.mode.is_dark();
         let chosen = crate::look::accent(&self.cfg.app.accent).key;
-        let ground = card_ground(&theme);
         let swatches = h_flex().gap(px(10.)).children(crate::look::offered().map(|a| {
             let key = a.key;
             let name = a.name;
@@ -525,7 +524,7 @@ impl Toki {
                 .justify_center()
                 // The chosen one is marked by a ring inside it, so every
                 // disc is one size and the row's ends are its first and last.
-                .when(key == chosen, |d| d.child(div().size(px(14.)).rounded_full().border_2().border_color(ground)))
+                .when(key == chosen, |d| d.child(div().size(px(14.)).rounded_full().border_2().border_color(Rgba::try_from(crate::look::accent_ink(key, dark)).map(Hsla::from).unwrap_or(theme.background))))
                 // Its name where the pointer rests, the row saying none.
                 .managed_tooltip(move |window, cx| tip(t(name), window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
