@@ -2987,15 +2987,6 @@
     "de": "{n} Wochen vorher um {time}",
     "es": "{n} semanas antes a las {time}"
   },
-  "{shown} / {all} shown": {
-    "zh-Hans": "{shown} / {all} 显示",
-    "zh-Hant": "{shown} / {all} 顯示",
-    "ja": "{shown} / {all} 表示",
-    "ko": "{shown} / {all} 표시",
-    "fr": "{shown} / {all} affichés",
-    "de": "{shown} / {all} sichtbar",
-    "es": "{shown} / {all} visibles"
-  },
   "{studio} presents": {
     "zh-Hans": "{studio} 出品",
     "zh-Hant": "{studio} 出品",

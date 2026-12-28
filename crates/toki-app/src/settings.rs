@@ -209,6 +209,17 @@ impl Toki {
         let aside = match section {
             "general" => Some(self.language_pill(cx)),
             "fonts" => self.fetch_all_pill(cx),
+            // The accounts are the system's: Toki cannot add one or take one
+            // away, so the way to where they are. The lists of reminders are in
+            // the same accounts.
+            "calendar" => (self.events_access == Access::Given || self.reminders_access == Access::Given).then(|| {
+                small_pill("accounts", "icons/external-link.svg", t("Add or Manage Accounts…"), Press::Quiet, false, &theme)
+                    .h(CONTROL_H)
+                    // A press on it is not a drag of the window's top.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, _| crate::sys::open("x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension"))
+                    .into_any_element()
+            }),
             _ => None,
         };
         let pick = Rc::new(|this: &mut Self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>| this.settings_pick(what, id, window, cx));
@@ -599,30 +610,26 @@ impl Toki {
                 } else {
                     "icons/at.svg"
                 };
-                // The account at the left, its sign and name over how many
-                // of its own are shown; its calendars at the right as pills,
-                // as many to a line as fit.
-                let side = v_flex()
+                // The account at the left on one line, its sign, its name and
+                // how many of its own are shown; its calendars at the right as
+                // pills, as many to a line as fit.
+                let side = h_flex()
                     .w(px(ACCOUNT_W))
                     .flex_shrink_0()
-                    .child(h_flex().gap(px(6.)).items_center().text_color(theme.muted_foreground).child(Icon::default().path(sign).with_size(px(14.))).child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(account.clone())))
-                    .child(div().text_size(px(11.5)).text_color(theme.muted_foreground).child(tf("{shown} / {all} shown", &[("shown", &shown.to_string()), ("all", &list.len().to_string())])));
+                    .gap(px(6.))
+                    .items_center()
+                    .text_color(theme.muted_foreground)
+                    .child(Icon::default().path(sign).with_size(px(14.)).flex_shrink_0())
+                    .child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(account.clone()))
+                    .child(div().flex_shrink_0().text_size(px(11.5)).child(format!("{shown}/{}", list.len())));
                 let pills: Vec<AnyElement> = list.iter().map(|s| self.source_tick(kind, s, cx)).collect();
                 settings_panel::row()
                     .child(side)
                     .child(h_flex().flex_1().min_w_0().flex_wrap().gap(px(8.)).children(pills))
                     .into_any_element()
             });
-            // The accounts are the system's: Toki cannot add one or take
-            // one away, so the way to where they are, over the calendars.
-            // The lists are in the same accounts.
-            let accounts_pill = (kind == Kind::Events).then(|| {
-                small_pill("accounts", "icons/external-link.svg", t("Add or Manage Accounts…"), Press::Quiet, false, &theme)
-                    .on_click(|_, _, _| crate::sys::open("x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension"))
-                    .into_any_element()
-            });
             // The calendars' would only say the page's name again.
-            group((kind == Kind::Reminders).then(|| t(name).into()), accounts_pill, rows.collect(), &theme)
+            group((kind == Kind::Reminders).then(|| t(name).into()), None, rows.collect(), &theme)
         };
         let shown = vec![
             kind(Kind::Events, phrase("Calendars"), self.events_access, calendars),
