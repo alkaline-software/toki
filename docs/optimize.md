@@ -25,6 +25,14 @@ About keeping Toki fast and light: the three aims of a pass, how one is done, an
 
 Newest first.
 
+### v2.0.1, December 29, 2026: the calendars on one page
+
+From the entry below to the commit that adds this one: the calendars' settings on one page, one highlight at a time, and the engine. With those settings open and untouched, the build of `2eb57c8` beside this one: 0.00 and 0.01 s of the processor in ten seconds, 91 MB both. A day of the month asks how lit each of its events in sight is, a lookup in memory; it was read and not timed.
+
+The engine: words cut short are looked at once more as they are shaped. Timed for every app at once with the Mac's own fonts and no window (forty names a page, Chinese, Latin and mixed, on one line and on two), a page of new ones, a roll and a width pulled are what they were, but for Chinese on two lines in a face of its own, 0.61 to 0.82 ms a page of twenty; two thirds of those are looked at again as they first come, and a fifth or fewer of the rest. The check for lit plates is a debug build's alone. A large SVG is drawn in pages that go back to the system, and a picture drawn larger than it is has its own color to its edge (`vendor/gpui/UPSTREAM.md`, 35 to 38).
+
+Left for later: nothing.
+
 ### v2.0.1, December 28, 2026: round clips and the settings
 
 From the entry below to the commit that adds this one: Today at the lower right, the card's foot as two buttons, and the settings. With the settings open and untouched: 0.01 s of the processor in ten seconds, 79 MB, as at an earlier pass. A box cuts what it holds to its curves in the engine now (`vendor/gpui`, `scene_mask.rs`), which asks of everything drawn whether it reaches a round corner. Timed in Sekai, three builds turn about (`sekai/docs/optimize.md`): no frame is longer for it.
