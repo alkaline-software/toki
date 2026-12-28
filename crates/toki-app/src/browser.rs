@@ -2,7 +2,7 @@
 //! studio's own (`crates/file-browser`, one source for every product), with
 //! what is Toki's of it: the language, where its state is kept, the folders
 //! used last, and pictures drawn small while the person's is chosen. The
-//! person may have the system's in its place (Settings, Files).
+//! person may have the system's in its place (Settings, General).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

@@ -1,5 +1,5 @@
 //! The faces fetched when the person asks for one. The app carries none of
-//! the faces Settings, Font offers: each is a pack, a zip of its files and
+//! the faces Settings, Fonts offers: each is a pack, a zip of its files and
 //! its license, fetched at its tile's press and kept in
 //! `<home>/fonts/<key>/` from then on. The packs are the studio's, on a
 //! release of its standards' repository (`packs.rs`), the same for every

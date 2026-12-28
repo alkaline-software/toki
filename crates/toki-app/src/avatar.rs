@@ -108,7 +108,7 @@ impl Toki {
                     }
                     Err(why) => {
                         this.avatar_said = Some(why);
-                        this.avatar_said_at.set(crate::settings::Said::New);
+                        this.avatar_said_at.set(settings_panel::Said::New);
                     }
                 }
                 cx.notify();

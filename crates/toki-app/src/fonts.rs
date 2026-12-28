@@ -474,7 +474,7 @@ pub fn wordmark_family(cx: &App) -> SharedString {
 // -- the system's faces ------------------------------------------------------
 
 /// The system's font families for the Custom tiles' list (Settings,
-/// Font): all, and those with Chinese, Japanese or Korean, each sorted, and what a CJK family is called in its own writing.
+/// Fonts): all, and those with Chinese, Japanese or Korean, each sorted, and what a CJK family is called in its own writing.
 #[derive(Default)]
 pub struct Families {
     pub all: Vec<String>,

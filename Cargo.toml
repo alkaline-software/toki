@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/toki-core", "crates/toki-app", "crates/icons", "crates/file-browser"]
+members = ["crates/toki-core", "crates/toki-app", "crates/icons", "crates/file-browser", "crates/settings-panel"]
 # The vendored crates are workspaces of their own; see each UPSTREAM.md.
 exclude = ["vendor"]
 

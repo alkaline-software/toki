@@ -1,4 +1,4 @@
-//! Settings, Font: what the calendar and a row's details are set in. The
+//! Settings, Fonts: what the calendar and a row's details are set in. The
 //! faces for every script but Chinese, Japanese and Korean, the serifs over
 //! the sans serifs, with the machine's own past a line (the system's, and
 //! under it one of the person's choice); the faces for those three; and
@@ -20,11 +20,11 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
+use settings_panel::{group, line, CONTROL_W};
 use toki_core::config::Config;
 
 use crate::fonts::{cjk_native, ready, Families, Slot, AUTO, CJK, CUSTOM, SANS, SERIFS, SYSTEM};
 use crate::i18n::{t, tf};
-use crate::settings::{group, line};
 use crate::toki::Toki;
 use crate::widgets::{chosen, choice_pill, hover_layer, lit, mix, swallow_click, tip, Press};
 
@@ -34,8 +34,6 @@ const TILE_PAD: f32 = 12.;
 /// A tile's sample: two letters, or a face's name in its own writing.
 const LATIN_PX: f32 = 20.;
 const CJK_PX: f32 = 16.;
-/// What sets the digits, its two choices wide enough in every language.
-const MARKS_W: f32 = 336.;
 /// A row of the list of the machine's faces.
 const FONT_ROW_H: f32 = 30.;
 
@@ -153,9 +151,9 @@ impl Toki {
         let machine = one(v_flex()).gap(px(TILE_GAP)).child(kind(t("On this Mac"))).child(row().child(system)).child(kind(t("Custom")).mt(px(2.))).child(row().child(own));
         let latin = row().p(px(TILE_PAD)).items_stretch().child(faces).child(div().w(px(1.)).flex_shrink_0().bg(theme.border)).child(machine).into_any_element();
         let cjk = row().p(px(TILE_PAD)).child(four(row()).child(auto).children(cjk)).child(div().w(px(1.)).flex_shrink_0()).child(one(row()).child(own_cjk)).into_any_element();
-        let marks = div().w(px(MARKS_W)).child(self.motion.segmented(
+        let marks = div().w(CONTROL_W).child(self.motion.segmented(
             "marks",
-            vec![("latin", "", t("English font").into()), ("cjk", "", t("CJK font").into())],
+            vec![("latin", "icons/square-letter-a.svg", t("English font").into()), ("cjk", "icons/square-letter-cjk.svg", t("CJK font").into())],
             if f.marks == "cjk" { "cjk" } else { "latin" },
             true,
             Rc::new(|this: &mut Self, key, _, cx| {
@@ -167,7 +165,7 @@ impl Toki {
         vec![
             group(Some(t("English font").into()), None, vec![latin], &theme),
             group(Some(t("CJK font").into()), None, vec![cjk], &theme),
-            group(None, None, vec![line(t("Numbers and symbols").into(), None, marks.into_any_element(), &theme)], &theme),
+            group(None, None, vec![line(t("Numbers and symbols"), None, marks.into_any_element(), &theme)], &theme),
         ]
     }
 

@@ -15,6 +15,8 @@ toki-core = { path = "../toki-core" }
 # save: the standards' shared crates.
 icons = { path = "../icons", default-features = false }
 file-browser = { path = "../file-browser" }
+# What the settings are built from, the same in every product.
+settings-panel = { path = "../settings-panel" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

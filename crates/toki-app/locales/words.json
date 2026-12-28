@@ -206,15 +206,6 @@
     "de": "Erlauben",
     "es": "Permitir"
   },
-  "Allowed": {
-    "zh-Hans": "已允许",
-    "zh-Hant": "已允許",
-    "ja": "許可済み",
-    "ko": "허용됨",
-    "fr": "Autorisé",
-    "de": "Erlaubt",
-    "es": "Permitido"
-  },
   "Answer in Calendar": {
     "zh-Hans": "在“日历”中回复",
     "zh-Hant": "在「行事曆」中回覆",
@@ -331,15 +322,6 @@
     "fr": "Navigateur de fichiers",
     "de": "Dateibrowser",
     "es": "Explorador de archivos"
-  },
-  "Files": {
-    "zh-Hans": "文件",
-    "zh-Hant": "檔案",
-    "ja": "ファイル",
-    "ko": "파일",
-    "fr": "Fichiers",
-    "de": "Dateien",
-    "es": "Archivos"
   },
   "First {day}": {
     "zh-Hans": "第一个{day}",
@@ -458,15 +440,6 @@
     "de": "Am",
     "es": "El día"
   },
-  "Open and save with": {
-    "zh-Hans": "打开和保存时使用",
-    "zh-Hant": "開啟和儲存時使用",
-    "ja": "開く・保存で使用",
-    "ko": "열기와 저장에 사용",
-    "fr": "Ouvrir et enregistrer avec",
-    "de": "Öffnen und sichern mit",
-    "es": "Abrir y guardar con"
-  },
   "Paste": {
     "zh-Hans": "粘贴",
     "zh-Hant": "貼上",
@@ -493,15 +466,6 @@
     "fr": "Orchidée",
     "de": "Orchidee",
     "es": "Orquídea"
-  },
-  "Pinned folders": {
-    "zh-Hans": "固定的文件夹",
-    "zh-Hant": "釘選的檔案夾",
-    "ja": "ピン留めしたフォルダ",
-    "ko": "고정한 폴더",
-    "fr": "Dossiers épinglés",
-    "de": "Angeheftete Ordner",
-    "es": "Carpetas fijadas"
   },
   "Print…": {
     "zh-Hans": "打印…",
@@ -627,7 +591,7 @@
     "ko": "자동",
     "fr": "Auto",
     "de": "Automatisch",
-    "es": "Automático"
+    "es": "Automática"
   },
   "Auto-Hide Window (⌘⇧P)": {
     "zh-Hans": "自动隐藏窗口 (⌘⇧P)",
@@ -704,9 +668,9 @@
   "CJK font": {
     "zh-Hans": "中日韩字体",
     "zh-Hant": "中日韓字體",
-    "ja": "CJK フォント",
-    "ko": "CJK 글꼴",
-    "fr": "Police CJC",
+    "ja": "日中韓フォント",
+    "ko": "한중일 글꼴",
+    "fr": "Police CJK",
     "de": "CJK-Schrift",
     "es": "Fuente CJK"
   },
@@ -770,7 +734,7 @@
     "ja": "確認中…",
     "ko": "확인 중…",
     "fr": "Recherche…",
-    "de": "Wird gesucht …",
+    "de": "Wird gesucht…",
     "es": "Buscando…"
   },
   "Clear": {
@@ -886,7 +850,7 @@
     "zh-Hant": "自訂",
     "ja": "カスタム",
     "ko": "사용자 지정",
-    "fr": "Au choix",
+    "fr": "Personnalisé",
     "de": "Eigene",
     "es": "Personalizado"
   },
@@ -1250,15 +1214,6 @@
     "de": "Nebel",
     "es": "Niebla"
   },
-  "Font": {
-    "zh-Hans": "字体",
-    "zh-Hant": "字體",
-    "ja": "フォント",
-    "ko": "글꼴",
-    "fr": "Police",
-    "de": "Schrift",
-    "es": "Fuente"
-  },
   "Free {time}": {
     "zh-Hans": "空闲 {time}",
     "zh-Hant": "空閒 {time}",
@@ -1541,7 +1496,7 @@
   "Metric": {
     "zh-Hans": "公制",
     "zh-Hant": "公制",
-    "ja": "メートル法",
+    "ja": "メートル",
     "ko": "미터법",
     "fr": "Métrique",
     "de": "Metrisch",
@@ -1862,15 +1817,6 @@
     "de": "Teilweise bewölkt",
     "es": "Parcialmente nublado"
   },
-  "Permissions": {
-    "zh-Hans": "权限",
-    "zh-Hant": "權限",
-    "ja": "アクセス権",
-    "ko": "권한",
-    "fr": "Autorisations",
-    "de": "Berechtigungen",
-    "es": "Permisos"
-  },
   "Persian (Solar Hijri)": {
     "zh-Hans": "波斯历",
     "zh-Hant": "波斯曆",
@@ -2020,7 +1966,7 @@
     "zh-Hant": "移除",
     "ja": "削除",
     "ko": "제거",
-    "fr": "Retirer",
+    "fr": "Supprimer",
     "de": "Entfernen",
     "es": "Quitar"
   },
@@ -2057,7 +2003,7 @@
     "ja": "サンセリフ",
     "ko": "산세리프",
     "fr": "Sans serif",
-    "de": "Sans serif",
+    "de": "Sans Serif",
     "es": "Sans serif"
   },
   "Save": {
@@ -2219,7 +2165,7 @@
     "ja": "メニューバーに表示",
     "ko": "메뉴 막대에 표시",
     "fr": "Afficher dans la barre des menus",
-    "de": "In der Menüleiste zeigen",
+    "de": "In der Menüleiste anzeigen",
     "es": "Mostrar en la barra de menús"
   },
   "Show Only This Calendar": {
@@ -2438,15 +2384,6 @@
     "de": "Die Einstellung konnte nicht gesichert werden: {why}",
     "es": "No se pudo guardar el ajuste: {why}"
   },
-  "The System's": {
-    "zh-Hans": "系统",
-    "zh-Hant": "系統",
-    "ja": "システム",
-    "ko": "시스템",
-    "fr": "Celui du système",
-    "de": "Vom System",
-    "es": "El del sistema"
-  },
   "The update did not go through: {e}": {
     "zh-Hans": "更新失败：{e}",
     "zh-Hant": "更新失敗：{e}",
@@ -2596,9 +2533,9 @@
     "zh-Hant": "英制",
     "ja": "英国",
     "ko": "영국식",
-    "fr": "Royaume-Uni",
+    "fr": "UK",
     "de": "UK",
-    "es": "Reino Unido"
+    "es": "UK"
   },
   "Undo": {
     "zh-Hans": "撤销",
@@ -2608,15 +2545,6 @@
     "fr": "Annuler",
     "de": "Widerrufen",
     "es": "Deshacer"
-  },
-  "Units": {
-    "zh-Hans": "单位",
-    "zh-Hant": "單位",
-    "ja": "単位",
-    "ko": "단위",
-    "fr": "Unités",
-    "de": "Einheiten",
-    "es": "Unidades"
   },
   "Unsubscribe": {
     "zh-Hans": "取消订阅",
@@ -2686,9 +2614,9 @@
     "zh-Hant": "美制",
     "ja": "米国",
     "ko": "미국식",
-    "fr": "États-Unis",
+    "fr": "US",
     "de": "US",
-    "es": "EE. UU."
+    "es": "US"
   },
   "UV index": {
     "zh-Hans": "紫外线",
@@ -2880,12 +2808,12 @@
     "es": "años"
   },
   "You": {
-    "zh-Hans": "你",
-    "zh-Hant": "你",
-    "ja": "あなた",
-    "ko": "나",
+    "zh-Hans": "个人",
+    "zh-Hant": "個人",
+    "ja": "プロフィール",
+    "ko": "프로필",
     "fr": "Vous",
-    "de": "Sie",
+    "de": "Du",
     "es": "Tú"
   },
   "Your name": {
@@ -3175,5 +3103,50 @@
     "fr": "Aucun calendrier n’est modifiable.",
     "de": "Es gibt keinen Kalender, in den geschrieben werden kann.",
     "es": "No hay ningún calendario en el que se pueda escribir."
+  },
+  "Theme": {
+    "zh-Hans": "主题",
+    "zh-Hant": "主題",
+    "ja": "テーマ",
+    "ko": "테마",
+    "fr": "Thème",
+    "de": "Design",
+    "es": "Tema"
+  },
+  "Fonts": {
+    "zh-Hans": "字体",
+    "zh-Hant": "字體",
+    "ja": "フォント",
+    "ko": "글꼴",
+    "fr": "Polices",
+    "de": "Schriften",
+    "es": "Tipos de letra"
+  },
+  "App": {
+    "zh-Hans": "应用",
+    "zh-Hant": "App",
+    "ja": "アプリ",
+    "ko": "앱",
+    "fr": "App",
+    "de": "App",
+    "es": "App"
+  },
+  "Reset Pinned Folders": {
+    "zh-Hans": "重置固定的文件夹",
+    "zh-Hant": "重設釘選的檔案夾",
+    "ja": "ピン留めしたフォルダをリセット",
+    "ko": "고정한 폴더 재설정",
+    "fr": "Réinitialiser les dossiers épinglés",
+    "de": "Angeheftete Ordner zurücksetzen",
+    "es": "Restablecer carpetas fijadas"
+  },
+  "The System's": {
+    "zh-Hans": "系统",
+    "zh-Hant": "系統",
+    "ja": "システム",
+    "ko": "시스템",
+    "fr": "Celui du système",
+    "de": "Vom System",
+    "es": "El del sistema"
   }
 }

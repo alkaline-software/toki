@@ -7,6 +7,7 @@ Cargo.toml                 the workspace and the one version
 crates/toki-core/       everything without a window: paths, config, process, update, what is on each day (agenda.rs, kept by day in by_day.rs), the faces fetched (faces.rs, packs.rs), the person kept once for every app of the studio (you.rs, the standards' copy), the weather fetched from MET Norway and summed by day (weather.rs), the CLI
 crates/icons/           the studio's icons and their motion, the standards' copy (`../standards/docs/components.md`)
 crates/file-browser/    the studio's file browser, the standards' copy
+crates/settings-panel/  what the settings are built from, the standards' copy: the sizes, a group, a row, a list's field, the plan of the sections
 crates/toki-app/        the window
   src/main.rs                key bindings, menus, the menu bar item, a script's copy
   src/toki.rs                the app's one state: the days, what they hold, ticking, updates
@@ -34,14 +35,14 @@ crates/toki-app/        the window
   src/weather.rs             the weather heading the panel: the day's card, the week's lines, its symbols drawn in layers (assets/icons/weather/)
   src/tasks.rs               the main window's reminders
   src/bubble.rs              the outline of both: a card with an arrow; how they fade and grow
-  src/settings.rs            the settings window: rail, group, line, line_noted, passing
+  src/settings.rs            the settings window: its rail and pages, on the crate settings-panel
   src/widgets.rs             the shared drawing: choice_pill, key_text, tip, page_in, edge_fade, Motion
   src/menu.rs                the app's own menu, in and out in motion
   src/scroll.rs              a gesture stays in the scroller it began in
   src/sight.rs               a long list drawn where it shows
   src/look.rs                appearance, accents, code's inks
   src/fonts.rs               the faces carried and fetched, and what the calendar is set in
-  src/faces.rs               Settings, Font
+  src/faces.rs               Settings, Fonts
   src/assets.rs              the icons (the studio's, and Toki's own in assets/icons/) and pictures built in
   src/i18n.rs                the window's words in eight languages
   src/licenses.rs            the notices of what the app is made with (assets/licenses.txt), opened from About

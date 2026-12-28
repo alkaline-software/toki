@@ -615,6 +615,12 @@ pub fn small_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Into
     choice_pill(id, icon, label, kind, off, theme).h(px(24.)).px(px(10.)).gap(px(5.)).text_size(px(12.))
 }
 
+/// `choice_pill` with its icon alone, round: what it does is said where the
+/// pointer rests.
+pub fn round_pill(id: impl Into<ElementId>, icon: &'static str, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
+    choice_pill(id, icon, "", Press::Quiet, off, theme).w(px(28.)).px_0().gap_0().justify_center()
+}
+
 /// The app's name, as a sidebar's wordmark or About's title has it: in
 /// its own face, the regular drawn twice half a pixel apart for a weight
 /// between regular and bold, which Optima does not have.

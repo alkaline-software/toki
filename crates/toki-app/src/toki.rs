@@ -30,7 +30,7 @@ use crate::detail::Opened;
 use crate::i18n::{t, tf};
 use crate::menu::Menus;
 use crate::scroll::Scrollers;
-use crate::settings::Said;
+use settings_panel::Said;
 use crate::sys::store::{access, Kind, Store};
 use crate::widgets::{Motion, FOLD_ANIM};
 
@@ -228,7 +228,7 @@ pub struct Toki {
 }
 
 /// What the Updates row says: the button's words, in its fixed width, and
-/// the note beside the row's name (`settings::line_noted`).
+/// the note beside the row's name (`settings_panel::line_noted`).
 #[derive(Default)]
 pub(crate) struct UpdateRow {
     pub checking: bool,
@@ -246,7 +246,7 @@ pub(crate) struct UpdateRow {
     /// ended, until the next.
     pub outcome: Option<Outcome>,
     /// Where the note beside "Updates" is in its time
-    /// (`settings::passing`); `New` again at each new answer.
+    /// (`settings_panel::passing`); `New` again at each new answer.
     pub said: Cell<Said>,
 }
 
@@ -1443,9 +1443,10 @@ impl Toki {
                 // the nth thing of the day chosen, beside its place).
                 // The main window this wide, in points: `width=900`.
                 "width" => {
-                    // `width=<w>` or `width=<w>,<h>`: the window that size.
+                    // `width=<w>` or `width=<w>,<h>`: the window that size, the
+                    // settings' where they are open.
                     let mut n = value.split(',').filter_map(|v| v.trim().parse::<f32>().ok());
-                    if let (Some(h), Some(w)) = (self.main.window, n.next()) {
+                    if let (Some(h), Some(w)) = (self.settings.or(self.main.window.map(Into::into)), n.next()) {
                         let tall = n.next();
                         let _ = h.update(cx, |_, window, _| {
                             let now = window.bounds().size;

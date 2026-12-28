@@ -24,6 +24,7 @@
 //! own. It is opened a moment after it is asked for: gpui draws a window as
 //! it opens it, and a view drawn while it is being updated panics.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Root, Sizable as _, Theme};
 
+use settings_panel::{Said, NOTE_FOR};
 use toki_core::agenda::{groups, on_day, Access, Event, Every, Group, Item, Reminder};
 use toki_core::day::Day;
 use toki_core::config::Config;
@@ -40,7 +42,6 @@ use toki_core::config::Config;
 use crate::bubble::{Bubble, Fade, Side, ARROW_H, ARROW_W, GO, RADIUS, SHADE};
 use crate::fonts::{words, Words};
 use crate::i18n::{t, tf};
-use crate::settings::passing_lifted;
 use crate::sight::Rows;
 use crate::sys::store::Kind;
 use crate::sys::{day_text, time_text, Backing, Laid, Shape};
@@ -483,6 +484,51 @@ const REMINDER_LIST: &str = "reminder-list";
 /// About how tall a row is, and a group's name, before they are drawn.
 const ROW_GUESS: f32 = 48.;
 const GROUP_GUESS: f32 = 29.;
+
+/// How long a notice takes to come and to go.
+const NOTICE_FADE: Duration = Duration::from_millis(400);
+
+/// `settings_panel::passing` for a card that floats, with the card's shadow
+/// laid under it at `radius`: the card is solid before its shadow comes and
+/// the shadow goes first (`widgets::lift`).
+fn passing_lifted(id: &str, note: impl IntoElement, said: &Cell<Said>, theme: Theme, radius: Pixels, cx: &mut Context<Toki>) -> Option<AnyElement> {
+    fn wake(wait: Duration, cx: &mut Context<Toki>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+    let now = Instant::now();
+    let out = match said.get() {
+        Said::New => {
+            said.set(Said::Since(now));
+            wake(NOTE_FOR, cx);
+            false
+        }
+        Said::Since(t) if now.duration_since(t) < NOTE_FOR => false,
+        Said::Since(_) => {
+            said.set(Said::Going(now));
+            wake(NOTICE_FADE, cx);
+            true
+        }
+        Said::Going(t) if now.duration_since(t) < NOTICE_FADE => true,
+        Said::Going(_) => return None,
+    };
+    let key = ElementId::Name(format!("{id}-{}", if out { "out" } else { "in" }).into());
+    // It may shrink, so words cut to the room there is end in an ellipsis.
+    Some(
+        div()
+            .min_w_0()
+            .rounded(radius)
+            .child(note)
+            .with_animation(key, Animation::new(NOTICE_FADE).with_easing(ease_out_quint()), move |d, t| {
+                let (solid, shadow) = crate::widgets::lift(if out { 1. - t } else { t });
+                d.opacity(solid).shadow(crate::widgets::float_shadow_at(&theme, shadow))
+            })
+            .into_any_element(),
+    )
+}
 
 impl Toki {
     /// The card's height from what it holds, as last measured: the window
@@ -1400,7 +1446,7 @@ impl Toki {
             .line_clamp(2)
             .when(!quiet, |d| d.managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)))
             .child(crate::widgets::key_text(&words));
-        let drawn = passing_lifted(id, pill, &said, Some((theme.clone(), px(10.))), cx);
+        let drawn = passing_lifted(id, pill, &said, theme.clone(), px(10.), cx);
         if drawn.is_some() {
             self.notice = Some((words, said));
         }
