@@ -90,8 +90,8 @@ const LIST_FOOT: f32 = 12.;
 const BUTTON: f32 = 28.;
 /// The foot under both tabs: a hairline the list goes under, and its two
 /// buttons for something new with the card's room on every side.
-const NEW_H: f32 = 34.;
-const FOOT_H: f32 = 1. + PAD + NEW_H + PAD;
+const NEW_H: f32 = 42.;
+const FOOT_H: f32 = 1. + NEW_H;
 /// The column a row's time or day stands in: this wide, and wider for a
 /// list with longer ones in it, up to a point (`Toki::when_width`).
 const WHEN_W: f32 = 70.;
@@ -1016,16 +1016,19 @@ impl Toki {
     }
 
     /// The card's foot, the same under both tabs so nothing moves between
-    /// them: a new event and a new reminder side by side, each on a plate
-    /// of the accent, the editor opening on the day chosen with either one
-    /// a switch away from the other.
+    /// them: the foot itself is two buttons, a new event and a new reminder,
+    /// each half of it from edge to edge with the card's corner at its end and
+    /// a hairline between them. The editor opens on the day chosen, with
+    /// either one a switch away from the other.
     fn render_foot(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let both = [(false, "card-new-event", "icons/calendar-plus.svg", t("New Event")), (true, "card-new-reminder", "icons/circle-plus.svg", t("New Reminder"))];
         let ink = seen(theme.link, theme);
+        let both: Vec<_> = both.into_iter().filter(|(reminder, ..)| self.writable(*reminder)).collect();
+        let last = both.len().saturating_sub(1);
         let buttons: Vec<AnyElement> = both
             .into_iter()
-            .filter(|(reminder, ..)| self.writable(*reminder))
-            .map(|(reminder, key, icon, label)| {
+            .enumerate()
+            .map(|(ix, (reminder, key, icon, label))| {
                 let lit = lit(key);
                 let icon = lively(key, icon);
                 h_flex()
@@ -1035,11 +1038,15 @@ impl Toki {
                     .min_w_0()
                     .h(px(NEW_H))
                     .gap(px(7.))
+                    .px(px(10.))
                     .justify_center()
                     .items_center()
-                    .rounded(px(9.))
+                    // The card's corners are its own: a clip is square.
+                    .when(ix == 0, |d| d.rounded_bl(px(RADIUS - 1.)))
+                    .when(ix == last, |d| d.rounded_br(px(RADIUS - 1.)))
+                    .when(ix > 0, |d| d.border_l_1().border_color(line(theme)))
                     .cursor_pointer()
-                    .bg(ink.opacity(0.13 + 0.09 * lit))
+                    .bg(ink.opacity(0.13 * lit))
                     .child(hover_layer(key))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
@@ -1051,7 +1058,7 @@ impl Toki {
                     .into_any_element()
             })
             .collect();
-        (!buttons.is_empty()).then(|| h_flex().flex_shrink_0().h(px(FOOT_H)).p(px(PAD)).border_t_1().border_color(line(theme)).gap(px(8.)).children(buttons).into_any_element())
+        (!buttons.is_empty()).then(|| h_flex().flex_shrink_0().h(px(FOOT_H)).border_t_1().border_color(line(theme)).children(buttons).into_any_element())
     }
 
     /// A list in its room, what is cut fading at its edges, its foot round

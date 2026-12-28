@@ -12,6 +12,7 @@
 8. **Invitations.** A button opens the event in Calendar, where it can be answered.
 9. **New icons,** and a file browser of Toki's own, which Settings can turn back to the system's.
 10. **Write in place.** Change an event's name, place or notes where its details show them.
+11. **Today at two corners.** The arrows and Today stand at the window's lower right as well as at its upper left.
 
 **Fixes**
 
@@ -19,7 +20,7 @@
 - Busy time counts each event at its real length.
 - Long lists of events and reminders draw faster.
 - One scroll turns one month, week or day, however far it goes.
-- A long day's list goes under a line above the buttons.
+- A long day's list goes under a line above New Event and New Reminder, which are the whole of the card's foot.
 - Scroll bars keep clear of round corners and of names, and what fades in or out stays where it is.
 
 ## v2.0.0

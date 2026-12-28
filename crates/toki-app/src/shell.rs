@@ -855,6 +855,7 @@ impl Toki {
         };
         let strip = self.render_card_strip(f32::from(window.viewport_size().width - side_w.max(RAIL_W) - FRAME), window, cx);
         let panel = self.render_panel(window, cx);
+        let foot = (self.is_calendar() && panel.is_none()).then(|| self.steps_foot(self.main.view != "month", cx));
         let card = v_flex()
             .relative()
             .flex_1()
@@ -872,7 +873,7 @@ impl Toki {
             })).child({
                 let at = self.main.page_at.clone();
                 canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0()
-            }).child(page_in(format!("main-{}", self.main.view), v_flex().size_full().child(page)))).children(panel))
+            }).child(page_in(format!("main-{}", self.main.view), v_flex().size_full().child(div().flex_1().min_h_0().child(page)).children(foot)))).children(panel))
             .child(round_corners(CARD_R, frame))
             // What could not be done, over the page's foot for its time.
             .children(self.render_notice_in("main-notice", 420., &theme, cx).map(|d| div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().child(d)));
@@ -2051,49 +2052,6 @@ impl Toki {
                 .child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(12.)).text_color(theme.muted_foreground))
         });
         let head = calendar.then(|| {
-
-            let step = |id: &'static str, icon: &'static str, by: i32, keys: &'static str, cx: &mut Context<Self>| {
-                let key = format!("main-{id}");
-                div()
-                    .id(id)
-                    .relative()
-                    .size(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(theme.foreground.opacity(0.05 + 0.06 * lit(&key)))
-                    .child(hover_layer(key))
-                    .managed_tooltip(move |window, cx| tip(keys, window, cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.main_step(by, cx);
-                    }))
-                    .child(Icon::default().path(icon).with_size(px(16.)).text_color(theme.foreground.opacity(0.7)))
-            };
-            let today_key = "main-today";
-            let today = div()
-                .id(today_key)
-                .relative()
-                .h(px(30.))
-                .px(px(if tight { 14. } else { 18. }))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .cursor_pointer()
-                .bg(theme.primary.blend(theme.primary_foreground.opacity(0.12 * lit(today_key))))
-                .text_color(theme.primary_foreground)
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(hover_layer(today_key))
-                .managed_tooltip(|window, cx| tip("⌘T", window, cx))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    let today = this.today;
-                    this.main_choose(today, cx);
-                }))
-                .child(t("Today"));
             let (t_page, way, moving) = self.turning();
             // The page's name, pressed for another date (`goto.rs`), lit
             // while that is asked.
@@ -2119,8 +2077,7 @@ impl Toki {
                     }))
                     .child(div().relative().min_w_0().truncate().top(px(way * 4. * (1. - t_page))).opacity(t_page).when(moving, |d| d.child(next_frame())).text_size(px(20.)).font_weight(FontWeight::BOLD).whitespace_nowrap().child(words(title)))
             });
-            let nav_places = self.main.places.clone();
-            let nav = h_flex().relative().child(canvas(move |b, _, _| { nav_places.borrow_mut().insert("main:nav".into(), b); }, |_, _, _, _| ()).absolute().inset_0()).flex_shrink_0().gap(px(if tight { 6. } else { 8. })).items_center().child(step("main-before", "icons/chevron-left.svg", -1, "⌘[", cx)).child(today).child(step("main-after", "icons/chevron-right.svg", 1, "⌘]", cx));
+            let nav = self.steps(false, tight, cx);
             (title, nav)
         });
         let (title, nav) = head.unzip();
@@ -2135,6 +2092,76 @@ impl Toki {
             .children(views.map(|v| div().flex_shrink_0().child(v)))
             .children(zone)
             .into_any_element()
+    }
+
+    /// The ways to the pages beside, either side of Today: at the left of the
+    /// card's line, and the same again at its lower right corner (`foot`),
+    /// whichever is nearer the hand.
+    fn steps(&self, foot: bool, tight: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let at = if foot { "main-foot" } else { "main" };
+        let step = |icon: &'static str, by: i32, keys: &'static str, cx: &mut Context<Self>| {
+            let key = format!("{at}-{}", if by < 0 { "before" } else { "after" });
+            div()
+                .id(ElementId::Name(key.clone().into()))
+                .relative()
+                .size(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .bg(theme.foreground.opacity(0.05 + 0.06 * lit(&key)))
+                .child(hover_layer(key))
+                .managed_tooltip(move |window, cx| tip(keys, window, cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    swallow_click(window, cx);
+                    this.main_step(by, cx);
+                }))
+                .child(Icon::default().path(icon).with_size(px(16.)).text_color(theme.foreground.opacity(0.7)))
+        };
+        let key = format!("{at}-today");
+        let today = div()
+            .id(ElementId::Name(key.clone().into()))
+            .relative()
+            .h(px(30.))
+            .px(px(if tight { 14. } else { 18. }))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .cursor_pointer()
+            .bg(theme.primary.blend(theme.primary_foreground.opacity(0.12 * lit(&key))))
+            .text_color(theme.primary_foreground)
+            .text_size(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(hover_layer(key))
+            .managed_tooltip(|window, cx| tip("⌘T", window, cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                let today = this.today;
+                this.main_choose(today, cx);
+            }))
+            .child(t("Today"));
+        let places = self.main.places.clone();
+        h_flex()
+            .relative()
+            .when(!foot, |d| d.child(canvas(move |b, _, _| { places.borrow_mut().insert("main:nav".into(), b); }, |_, _, _, _| ()).absolute().inset_0()))
+            .flex_shrink_0()
+            .gap(px(if tight { 6. } else { 8. }))
+            .items_center()
+            .child(step("icons/chevron-left.svg", -1, "⌘[", cx))
+            .child(today)
+            .child(step("icons/chevron-right.svg", 1, "⌘]", cx))
+            .into_any_element()
+    }
+
+    /// The card's lower right corner: the steps again, as far from its edges
+    /// as those of the line are, in a line of their own under what scrolls.
+    /// The panel has it at its foot, and the calendar while there is no panel;
+    /// `ruled` where what is over it does not end in a line of its own.
+    fn steps_foot(&self, ruled: bool, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        h_flex().h(px(30. + 2. * EDGE)).flex_shrink_0().px(px(EDGE)).items_center().justify_end().when(ruled, |d| d.border_t_1().border_color(line(&theme))).child(self.steps(true, false, cx))
     }
 
     /// The time zones under the line's button, few: the Mac's own, the two
@@ -2348,7 +2375,8 @@ impl Toki {
                         .h_full()
                         .opacity(at)
                         .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:new".into(), Bounds::new(b.origin, size(b.size.width, px(60.)))); }, |_, _, _, _| ()).absolute().inset_0())
-                        .child(v_flex().flex_1().min_h_0().opacity(up).when(rising, |d| d.child(next_frame())).child(head).child(body)),
+                        .child(v_flex().flex_1().min_h_0().opacity(up).when(rising, |d| d.child(next_frame())).child(head).child(body))
+                        .child(self.steps_foot(true, cx)),
                 )
                 .into_any_element(),
         )
