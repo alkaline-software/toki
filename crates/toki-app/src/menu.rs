@@ -194,6 +194,28 @@ impl Menus {
         }
     }
 
+    /// The one just dropped from the control at `under`, kept between `top` and
+    /// `foot` of its window: under the control where it has the room, else over
+    /// it, else on the side with more, scrolling.
+    pub fn fit(&mut self, under: Bounds<Pixels>, top: f32, foot: f32) {
+        let Some(m) = self.open.as_mut() else { return };
+        let tall = height_of(&m.entries);
+        let (below, above) = (foot - f32::from(under.bottom()) - 4., f32::from(under.top()) - 4. - top);
+        if tall <= below {
+            return;
+        }
+        let up = tall <= above || above > below;
+        if up {
+            m.at = point(under.origin.x, under.top() - px(4.));
+            m.above = true;
+            m.least = None;
+        }
+        let room = if up { above } else { below };
+        if tall > room {
+            m.most = Some(px(room - 10.));
+        }
+    }
+
     /// The same, rising from over a control that stands at `over`: its
     /// foot a little over the control's top, as wide as the control.
     pub fn show_over(&mut self, what: &'static str, over: Bounds<Pixels>, entries: Vec<Entry>) {

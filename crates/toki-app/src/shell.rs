@@ -2377,7 +2377,7 @@ impl Toki {
                         .h_full()
                         .opacity(at)
                         .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:new".into(), Bounds::new(b.origin, size(b.size.width, px(60.)))); }, |_, _, _, _| ()).absolute().inset_0())
-                        .child(v_flex().flex_1().min_h_0().opacity(up).when(rising, |d| d.child(next_frame())).child(head).child(v_flex().relative().flex_1().min_h_0().child(body).children(crate::widgets::edge_fade(&self.main.panel_scroll, theme.background, false, px(0.)))))
+                        .child(v_flex().flex_1().min_h_0().opacity(up).when(rising, |d| d.child(next_frame())).child(head).child(v_flex().relative().flex_1().min_h_0().child(body).children(crate::widgets::edge_fade(&self.main.panel_scroll, theme.background, false, px(0.))).vertical_scrollbar(&self.main.panel_scroll)))
                         .child(self.steps_foot(cx)),
                 )
                 .into_any_element(),

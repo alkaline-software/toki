@@ -1718,26 +1718,9 @@ impl Detail {
         if e.menus.open.as_ref().is_some_and(|m| m.what == what) {
             e.menus.close(cx);
         } else if let Some(b) = e.anchors.borrow().get(if what == "zone-all" { "zone" } else { what }).copied() {
-            let tall = crate::menu::height_of(&entries);
             e.menus.show_under(what, b, entries);
-            // Inside the editor's card: under the control where it has the
-            // room, else over it, else on the side with more, scrolling.
-            let (top, foot) = (crate::bubble::SHADE + 8., window_h - 8.);
-            let (below, above) = (foot - f32::from(b.bottom()) - 4., f32::from(b.top()) - 4. - top);
-            if let Some(m) = e.menus.open.as_mut() {
-                if tall > below {
-                    let up = tall <= above || above > below;
-                    if up {
-                        m.at = point(b.origin.x, b.top() - px(4.));
-                        m.above = true;
-                        m.least = None;
-                    }
-                    let room = if up { above } else { below };
-                    if tall > room {
-                        m.most = Some(px(room - 10.));
-                    }
-                }
-            }
+            // Inside the editor's card.
+            e.menus.fit(b, crate::bubble::SHADE + 8., window_h - 8.);
             // The whole table of zones is long: a short list under a
             // scrollbar, the one chosen in its middle.
             if what == "zone-all" {

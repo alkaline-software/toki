@@ -22,6 +22,7 @@
 - Long lists of events and reminders draw faster.
 - One scroll turns one month, week or day, however far it goes.
 - A long day's list goes under a line above New Event and New Reminder, which are the whole of the card's foot.
+- Every list that goes on shows its scroll bar, and a long list of calendars no longer runs past the window.
 - Scroll bars keep clear of round corners and of names, and what fades in or out stays where it is.
 - One highlight at a time: a button on a lit row or tab brightens, with no second highlight behind it.
 

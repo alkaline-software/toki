@@ -503,12 +503,11 @@ impl Families {
         both_names(self.native.get(family).map(String::as_str), family)
     }
 
-    /// The families whose names, either of them, hold every word typed.
+    /// The families that go by what is typed: any of their names, in any language, or how a Chinese one sounds (`file_browser::names`).
     pub fn matching(&self, slot: Slot, query: &str) -> Vec<String> {
-        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
         self.of(slot).iter().filter(|f| {
-            let names = format!("{} {}", f.to_lowercase(), self.native.get(*f).map(|n| n.to_lowercase()).unwrap_or_default());
-            words.iter().all(|w| names.contains(w))
+            let native = self.native.get(*f).map_or(f.as_str(), String::as_str);
+            query.trim().is_empty() || file_browser::names::goes_by(&[f.as_str(), native], query)
         }).cloned().collect()
     }
 }

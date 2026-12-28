@@ -800,6 +800,10 @@ impl Render for Detail {
         self.scrollers.name(&self.scroll);
         if let Some(a) = &self.arrival {
             self.scrollers.name(&a.scroll);
+            a.menus.name(&[crate::arrive::KEY], &self.scrollers);
+        }
+        if let Some(i) = &self.info {
+            i.menus.name(&["account", "access"], &self.scrollers);
         }
         if let Some(e) = &self.editor {
             e.menus.name(&["calendar", "repeat", "alert", "alert0", "alert1", "alert2", "zone", "zone-all", "priority"], &self.scrollers);

@@ -252,11 +252,13 @@ impl Detail {
     }
 
     fn info_drop(&mut self, what: &'static str, anchor_id: &'static str, entries: Vec<Entry>, cx: &mut Context<Self>) {
+        let window_h = self.placed_h();
         let Some(i) = self.info.as_mut() else { return };
         if i.menus.open.as_ref().is_some_and(|m| m.what == what) {
             i.menus.close(cx);
         } else if let Some(b) = i.anchors.borrow().get(anchor_id).copied() {
             i.menus.show_under(what, b, entries);
+            i.menus.fit(b, crate::bubble::SHADE + 8., window_h - 8.);
         }
         cx.notify();
     }

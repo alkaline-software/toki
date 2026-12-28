@@ -353,7 +353,7 @@ impl Toki {
             // Told to the window's router: a stroke across them is theirs.
             let across = scroll.clone();
             let side = canvas(|b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal), move |_, hitbox, window, cx| gpui_component::scroll::name_side_handle(&hitbox, &across, window, cx)).absolute().inset_0();
-            div().relative().mx(px(-12.)).px(px(HOURS_PAD)).child(h_flex().id("weather-hours").overflow_x_scroll().track_scroll(&scroll).children(cells)).child(side)
+            div().relative().mx(px(-12.)).px(px(HOURS_PAD)).child(h_flex().id("weather-hours").overflow_x_scroll().scrolls_bare().track_scroll(&scroll).children(cells)).child(side)
         });
 
         // What else: as it feels or the rain, the wind, the air's water,

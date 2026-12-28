@@ -11,6 +11,7 @@ use std::rc::Rc;
 use futures::StreamExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex, Icon, Sizable as _, Theme};
 
 use toki_core::agenda::{Moment, Source};
@@ -30,7 +31,10 @@ use crate::widgets::{anchor, choice_pill, hover_layer, lit, swallow_click, Ancho
 const MOST_BYTES: u64 = 32 << 20;
 /// How many of a file's events its card names; the rest are counted.
 const MOST_NAMED: usize = 200;
+/// The list of calendars, and the pill it drops from.
+pub(crate) const KEY: &str = "arrival-calendar";
 const LIST_H: f32 = 252.;
+const PAD: f32 = 16.;
 
 /// What came and waits for the window, the calendars and an editor in use.
 pub(crate) enum Arrived {
@@ -268,7 +272,7 @@ pub(crate) struct Arrival {
     events: Vec<Incoming>,
     times: Vec<String>,
     calendar: String,
-    menus: Menus,
+    pub(crate) menus: Menus,
     anchors: Anchors,
     pub(crate) scroll: ScrollHandle,
     done: bool,
@@ -295,7 +299,6 @@ impl Detail {
         });
         let chosen = calendars.iter().find(|s| s.id == a.calendar);
         let entries: Vec<Entry> = calendars.iter().filter(|s| s.writable).map(|s| Entry::Choice { id: s.id.clone().into(), icon: "icons/calendar.svg", label: s.title.clone().into(), picture: false, chosen: s.id == a.calendar }).collect();
-        const KEY: &str = "arrival-calendar";
         let pill = h_flex()
             .id(KEY)
             .relative()
@@ -316,25 +319,33 @@ impl Detail {
             .child(div().min_w_0().truncate().child(words(chosen.map(|s| s.title.clone()).unwrap_or_default())))
             .child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(12.)).text_color(theme.muted_foreground))
             .on_click(cx.listener(move |this, _, _, cx| {
+                let window_h = this.placed_h();
                 let Some(a) = this.arrival.as_mut() else { return };
                 if a.menus.open.is_some() {
                     a.menus.close(cx);
                 } else if let Some(b) = a.anchors.borrow().get(KEY).copied() {
                     a.menus.show_under(KEY, b, entries.clone());
+                    a.menus.fit(b, crate::bubble::SHADE + 8., window_h - 8.);
                 }
                 cx.notify();
             }));
         v_flex()
-            .p(px(16.))
+            .p(px(PAD))
             .child(div().pt(px(4.)).pb(px(6.)).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(words(tf("{n} Events", &[("n", &a.events.len())]))))
             .child(
-                v_flex()
-                    .id("arrival-list")
-                    .max_h(px(LIST_H))
-                    .overflow_y_scroll()
-                    .track_scroll(&a.scroll)
-                    .children(rows)
-                    .when(more > 0, |d| d.child(div().py(px(5.)).text_size(px(12.)).text_color(theme.muted_foreground).child(words(tf("and {n} more", &[("n", &more)]))))),
+                div()
+                    .relative()
+                    .child(
+                        v_flex()
+                            .id("arrival-list")
+                            .max_h(px(LIST_H))
+                            .overflow_y_scroll()
+                            .track_scroll(&a.scroll)
+                            .children(rows)
+                            .when(more > 0, |d| d.child(div().py(px(5.)).text_size(px(12.)).text_color(theme.muted_foreground).child(words(tf("and {n} more", &[("n", &more)]))))),
+                    )
+                    // In the card's own padding, clear of the words.
+                    .child(div().absolute().top_0().bottom_0().left_0().right(px(-PAD)).flashing_scrollbar(&a.scroll)),
             )
             .child(h_flex().mt(px(10.)).min_h(px(34.)).items_center().gap(px(10.)).child(div().w(px(68.)).flex_shrink_0().text_size(px(12.5)).text_color(theme.muted_foreground).truncate().child(words(t("Calendar")))).child(pill))
             .child(

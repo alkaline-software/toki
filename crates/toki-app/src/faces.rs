@@ -638,7 +638,7 @@ impl Toki {
                             .track_scroll(&self.faces.scroll)
                             .child(v_flex().child(div().h(px(first as f32 * FONT_ROW_H)).flex_shrink_0()).children(lines).child(div().h(px((rows.len() - last) as f32 * FONT_ROW_H)).flex_shrink_0())),
                     )
-                    .vertical_scrollbar(&self.faces.scroll)
+                    .flashing_scrollbar(&self.faces.scroll)
                     .into_any_element()
             }
         };
