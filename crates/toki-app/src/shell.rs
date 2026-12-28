@@ -855,7 +855,7 @@ impl Toki {
         };
         let strip = self.render_card_strip(f32::from(window.viewport_size().width - side_w.max(RAIL_W) - FRAME), window, cx);
         let panel = self.render_panel(window, cx);
-        let foot = (self.is_calendar() && panel.is_none()).then(|| self.steps_foot(self.main.view != "month", cx));
+        let foot = (self.is_calendar() && panel.is_none()).then(|| self.steps_foot(cx));
         let card = v_flex()
             .relative()
             .flex_1()
@@ -866,14 +866,14 @@ impl Toki {
             .text_color(theme.foreground)
             .overflow_hidden()
             .child(strip)
-            .child(h_flex().flex_1().min_h_0().items_stretch().child(div().relative().flex_1().min_w_0().h_full().on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+            .child(h_flex().flex_1().min_h_0().items_stretch().child(v_flex().flex_1().min_w_0().h_full().child(div().relative().flex_1().min_h_0().on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 if this.is_calendar() {
                     this.main_wheel(e, cx);
                 }
             })).child({
                 let at = self.main.page_at.clone();
                 canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0()
-            }).child(page_in(format!("main-{}", self.main.view), v_flex().size_full().child(div().flex_1().min_h_0().child(page)).children(foot)))).children(panel))
+            }).child(page_in(format!("main-{}", self.main.view), v_flex().size_full().child(page)))).children(foot)).children(panel))
             .child(round_corners(CARD_R, frame))
             // What could not be done, over the page's foot for its time.
             .children(self.render_notice_in("main-notice", 420., &theme, cx).map(|d| div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().child(d)));
@@ -2156,12 +2156,11 @@ impl Toki {
     }
 
     /// The card's lower right corner: the steps again, as far from its edges
-    /// as those of the line are, in a line of their own under what scrolls.
-    /// The panel has it at its foot, and the calendar while there is no panel;
-    /// `ruled` where what is over it does not end in a line of its own.
-    fn steps_foot(&self, ruled: bool, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme().clone();
-        h_flex().h(px(30. + 2. * EDGE)).flex_shrink_0().px(px(EDGE)).items_center().justify_end().when(ruled, |d| d.border_t_1().border_color(line(&theme))).child(self.steps(true, false, cx))
+    /// as those of the line are, in a room of their own under what scrolls,
+    /// which fades out over it: a line drawn there showed them off the middle.
+    /// The panel has it at its foot, and the calendar while there is no panel.
+    fn steps_foot(&self, cx: &mut Context<Self>) -> Div {
+        h_flex().h(px(30. + 2. * EDGE)).flex_shrink_0().px(px(EDGE)).items_center().justify_end().child(self.steps(true, false, cx))
     }
 
     /// The time zones under the line's button, few: the Mac's own, the two
@@ -2375,8 +2374,8 @@ impl Toki {
                         .h_full()
                         .opacity(at)
                         .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:new".into(), Bounds::new(b.origin, size(b.size.width, px(60.)))); }, |_, _, _, _| ()).absolute().inset_0())
-                        .child(v_flex().flex_1().min_h_0().opacity(up).when(rising, |d| d.child(next_frame())).child(head).child(body))
-                        .child(self.steps_foot(true, cx)),
+                        .child(v_flex().flex_1().min_h_0().opacity(up).when(rising, |d| d.child(next_frame())).child(head).child(v_flex().relative().flex_1().min_h_0().child(body).children(crate::widgets::edge_fade(&self.main.panel_scroll, theme.background, false, px(0.)))))
+                        .child(self.steps_foot(cx)),
                 )
                 .into_any_element(),
         )

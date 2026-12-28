@@ -79,7 +79,8 @@ impl Toki {
         let (t_page, way, moving) = self.turning();
         let rows: Vec<AnyElement> = days
             .chunks(7)
-            .map(|row| {
+            .enumerate()
+            .map(|(n, row)| {
                 // What lasts more than a day is one bar across its days in
                 // the week, as the system's Calendar draws it, each in a lane
                 // of its own over the squares' things; what has no lane left
@@ -106,7 +107,7 @@ impl Toki {
                 let bars: Vec<AnyElement> = long.into_iter().zip(spans.iter().zip(&lanes)).filter(|(_, (_, l))| **l < shown_lanes).map(|(e, ((a, b), l))| self.render_bar(e, first, *a, *b, SQUARE_HEAD + CHIP_H * *l as f32, cx)).collect();
                 let number = numbers.then(|| div().w(px(NUMBER_W)).h_full().flex_shrink_0().pt(px(8.)).flex().justify_center().border_r_1().border_color(line(&theme)).text_size(px(11.)).text_color(theme.muted_foreground).child(self.week_number(first).to_string()));
                 let week = h_flex().relative().flex_1().min_w_0().h_full().children(squares).children(bars);
-                h_flex().flex_1().min_h_0().border_b_1().border_color(line(&theme)).children(number).child(week).into_any_element()
+                h_flex().flex_1().min_h_0().when(n + 1 < weeks, |d| d.border_b_1().border_color(line(&theme))).children(number).child(week).into_any_element()
             })
             .collect();
         let measured = self.main.grid.clone();
