@@ -50,7 +50,7 @@ pub(crate) struct Waiting {
     pub after: Draft,
 }
 
-fn key_of(o: &Owned) -> String {
+pub(crate) fn key_of(o: &Owned) -> String {
     match o {
         Owned::Event(e) => event_key(e),
         Owned::Reminder(r) => row_key(r),

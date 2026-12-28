@@ -15,6 +15,7 @@ use toki_core::day::{grid, month_from, Day};
 use toki_core::edit::Hold;
 
 use crate::card::{line, marked_title, named, seen};
+use crate::carry::key_of;
 use crate::fonts::words;
 use crate::i18n::{t, tf};
 use crate::sys::{day_text, time_text, Shape};
@@ -96,12 +97,14 @@ impl Toki {
                 // every one.
                 let shown_lanes = used.min(room.saturating_sub(1).max(1)).min(used);
                 let skip: std::collections::HashSet<String> = long.iter().map(event_key).collect();
+                // How far the pointer has come to a bar of that day's.
+                let on_bar = |c: usize| long.iter().zip(spans.iter().zip(&lanes)).filter(|(_, ((a, b), l))| *a <= c && c <= *b && **l < shown_lanes).map(|(e, _)| lit(&chip_light(&event_key(e), first))).fold(0., f32::max);
                 let squares: Vec<AnyElement> = row
                     .iter()
                     .enumerate()
                     .map(|(c, day)| {
                         let hidden = spans.iter().zip(&lanes).filter(|((a, b), l)| *a <= c && c <= *b && **l >= shown_lanes).count();
-                        self.render_square(*day, month, room, c > 0, (&skip, shown_lanes, hidden), cx)
+                        self.render_square(*day, month, room, c > 0, (&skip, shown_lanes, hidden), on_bar(c), cx)
                     })
                     .collect();
                 let bars: Vec<AnyElement> = long.into_iter().zip(spans.iter().zip(&lanes)).filter(|(_, (_, l))| **l < shown_lanes).map(|(e, ((a, b), l))| self.render_bar(e, first, *a, *b, SQUARE_HEAD + CHIP_H * *l as f32, cx)).collect();
@@ -134,7 +137,7 @@ impl Toki {
 
     /// A day's square: its number and its word, and what is on it, as many
     /// as there is room for and how many more.
-    fn render_square(&mut self, day: Day, month: Day, room: usize, after: bool, (skip, lanes, hidden): (&std::collections::HashSet<String>, usize, usize), cx: &mut Context<Self>) -> AnyElement {
+    fn render_square(&mut self, day: Day, month: Day, room: usize, after: bool, (skip, lanes, hidden): (&std::collections::HashSet<String>, usize, usize), on_bar: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let (today, chosen, inside) = (day == self.today, day == self.main.day, day.month == month.month);
         // The day chosen goes from one square to the next in place, one
@@ -149,6 +152,9 @@ impl Toki {
             Item::Event(e) => Owned::Event((*e).clone()),
             Item::Reminder(r) => Owned::Reminder((*r).clone()),
         }).collect();
+        // On one of its events the pointer is on that and no more on the day,
+        // whose light goes out.
+        let on_event = owned.iter().map(|o| lit(&chip_light(&key_of(o), day))).fold(on_bar, f32::max);
         let chips: Vec<AnyElement> = owned.into_iter().map(|o| self.render_chip(o, day, true, cx)).collect();
         let word = self.day_word(day);
         let key = format!("main-square-{}", day.number());
@@ -172,7 +178,7 @@ impl Toki {
             .items_center()
             .child(number)
             .children(word.map(|(w, marked)| div().flex_1().min_w_0().truncate().text_size(px(12.5)).text_color(if marked { theme.link } else { theme.muted_foreground }).child(words(w))));
-        let ground = theme.primary.opacity(0.06 * on).blend(theme.foreground.opacity(0.03 * lit(&key)));
+        let ground = theme.primary.opacity(0.06 * on).blend(theme.foreground.opacity(0.03 * lit(&key) * (1. - on_event)));
         div()
             .id(ElementId::Name(key.clone().into()))
             .relative()
@@ -234,7 +240,7 @@ impl Toki {
         let key = event_key(&e);
         let ink = self.source(&e.source).map_or(theme.muted_foreground, |s| seen(color(s), &theme));
         let place = format!("main:chip-{key}-{}", first.number());
-        let hover = format!("main-chip-{place}");
+        let hover = chip_light(&key, first);
         let open = self.detail.as_ref().is_some_and(|d| d.key == key);
         let lit_by = lit(&hover).max(if open { 1. } else { 0. });
         let ground = ink.opacity(if theme.mode.is_dark() { 0.24 } else { 0.16 } + 0.08 * lit_by);
@@ -309,7 +315,7 @@ impl Toki {
         let ink = self.source(&source).map_or(theme.muted_foreground, |s| seen(color(s), &theme));
         let roomy = f32::from(self.main.grid.get().size.width) / 7. >= CHIP_TIMED_W;
         let place = format!("main:chip-{key}-{}", day.number());
-        let hover = format!("main-chip-{place}");
+        let hover = chip_light(&key, day);
         let open = self.detail.as_ref().is_some_and(|d| d.key == key);
         let lit_by = lit(&hover).max(if open { 1. } else { 0. });
         let dark = theme.mode.is_dark();
@@ -732,6 +738,11 @@ fn lifted<E: Styled>(el: E, theme: &gpui_component::Theme) -> E {
 
 /// How much of a thing's end takes hold of the end alone.
 const END: f32 = 6.;
+
+/// The light of a thing's chip on a day, or of its bar in the week of one.
+fn chip_light(key: &str, day: Day) -> String {
+    format!("main-chip-main:chip-{key}-{}", day.number())
+}
 
 /// The end of a thing that lasts days, pulled over the days beside it.
 fn side_end(place: &str, thing: &Owned, hold: Hold, day: Day, cx: &mut Context<Toki>) -> AnyElement {

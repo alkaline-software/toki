@@ -26,7 +26,7 @@ use toki_core::config::Config;
 use crate::fonts::{cjk_native, ready, Families, Slot, AUTO, CJK, CUSTOM, SANS, SERIFS, SYSTEM};
 use crate::i18n::{t, tf};
 use crate::toki::Toki;
-use crate::widgets::{chosen, choice_pill, hover_layer, lit, mix, swallow_click, tip, Press};
+use crate::widgets::{Lights as _, chosen, choice_pill, hover_layer, lit, mix, swallow_click, tip, Press};
 
 const TILE_H: f32 = 58.;
 const TILE_GAP: f32 = 8.;
@@ -361,8 +361,6 @@ impl Toki {
         let clear_key = format!("font-clear-{slot:?}");
         let moving = self.motion.amount(&clear_key, !none, cx);
         let clear = (!none || moving.is_some()).then(|| {
-            let over = if theme.mode.is_dark() { theme.foreground.opacity(0.12) } else { theme.muted };
-            let x_lit = crate::widgets::lit(&format!("set-{clear_key}-x"));
             div()
                 .id(SharedString::from(format!("{clear_key}-x")))
                 .absolute()
@@ -374,9 +372,7 @@ impl Toki {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .bg(over.opacity(over.a * x_lit))
-                .text_color(mix(quiet, theme.foreground, x_lit))
-                .child(hover_layer(format!("set-{clear_key}-x")))
+                .inks(format!("set-{clear_key}-x"), quiet, theme.foreground)
                 .managed_tooltip(|window, cx| tip(t("Clear"), window, cx))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {

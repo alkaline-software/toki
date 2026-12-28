@@ -1792,6 +1792,7 @@ impl Toki {
         let at = filled.unwrap_or(if on { 1. } else { 0. });
         let id = s.id.clone();
         let key = format!("main-tick-{}", s.id);
+        let over = lit(&key);
         let (places, place, menu_id) = (self.main.places.clone(), format!("main:side-{}", s.id), s.id.clone());
         // Chosen, as the system's Calendar has it: on a plate, its name in
         // the heavier weight; a new event goes in it.
@@ -1845,9 +1846,8 @@ impl Toki {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.))
                     .cursor_pointer()
-                    .lights(key, theme.foreground.opacity(0.1))
+                    .child(hover_layer(key))
                     .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 let id = id.clone();
@@ -1871,8 +1871,11 @@ impl Toki {
                             .size(px(14.))
                             .rounded(px(4.))
                             .border_2()
-                            .border_color(ink)
-                            .child(div().absolute().top(px(-2.)).left(px(-2.)).size(px(14.)).rounded(px(4.)).bg(ink).opacity(at).flex().items_center().justify_center().child(Icon::default().path("icons/check.svg").with_size(px(10.)).text_color(crate::card::on_color(ink))))
+                            // The row lights already: the box answers in its
+                            // own color, as a reminder's ring does.
+                            .border_color(mix(ink, crate::card::on_color(ink), 0.16 * over * at))
+                            .bg(ink.opacity(0.2 * over))
+                            .child(div().absolute().top(px(-2.)).left(px(-2.)).size(px(14.)).rounded(px(4.)).bg(mix(ink, crate::card::on_color(ink), 0.16 * over)).opacity(at).flex().items_center().justify_center().child(Icon::default().path("icons/check.svg").with_size(px(10.)).text_color(crate::card::on_color(ink))))
                             .when(filled.is_some(), |d| d.child(next_frame())),
                     ),
             )
