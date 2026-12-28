@@ -25,6 +25,12 @@ About keeping Toki fast and light: the three aims of a pass, how one is done, an
 
 Newest first.
 
+### v2.0.1, December 28, 2026: round clips and the settings
+
+From the entry below to the commit that adds this one: Today at the lower right, the card's foot as two buttons, and the settings. With the settings open and untouched: 0.01 s of the processor in ten seconds, 79 MB, as at an earlier pass. A box cuts what it holds to its curves in the engine now (`vendor/gpui`, `scene_mask.rs`), which asks of everything drawn whether it reaches a round corner. Timed in Sekai, three builds turn about (`sekai/docs/optimize.md`): no frame is longer for it.
+
+Left for later: nothing.
+
 ### v2.0.1, December 28, 2026: written over in place, and what fades stays
 
 From the entry below to the commit that adds this one: a name, a place and notes written over where they stand (`over.rs`), one page a stroke of the wheel, the lines and the fades, the bars and the corners. Looked at: the details' frame with what is hardest to draw, read and written over (`sweepdetail=60`, dev builds, the Mac busy with other builds).
