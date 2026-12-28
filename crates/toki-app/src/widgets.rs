@@ -843,19 +843,18 @@ pub fn float_shadow_at(theme: &gpui_component::Theme, amount: f32) -> Vec<BoxSha
     ]
 }
 
-/// A rounded box's corners kept round over what is drawn in it. gpui
-/// clips a box's content to its rectangle and never to its rounded corners
-/// (`ContentMask` is a rectangle), so whatever reaches a corner (a strip
-/// along an edge, a row's ground, a fade, a line) is drawn square over the
-/// curve: a sharp corner. Laid as the last child of a box with
-/// `overflow_hidden`, it paints a ring in `ground`, the color around the
-/// box, whose inside edge is the box's own rounded edge; clipped to the
-/// box, only the four corners' outsides show. `ground` is the color as it
-/// is seen there, opaque: a thinned shade paints only a tint, and what
-/// reached the corner shows through. `radius` is that of the inside of the
-/// box's edge, its own less its border, which gpui draws after this: drawn
-/// here too, the edge was twice as dark round each corner.
+/// A rounded box's corners kept round over what is drawn in it, where the
+/// engine clips to a square. On an Apple system a rounded box with
+/// `overflow_hidden` clips to its curves itself, and this paints nothing.
+/// Elsewhere, laid as the last child of such a box, it paints a ring in
+/// `ground`, the color around the box as it is seen there, opaque, whose
+/// inside edge is the box's own; clipped to the box, only the four corners'
+/// outsides show. `radius` is that of the inside of the box's edge, its own
+/// less its border, which gpui draws after this.
 pub fn round_corners(radius: Pixels, ground: Hsla) -> AnyElement {
+    if cfg!(target_vendor = "apple") {
+        return gpui::Empty.into_any_element();
+    }
     let w = radius * 2.;
     let mut ring = div().absolute().top(-w).left(-w).right(-w).bottom(-w).rounded(radius + w).border_color(ground);
     let width: AbsoluteLength = w.into();
