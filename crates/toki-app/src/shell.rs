@@ -855,7 +855,6 @@ impl Toki {
         };
         let strip = self.render_card_strip(f32::from(window.viewport_size().width - side_w.max(RAIL_W) - FRAME), window, cx);
         let panel = self.render_panel(window, cx);
-        let foot = (self.is_calendar() && panel.is_none()).then(|| self.steps_foot(cx));
         let card = v_flex()
             .relative()
             .flex_1()
@@ -866,14 +865,14 @@ impl Toki {
             .text_color(theme.foreground)
             .overflow_hidden()
             .child(strip)
-            .child(h_flex().flex_1().min_h_0().items_stretch().child(v_flex().flex_1().min_w_0().h_full().child(div().relative().flex_1().min_h_0().on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+            .child(h_flex().flex_1().min_h_0().items_stretch().child(div().relative().flex_1().min_w_0().h_full().on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 if this.is_calendar() {
                     this.main_wheel(e, cx);
                 }
             })).child({
                 let at = self.main.page_at.clone();
                 canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0()
-            }).child(page_in(format!("main-{}", self.main.view), v_flex().size_full().child(page)))).children(foot)).children(panel))
+            }).child(page_in(format!("main-{}", self.main.view), v_flex().size_full().child(page)))).children(panel))
             .child(round_corners(CARD_R, frame))
             // What could not be done, over the page's foot for its time.
             .children(self.render_notice_in("main-notice", 420., &theme, cx).map(|d| div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().child(d)));
@@ -2095,8 +2094,8 @@ impl Toki {
     }
 
     /// The ways to the pages beside, either side of Today: at the left of the
-    /// card's line, and the same again at its lower right corner (`foot`),
-    /// whichever is nearer the hand.
+    /// card's line, and the same again at the panel's foot (`foot`), in the
+    /// card's lower right corner, whichever is nearer the hand.
     fn steps(&self, foot: bool, tight: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let at = if foot { "main-foot" } else { "main" };
@@ -2158,7 +2157,8 @@ impl Toki {
     /// The card's lower right corner: the steps again, as far from its edges
     /// as those of the line are, in a room of their own under what scrolls,
     /// which fades out over it: a line drawn there showed them off the middle.
-    /// The panel has it at its foot, and the calendar while there is no panel.
+    /// They are the panel's, and go with it: in a window too narrow for it the
+    /// calendar has the whole of the card.
     fn steps_foot(&self, cx: &mut Context<Self>) -> Div {
         h_flex().h(px(30. + 2. * EDGE)).flex_shrink_0().px(px(EDGE)).items_center().justify_end().child(self.steps(true, false, cx))
     }
