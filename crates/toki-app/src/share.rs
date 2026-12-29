@@ -183,7 +183,7 @@ impl Toki {
 
     /// A place asked for, and the file written there.
     fn put_out(&mut self, name: String, text: Task<Option<String>>, cx: &mut Context<Self>) {
-        self.end_detail(cx);
+        self.leave_detail(cx);
         let chosen = crate::browser::save_calendar(&name, cx);
         cx.spawn(async move |this, cx| {
             let Some(to) = chosen.await else { return };
@@ -242,11 +242,13 @@ impl Toki {
                         return;
                     };
                     let by = day.number() - first.number();
-                    for e in events {
-                        let mut draft = draft_of(&e, calendar.clone());
+                    let things = events.iter().map(|e| {
+                        let mut draft = draft_of(e, calendar.clone());
                         (draft.from.day, draft.to.day) = (draft.from.day.plus(by), draft.to.day.plus(by));
-                        self.write(Target::NewEvent, None, Draft::Event(draft), false, cx);
-                    }
+                        (Target::NewEvent, Draft::Event(draft))
+                    }).collect();
+                    self.show_next = Some(self.hand_in_main());
+                    self.run_together(things, false, crate::edit::Way::Done, cx);
                     return;
                 }
                 ClipboardEntry::ExternalPaths(paths) => {
@@ -272,16 +274,22 @@ impl Toki {
             }
             (Target::NewEvent, Draft::Event(d))
         } else if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
-            (Target::NewReminder, Draft::Reminder(toki_core::edit::ReminderDraft::of(r)))
+            (Target::NewReminder, Draft::Reminder(toki_core::edit::ReminderDraft { done: false, ..toki_core::edit::ReminderDraft::of(r) }))
         } else {
             return;
         };
-        self.end_detail(cx);
+        self.leave_detail(cx);
+        self.show_next = Some(self.hand_in_main());
         self.write(made.0, None, made.1, false, cx);
     }
 
     /// The thing whose details are open put away, or its editor opened.
+    /// Asked by ⌫, ⌦ and ⌘⌫ too, which a field with nothing left of its caret
+    /// hands on: while one is open here they are its own.
     pub(crate) fn delete_open(&mut self, cx: &mut Context<Self>) {
+        if self.main.search_open || self.main.renaming.is_some() || self.main.goto.is_some() {
+            return;
+        }
         if let Some(key) = self.open_thing() {
             self.main_anchor = self.anchor_of(&key);
             self.ask_delete(key, cx);
@@ -298,7 +306,8 @@ impl Toki {
     /// The place in the main window a thing's details hang beside.
     fn anchor_of(&self, key: &str) -> Option<String> {
         self.main.window.filter(|_| !self.is_open())?;
-        self.main.places.borrow().keys().find(|k| k.contains(key) && !k.starts_with("main:panel-")).cloned()
+        let day = self.events.iter().find(|e| event_key(e) == key).map(|e| e.from.day).or_else(|| self.reminders.iter().find(|r| row_key(r) == key).and_then(|r| r.due).map(|d| d.on()));
+        Some(self.place_of(key, day))
     }
 
     /// An invitation answered: the system lets no other app do it ("EventKit

@@ -93,6 +93,8 @@ const BUTTON: f32 = 28.;
 /// buttons for something new with the card's room on every side.
 const NEW_H: f32 = 42.;
 const FOOT_H: f32 = 1. + NEW_H;
+/// The line that names another zone than the Mac's, over the foot.
+const ZONE_H: f32 = 34.;
 /// The column a row's time or day stands in: this wide, and wider for a
 /// list with longer ones in it, up to a point (`Toki::when_width`).
 const WHEN_W: f32 = 70.;
@@ -363,7 +365,7 @@ impl Toki {
         if !self.is_open() {
             return;
         }
-        self.end_detail(cx);
+        self.put_by(false, cx);
         self.menus.close(cx);
         self.going = true;
         self.looking = false;
@@ -378,6 +380,13 @@ impl Toki {
         })
         .detach();
         cx.notify();
+    }
+
+    /// From the card to the main window, what was begun on it with it.
+    pub(crate) fn go_to_main(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
+        self.take_begun_along();
+        self.open_main(cx);
     }
 
     fn toggle_pin(&mut self, cx: &mut Context<Self>) {
@@ -568,7 +577,17 @@ impl Toki {
         let theme = cx.theme().clone();
         // Its tooltips stay on the card, out of the clear room round it.
         gpui_base::keep_tooltips_in(window, px(SHADE + 4.));
+        // Where each thing was at the last draw is let go: what is not drawn now
+        // is no place to stand by.
+        self.places.borrow_mut().clear();
         let card_h = self.fit(window, cx);
+        self.reveal_next(false, window, cx);
+        if self.tall.to > 0. && !self.going && self.begun_waiting(false) {
+            let me = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.show_begun(false, cx));
+            });
+        }
         let calendar = self.tab == "calendar";
         let page = if calendar { self.render_calendar(window, cx) } else { self.render_reminders(window, cx) };
         let head = self.render_head(cx);
@@ -582,6 +601,7 @@ impl Toki {
             .overflow_hidden()
             .child(head)
             .child(crate::widgets::page_in(format!("card-{}", self.tab), v_flex().flex_1().min_h_0().child(page)))
+            .children(self.render_zone(&theme, cx))
             .children(self.render_foot(&theme, cx))
             .children(notice);
         let shape = Bubble { x: SHADE, y: ARROW_H, w: CARD_W, h: card_h, side: Side::Top, at: self.arrow_x };
@@ -613,7 +633,9 @@ impl Toki {
             .text_size(px(13.))
             // A press anywhere on the card puts a row's details away, and the
             // same press on their own row does not open them again.
+            .capture_key_down(cx.listener(|this, _, _, _| this.near_main = false))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.near_main = false;
                 this.press_puts_away(cx);
             }))
             .on_action(cx.listener(|this, _: &TogglePin, _, cx| this.toggle_pin(cx)))
@@ -646,16 +668,15 @@ impl Toki {
                     this.menus.close(cx);
                     this.menu_on = None;
                     cx.notify();
-                } else if this.detail.is_some() {
+                } else if this.detail.is_some() && !this.detail_untouched(cx) {
                     this.end_detail(cx)
                 } else {
+                    // What came back from before and was not gone on with is
+                    // put by again with the card.
                     this.close(cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::shell::OpenMain, _, cx| {
-                this.close(cx);
-                this.open_main(cx);
-            }))
+            .on_action(cx.listener(|this, _: &crate::shell::OpenMain, _, cx| this.go_to_main(cx)))
             .on_action(cx.listener(|this, _: &NewThing, _, cx| {
                 let (reminder, day) = (this.tab == "reminders" || !this.writable(false), this.chosen);
                 this.begin_new(reminder, day, cx);
@@ -752,8 +773,7 @@ impl Toki {
             .managed_tooltip(|window, cx| tip(t("Open Toki (⌘O)"), window, cx))
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
-                this.close(cx);
-                this.open_main(cx);
+                this.go_to_main(cx);
             }))
             .child(Icon::default().path(lively("card-open-main", "icons/app-window.svg")).with_size(px(16.)).text_color(theme.muted_foreground));
         let held = self.motion.amount("card-pinned", pinned, cx).unwrap_or(if pinned { 1. } else { 0. });
@@ -839,9 +859,9 @@ impl Toki {
             .justify_between()
             // Each arrow's middle over the middle of its end's column.
             .px(px((SQUARE_W - BUTTON) / 2.))
-            .child(arrow("month-before", "icons/chevron-left.svg", -1, "⌘[", cx))
+            .child(arrow("month-before", "icons/chevron-left.svg", -1, "⌘←", cx))
             .child(title)
-            .child(arrow("month-after", "icons/chevron-right.svg", 1, "⌘]", cx));
+            .child(arrow("month-after", "icons/chevron-right.svg", 1, "⌘→", cx));
         let first = usize::from(self.week_start());
         let letters = crate::sys::weekday_letters();
         let week = h_flex().h(px(LETTERS_H)).flex_shrink_0().children((0..7).map(|n| {
@@ -1020,7 +1040,7 @@ impl Toki {
                 Owned::Event(e) => event_key(e),
                 Owned::Reminder(r) => row_key(r),
             };
-            if !rows.passes(self.row_h(&key), at.is_some()) {
+            if !rows.passes(self.row_h(&key), at.is_some() || self.reveals(&key)) {
                 rows.row(match item {
                     Owned::Event(e) => self.render_event(&e, when, at, cx),
                     Owned::Reminder(r) => self.render_reminder(&r, when, ticked, at, cx),
@@ -1058,7 +1078,64 @@ impl Toki {
     }
 
     fn foot_h(&self) -> f32 {
-        if self.writable(false) || self.writable(true) { FOOT_H } else { 0. }
+        (if self.writable(false) || self.writable(true) { FOOT_H } else { 0. }) + if self.other_zone().is_some() { ZONE_H } else { 0. }
+    }
+
+    /// The zone the calendar is shown in, while it is another than the Mac's.
+    fn other_zone(&self) -> Option<&str> {
+        self.cfg.calendar.time_zone.as_deref().filter(|z| Some(*z) != crate::sys::mac_zone().as_deref())
+    }
+
+    /// While the calendar is on another zone than the Mac's, whose every hour
+    /// and whose today the card shows: the zone, over the foot under both tabs,
+    /// and at its end the way back to the Mac's, which a press anywhere on it
+    /// takes. Someone who had looked at Tokyo's time once was on it from then
+    /// on, with nothing on the card to say so (the owner's decision, December
+    /// 29, 2026).
+    fn render_zone(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let zone = self.other_zone().map(String::from);
+        let moving = self.motion.amount("card-zone", zone.is_some(), cx);
+        let at = moving.unwrap_or(if zone.is_some() { 1. } else { 0. });
+        if at <= 0. {
+            return None;
+        }
+        // Going, it says what it said.
+        let zone = zone.or_else(|| self.cfg.calendar.recent_zones.first().cloned())?;
+        let key = "card-zone";
+        let foot = self.writable(false) || self.writable(true);
+        let named = crate::edit::zone_words(&zone).0;
+        let on = lit(key);
+        Some(
+            h_flex()
+                .id(key)
+                .relative()
+                .flex_shrink_0()
+                .h(px(ZONE_H * at))
+                .overflow_hidden()
+                .opacity(at)
+                .px(px(PAD))
+                .gap(px(8.))
+                .items_center()
+                .border_t_1()
+                .border_color(line(theme))
+                // The card's corners are its own where nothing is under it.
+                .when(!foot, |d| d.rounded_b(px(RADIUS - 1.)))
+                .bg(theme.link.opacity(0.07 + 0.07 * on))
+                .text_size(px(12.5))
+                .cursor_pointer()
+                .child(hover_layer(key))
+                .when(moving.is_some(), |d| d.child(next_frame()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    swallow_click(window, cx);
+                    this.set_zone(None, cx);
+                }))
+                .child(Icon::default().path(lively(key, "icons/globe.svg")).with_size(px(14.)).flex_shrink_0().text_color(theme.link))
+                .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(words(named)))
+                .child(div().flex_shrink_0().text_color(theme.muted_foreground).child(words(crate::sys::offset_text(crate::sys::zone_offset(Some(&zone))))))
+                .child(div().flex_1())
+                .child(h_flex().flex_shrink_0().max_w(px(170.)).gap(px(5.)).items_center().text_color(mix(theme.muted_foreground, theme.link, on)).child(Icon::default().path("icons/rotate.svg").with_size(px(12.)).flex_shrink_0()).child(div().min_w_0().truncate().child(words(crate::shell::mac_zone_words()))))
+                .into_any_element(),
+        )
     }
 
     /// The card's foot, the same under both tabs so nothing moves between
@@ -1212,7 +1289,7 @@ impl Toki {
                 rows.row(self.folding(&key, name_at, name, cx));
             }
             for (r, (at, ticked)) in list.into_iter().zip(moving) {
-                if !rows.passes(self.row_h(&row_key(&r)), at.is_some()) {
+                if !rows.passes(self.row_h(&row_key(&r)), at.is_some() || self.reveals(&row_key(&r))) {
                     rows.row(self.render_reminder(&r, when(&r), ticked, at, cx));
                 }
             }
@@ -1345,6 +1422,7 @@ impl Toki {
             }))
             // Where it stands, for its details' arrow.
             .child(crate::widgets::placed(&places, place_of))
+            .children(self.mark(&key, ink, Corners::all(px(8.))))
             // The color whole, a bar inside the plate's corners.
             .child(div().absolute().left(px(5.)).top(px(6.)).bottom(px(6.)).w(px(3.)).rounded_full().bg(ink))
             .children(mark)

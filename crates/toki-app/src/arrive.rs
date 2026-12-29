@@ -215,10 +215,9 @@ impl Toki {
         }
     }
 
-    /// The calendar something new goes in.
+    /// The calendar something put in the main window goes in.
     pub(crate) fn calendar_for_new(&self) -> Option<String> {
-        let writable = |id: &String| self.calendars.iter().any(|s| s.id == *id && s.writable);
-        self.main.calendar.clone().filter(writable).or_else(|| self.defaults.0.clone().filter(writable)).or_else(|| self.calendars.iter().find(|s| s.writable).map(|s| s.id.clone()))
+        Some(self.home_for_new(false, None, true)).filter(|id| !id.is_empty())
     }
 
     /// One event: on its day, in the editor; or where it is, already there.
@@ -249,16 +248,18 @@ impl Toki {
         .detach();
     }
 
-    /// Every event of a card, written in the calendar chosen, each to be
-    /// taken back with ⌘Z.
+    /// Every event of a card, written in the calendar chosen, all of them one
+    /// step for ⌘Z: forty events of a file took forty presses.
     fn write_arrived(&mut self, events: Vec<Incoming>, calendar: String, cx: &mut Context<Self>) {
-        for e in events {
-            let mut draft = draft_of(&e, calendar.clone());
+        let things = events.iter().map(|e| {
+            let mut draft = draft_of(e, calendar.clone());
             if draft.title.trim().is_empty() {
                 draft.title = t("New Event").into();
             }
-            self.write(Target::NewEvent, None, Draft::Event(draft), false, cx);
-        }
+            (Target::NewEvent, Draft::Event(draft))
+        }).collect();
+        self.show_next = Some(true);
+        self.run_together(things, false, crate::edit::Way::Done, cx);
     }
 }
 

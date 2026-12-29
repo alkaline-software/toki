@@ -4,6 +4,7 @@
 pub mod agenda;
 pub mod almanac;
 pub mod by_day;
+pub mod cities;
 pub mod config;
 pub mod day;
 pub mod edit;

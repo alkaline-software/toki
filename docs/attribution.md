@@ -8,4 +8,5 @@ Code and ideas taken from others, with their notices. The crates linked in, the 
 - **Kubai Icons** (https://icons.kubai.design), MIT. The window's icons, the studio's set (`crates/icons`), with the license beside them in its `assets/`; the weather's are drawn from them in layers.
 - **Catppuccin's VS Code icons** (https://github.com/catppuccin/vscode-icons), MIT. Which file and which folder wears which icon in the file browser.
 - **MET Norway** (https://api.met.no), CC BY 4.0. The forecast, fetched as it is shown.
+- **Open-Meteo** (https://open-meteo.com), CC BY 4.0, with the names of **GeoNames** (https://www.geonames.org), CC BY 4.0. The search for the weather's city, asked as a name is typed in Settings.
 - **NASA POWER** (https://power.larc.nasa.gov). The past year's weather, fetched as it is shown.

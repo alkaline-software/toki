@@ -253,6 +253,13 @@ pub(crate) struct Main {
     pub search_hits: Vec<toki_core::agenda::Event>,
     pub search_asked: u64,
     pub search_scroll: ScrollHandle,
+    /// Which of the things found the keys are on.
+    pub search_at: usize,
+    /// How tall each row of the panel's and the reminders' lists was, as last
+    /// drawn, for those out of sight.
+    pub tall: HashMap<String, f32>,
+    /// The reminders ticked off show at their list's foot.
+    pub completed: bool,
     /// The rail's section plate, by which of the sections it stands at or
     /// slides to; and the section's card flown out beside the rail.
     pub rail_at: Option<Glide>,
@@ -359,6 +366,9 @@ impl Main {
             search_hits: Vec::new(),
             search_asked: 0,
             search_scroll: ScrollHandle::new(),
+            search_at: 0,
+            tall: HashMap::new(),
+            completed: false,
             scrollers: Rc::default(),
             focus: cx.focus_handle(),
             ground: Cell::new(None),
@@ -404,6 +414,7 @@ impl Toki {
     /// The main window, in front: opened, or brought forward.
     pub fn open_main(&mut self, cx: &mut Context<Self>) {
         crate::set_menus(cx);
+        self.mind_the_day(cx);
         if let Some(h) = self.main.window {
             if h.update(cx, |_, window, _| window.activate_window()).is_ok() {
                 cx.activate(true);
@@ -463,13 +474,11 @@ impl Toki {
                             .detach();
                             MainView(weak.clone())
                         });
-                        // What the window remembers is written as it closes.
+                        // What the window remembers is written as it closes; that
+                        // it has gone is heard for every way it goes (`main.rs`).
                         let asked = weak.clone();
                         window.on_window_should_close(cx, move |window, cx| {
-                            let _ = asked.update(cx, |m, cx| {
-                                m.save_main(window);
-                                m.main_closed(cx);
-                            });
+                            let _ = asked.update(cx, |m, _| m.save_main(window));
                             true
                         });
                         cx.new(|cx| Root::new(view, window, cx))
@@ -491,10 +500,47 @@ impl Toki {
     }
 
     /// The main window has gone. Toki stays, in the Dock and the menu bar,
-    /// and a press on its Dock icon opens the window again.
+    /// and a press on its Dock icon opens the window again: on today, with the
+    /// search and all else asked for a moment put away. A person who opens a
+    /// calendar expects today, and was shown the month they had looked at days
+    /// before (the owner's decision, December 29, 2026).
     pub(crate) fn main_closed(&mut self, cx: &mut Context<Self>) {
-        self.main.window = None;
-        self.end_detail(cx);
+        self.carry_back(cx);
+        self.end_rename(true, false, cx);
+        self.put_by(true, cx);
+        let today = self.today;
+        let m = &mut self.main;
+        m.window = None;
+        m.day = today;
+        (m.mini_month, m.mini_shown, m.turned) = (None, None, None);
+        // Their fields belong to the window that has gone.
+        (m.search_open, m.search_input, m.search_at) = (false, None, 0);
+        m.search_hits.clear();
+        (m.goto, m.goto_gone) = (None, None);
+        (m.rail_fly, m.side_drag, m.completed) = (false, false, false);
+        m.places.borrow_mut().clear();
+        for scroll in [&m.list_scroll, &m.side_scroll, &m.page_scroll, &m.panel_scroll] {
+            scroll.set_offset(point(px(0.), px(0.)));
+        }
+        if self.menus.open.as_ref().is_some_and(|m| m.what == "main") {
+            self.menus.close(cx);
+            self.menu_on = None;
+        }
+        cx.notify();
+    }
+
+    /// The window the details stand by closed, by a key pressed in them.
+    pub(crate) fn close_beside(&mut self, cx: &mut Context<Self>) {
+        if !self.detail.as_ref().is_some_and(|d| d.in_main()) {
+            return self.close(cx);
+        }
+        let (Some(h), me) = (self.main.window, cx.weak_entity()) else { return };
+        cx.defer(move |cx| {
+            let _ = h.update(cx, |_, window, cx| {
+                let _ = me.update(cx, |m, _| m.save_main(window));
+                window.remove_window();
+            });
+        });
     }
 
     /// What the main window remembers, written now.
@@ -546,7 +592,7 @@ impl Toki {
                 let day = self.main.day;
                 self.read_around(day, cx);
             }
-            self.end_detail(cx);
+            self.leave_detail(cx);
             self.remember_main(cx);
         }
         cx.notify();
@@ -602,10 +648,10 @@ impl Toki {
 
     /// A day chosen in the main window, its page turned to it. A press on
     /// the day already chosen puts the details or the editor away, as one
-    /// on any other day does.
+    /// on any other day does; an editor with words in it stays.
     pub(crate) fn main_choose(&mut self, day: Day, cx: &mut Context<Self>) {
         if day == self.main.day {
-            self.end_detail(cx);
+            self.leave_detail(cx);
             return;
         }
         let page = |d: Day, v: &str| match v {
@@ -621,7 +667,7 @@ impl Toki {
         }
         self.main.day = day;
         self.main.mini_month = None;
-        self.end_detail(cx);
+        self.leave_detail(cx);
         self.read_around(day, cx);
         cx.notify();
     }
@@ -806,12 +852,31 @@ impl Toki {
         theme
     }
 
+    /// The places of the last draw let go as another begins: a thing on the page
+    /// before, or gone from this one, is none to stand by. How tall the rows
+    /// were is kept.
+    fn forget_places(&mut self) {
+        let mut places = self.main.places.borrow_mut();
+        for (key, b) in places.iter().filter(|(k, _)| k.starts_with("main:panel-") || k.starts_with("main:task-")) {
+            self.main.tall.insert(key.clone(), f32::from(b.size.height));
+        }
+        places.clear();
+    }
+
     pub(crate) fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.main.rename_asked.is_some() {
             self.make_rename(window, cx);
         }
         crate::widgets::drawing(window, cx);
         self.main.scrollers.begin();
+        self.forget_places();
+        self.reveal_next(true, window, cx);
+        if self.begun_waiting(true) {
+            let me = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.show_begun(true, cx));
+            });
+        }
         // A long menu's rows scroll under the wheel, over all else.
         self.menus.name(&["main"], &self.main.scrollers);
         let theme = cx.theme().clone();
@@ -880,9 +945,7 @@ impl Toki {
             .children(self.render_notice_in("main-notice", 420., &theme, cx).map(|d| div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().child(d)));
         let pick = Rc::new(|this: &mut Self, _: &'static str, id: SharedString, _: &mut Window, cx: &mut Context<Self>| this.card_pick(&id, cx));
         let close = Rc::new(|this: &mut Self, cx: &mut Context<Self>| {
-            this.menus.close(cx);
-            this.menu_on = None;
-            cx.notify();
+            this.menu_let_be(cx);
         });
         let ours = |m: &crate::menu::Menu| m.what == "main";
         let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, cx) } else { None };
@@ -901,7 +964,13 @@ impl Toki {
             .bg(frame)
             .font(self.font.clone())
             .text_size(px(13.))
+            .capture_key_down(cx.listener(|this, _, _, _| this.near_main = true))
+            .on_action(cx.listener(|this, _: &crate::CloseWindow, window, _| {
+                this.save_main(window);
+                window.remove_window();
+            }))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.near_main = true;
                 this.main.carried = false;
                 this.press_puts_away(cx)
             }))
@@ -951,8 +1020,7 @@ impl Toki {
                 } else if this.main.search_open {
                     this.close_search(window, cx);
                 } else if this.menus.open.is_some() {
-                    this.menus.close(cx);
-                    this.menu_on = None;
+                    this.menu_let_be(cx);
                 } else {
                     this.end_detail(cx);
                 }
@@ -1125,7 +1193,8 @@ impl Toki {
         let flown = self.main.rail_fly;
         let segment = |this: &mut Self, ix: usize, cx: &mut Context<Self>| {
             let section = sections[ix];
-            let (icon, words) = section_look(section);
+            let icon = section_look(section).0;
+            let words = if section == "reminders" { t("Reminders (⌥⌘2)") } else { t("Calendars (⌥⌘1)") };
             let key = format!("main-rail-{section}");
             let open = ix == at;
             let sign = crate::widgets::turned(&key, icon, open);
@@ -1142,7 +1211,7 @@ impl Toki {
                 .cursor_pointer()
                 .bg(wash.opacity(wash.a * 0.6 * if open { 0. } else { lit(&key) }))
                 .child(hover_layer(key))
-                .managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(t(words), window, cx))
+                .managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(words, window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     // Its card out beside the rail; a press on the one out puts it away.
@@ -1585,9 +1654,9 @@ impl Toki {
             .px(px(8. + (cell - 24.) / 2.))
             .items_center()
             .justify_between()
-            .child(step("mini-before", "icons/chevron-left.svg", -1, "⌘[", cx))
+            .child(step("mini-before", "icons/chevron-left.svg", -1, "⌘←", cx))
             .child(title)
-            .child(step("mini-after", "icons/chevron-right.svg", 1, "⌘]", cx));
+            .child(step("mini-after", "icons/chevron-right.svg", 1, "⌘→", cx));
         let letters = crate::sys::weekday_letters();
         let week = h_flex().px(px(8.)).h(px(18.)).children((0..7).map(|n| div().w(px(cell)).flex().justify_center().text_size(px(10.5)).text_color(theme.muted_foreground).child(words(letters.get((n + usize::from(week_start)) % 7).cloned().unwrap_or_default()))));
         // The colors on each day, made once a change.
@@ -1853,22 +1922,9 @@ impl Toki {
                     .cursor_pointer()
                     .child(hover_layer(key))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                swallow_click(window, cx);
-                let id = id.clone();
-                this.edit(
-                    move |c| {
-                        let hidden = if events { &mut c.calendar.hidden_calendars } else { &mut c.calendar.hidden_lists };
-                        match hidden.iter().position(|h| *h == id) {
-                            Some(at) => {
-                                hidden.remove(at);
-                            }
-                            None => hidden.push(id.clone()),
-                        }
-                    },
-                    true,
-                    cx,
-                );
-            }))
+                        swallow_click(window, cx);
+                        this.turn_source(events, &id, !on, cx);
+                    }))
                     .child(
                         div()
                             .relative()
@@ -2157,9 +2213,9 @@ impl Toki {
             .flex_shrink_0()
             .gap(px(if tight { 6. } else { 8. }))
             .items_center()
-            .child(step("icons/chevron-left.svg", -1, "⌘[", cx))
+            .child(step("icons/chevron-left.svg", -1, "⌘←", cx))
             .child(today)
-            .child(step("icons/chevron-right.svg", 1, "⌘]", cx))
+            .child(step("icons/chevron-right.svg", 1, "⌘→", cx))
             .into_any_element()
     }
 
@@ -2185,7 +2241,7 @@ impl Toki {
         let chosen = self.cfg.calendar.time_zone.clone();
         let mac = crate::sys::mac_zone();
         let lead = |z: Option<&str>| SharedString::from(crate::sys::offset_text(crate::sys::zone_offset(z)));
-        let mut entries = vec![crate::menu::Entry::Lead { id: "system".into(), lead: lead(None), label: crate::i18n::tf("The Mac's ({zone})", &[("zone", &mac_place())]).into(), note: crate::sys::zone_name(None).into(), chosen: chosen.is_none() }];
+        let mut entries = vec![crate::menu::Entry::Lead { id: "system".into(), lead: lead(None), label: mac_zone_words().into(), note: crate::sys::zone_name(None).into(), chosen: chosen.is_none() }];
         // The one in use first among the others, then those chosen last.
         let mut others: Vec<String> = chosen.iter().chain(&self.cfg.calendar.recent_zones).filter(|z| Some(z.as_str()) != mac.as_deref()).cloned().collect();
         others.dedup();
@@ -2212,7 +2268,7 @@ impl Toki {
         let Some(under) = self.main.places.borrow().get("main:zone").copied() else { return };
         let chosen = self.cfg.calendar.time_zone.clone();
         let lead = |z: Option<&str>| SharedString::from(crate::sys::offset_text(crate::sys::zone_offset(z)));
-        let mut entries = vec![crate::menu::Entry::Lead { id: "system".into(), lead: lead(None), label: crate::i18n::tf("The Mac's ({zone})", &[("zone", &mac_place())]).into(), note: crate::sys::zone_name(None).into(), chosen: chosen.is_none() }, crate::menu::Entry::Rule];
+        let mut entries = vec![crate::menu::Entry::Lead { id: "system".into(), lead: lead(None), label: mac_zone_words().into(), note: crate::sys::zone_name(None).into(), chosen: chosen.is_none() }, crate::menu::Entry::Rule];
         let mut names: Vec<&str> = crate::sys::ZONES.to_vec();
         if let Some(c) = chosen.as_deref().filter(|c| !names.contains(c)) {
             names.push(c);
@@ -2261,22 +2317,14 @@ impl Toki {
         // A reminder asked for on a day is due on it.
         let asked = day;
         let day = day.unwrap_or(self.main.day);
-        let (calendar, list) = self.defaults.clone();
-        let first = |sources: &[Source], default: Option<String>| default.filter(|d| sources.iter().any(|s| s.id == *d && s.writable)).or_else(|| sources.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
+        let home = self.home_for_new(reminder, source.as_deref(), true);
         let (target, draft) = if reminder {
-            let chosen = source.clone().unwrap_or_else(|| self.main.list.clone());
-            let mut d = toki_core::edit::ReminderDraft::new_on(asked.or((chosen == "today").then_some(self.today)), first(&self.lists, list));
-            if self.lists.iter().any(|s| s.id == chosen && s.writable) {
-                d.list = chosen;
-            }
+            let today = source.as_deref().unwrap_or(&self.main.list) == "today";
+            let d = toki_core::edit::ReminderDraft::new_on(asked.or(today.then_some(self.today)), home);
             (crate::edit::Target::NewReminder, crate::edit::Draft::Reminder(d))
         } else {
             let now = crate::sys::moment(crate::sys::now());
-            let mut d = toki_core::edit::EventDraft::new_on(day, now, first(&self.calendars, calendar), self.first_alerts());
-            // In the calendar asked for, else the one chosen in the sidebar.
-            if let Some(id) = source.or_else(|| self.main.calendar.clone()).filter(|id| self.calendars.iter().any(|s| s.id == *id && s.writable)) {
-                d.calendar = id;
-            }
+            let d = toki_core::edit::EventDraft::new_on(day, now, home, self.first_alerts());
             (crate::edit::Target::NewEvent, crate::edit::Draft::Event(d))
         };
         // Beside the place asked from, the day's place on the page, or the
@@ -2342,8 +2390,8 @@ impl Toki {
                         crate::views::Owned::Event(e) => event_key(e),
                         crate::views::Owned::Reminder(r) => row_key(r),
                     };
-                    let open = self.detail.as_ref().is_some_and(|o| o.key == key);
-                    let tall = self.main.places.borrow().get(&format!("main:panel-{key}")).map(|b| f32::from(b.size.height));
+                    let open = self.reveals(&key) || self.detail.as_ref().is_some_and(|o| o.key == key);
+                    let tall = self.main.tall.get(&format!("main:panel-{key}")).copied();
                     if !rows.passes(tall, open) {
                         rows.row(self.panel_row(item, &theme, cx));
                     }
@@ -2438,6 +2486,7 @@ impl Toki {
             .child(hover_layer(hover))
             .when(shown > 0. && shown < 1., |d| d.child(next_frame()))
             .child(crate::widgets::placed(&places, at))
+            .children(self.mark(&key, ink, Corners::all(px(8.))))
             .child(div().absolute().left(px(5.)).top(px(6.)).bottom(px(6.)).w(px(3.)).rounded_full().bg(ink))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
@@ -2500,6 +2549,12 @@ pub(crate) fn section_look(section: &str) -> (&'static str, &'static str) {
 /// A section's mark, Onyx's vault's: its icon on a tile of the accent.
 fn section_mark(icon: &'static str, size: f32, theme: &gpui_component::Theme) -> AnyElement {
     div().size(px(size)).flex_shrink_0().rounded(px(size * 0.28)).bg(theme.primary).flex().items_center().justify_center().child(Icon::default().path(icon).with_size(px(size * 0.66)).text_color(theme.primary_foreground)).into_any_element()
+}
+
+/// The Mac's own zone, as the list of zones and the card's way back to it have
+/// it.
+pub(crate) fn mac_zone_words() -> String {
+    crate::i18n::tf("The Mac's ({zone})", &[("zone", &mac_place())])
 }
 
 /// The Mac's own zone as Follow the Mac names it: its city, or its name

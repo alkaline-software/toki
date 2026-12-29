@@ -47,7 +47,7 @@ impl Toki {
         if !self.is_calendar() {
             self.main_mode(false, cx);
         }
-        self.end_detail(cx);
+        self.leave_detail(cx);
         self.menus.close(cx);
         let places = self.main.places.borrow();
         let Some(under) = ["main:title", "main:nav"].iter().find_map(|k| places.get(*k).copied()).filter(|b| b.size.width > px(0.)) else { return };

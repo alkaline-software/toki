@@ -204,7 +204,7 @@ impl Toki {
         if !self.renamable(events, &id) {
             return;
         }
-        self.end_detail(cx);
+        self.leave_detail(cx);
         self.main.rename_asked = Some((events, id));
         cx.notify();
     }

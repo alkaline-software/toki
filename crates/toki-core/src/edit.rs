@@ -4,12 +4,14 @@
 //! thing as it was is written, so a field the editor does not show (an
 //! event's people, a second alarm, a place picked on a map) stays as it is.
 
+use serde::{Deserialize, Serialize};
+
 use crate::agenda::{Due, Event, Moment, Reminder};
 use crate::day::Day;
 use crate::ics::Rule;
 
 /// An event as the editor has it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EventDraft {
     pub calendar: String,
     pub title: String,
@@ -66,7 +68,7 @@ pub struct EndRead {
 
 /// The time zone an event's hours are read in, as the system's Calendar
 /// has them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventZone {
     /// The zone the calendar is shown in: a new event's.
     #[default]
@@ -88,11 +90,16 @@ impl EventDraft {
         Self { calendar: e.source.clone(), title: e.title.clone(), all_day: e.all_day, from: e.from, to, location: e.location.clone().unwrap_or_default(), notes: e.notes.clone().unwrap_or_default(), url: e.url.clone().unwrap_or_default(), repeat: e.rule.clone(), skips: Vec::new(), alerts: e.alerts.iter().copied().take(MOST_ALERTS).collect(), alerts_given: false, zone: e.zone.clone().map_or(EventZone::Floating, EventZone::In) }
     }
 
-    /// A new event on `day`: today at the next whole hour that has room
-    /// before midnight, another day at nine, an hour long.
+    /// A new event on `day`, an hour long: today at the next whole hour,
+    /// another day at nine. After eleven at night no hour of today is left,
+    /// and it is tomorrow's, at nine.
     pub fn new_on(day: Day, now: Moment, calendar: String, first: FirstAlerts) -> Self {
-        let hour = if day == now.day && now.minute < 23 * 60 { (now.minute / 60 + 1) * 60 } else { FIRST_HOUR };
-        Self::new_at(Moment { day, minute: hour.min(23 * 60) }, calendar, first)
+        let from = match now.minute / 60 {
+            _ if day != now.day => Moment { day, minute: FIRST_HOUR },
+            23 => Moment { day: day.plus(1), minute: FIRST_HOUR },
+            hour => Moment { day, minute: (hour + 1) * 60 },
+        };
+        Self::new_at(from, calendar, first)
     }
 
     /// A new event from then, an hour long, with the alert new events begin
@@ -182,7 +189,7 @@ impl Changed {
 }
 
 /// A reminder as the editor has it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReminderDraft {
     pub list: String,
     pub title: String,
@@ -195,16 +202,19 @@ pub struct ReminderDraft {
     /// Minutes before the time it is due that the system tells the person;
     /// none without a time.
     pub alert: Option<i32>,
+    /// Ticked off: one put away and brought back is as it was.
+    #[serde(default)]
+    pub done: bool,
 }
 
 impl ReminderDraft {
     pub fn of(r: &Reminder) -> Self {
-        Self { list: r.source.clone(), title: r.title.clone(), due: r.due, repeat: r.rule.clone(), priority: r.priority, notes: r.notes.clone().unwrap_or_default(), url: r.url.clone().unwrap_or_default(), alert: r.alert }
+        Self { list: r.source.clone(), title: r.title.clone(), due: r.due, repeat: r.rule.clone(), priority: r.priority, notes: r.notes.clone().unwrap_or_default(), url: r.url.clone().unwrap_or_default(), alert: r.alert, done: r.done }
     }
 
     /// A new reminder, due on `day` with no time, or on none.
     pub fn new_on(day: Option<Day>, list: String) -> Self {
-        Self { list, title: String::new(), due: day.map(|d| Due { year: d.year, month: d.month, day: d.day, time: None }), repeat: None, priority: 0, notes: String::new(), url: String::new(), alert: None }
+        Self { list, title: String::new(), due: day.map(|d| Due { year: d.year, month: d.month, day: d.day, time: None }), repeat: None, priority: 0, notes: String::new(), url: String::new(), alert: None, done: false }
     }
 
     pub fn changed(&self, was: &Self) -> Changed {
@@ -353,6 +363,7 @@ pub fn as_reminder(e: &EventDraft, list: String, was: Option<&ReminderDraft>) ->
         notes: e.notes.clone(),
         url: e.url.clone(),
         alert: (!e.all_day).then(|| as_told(e)).flatten(),
+        done: false,
     }
 }
 
@@ -571,6 +582,11 @@ mod tests {
         // Late at night it starts at eleven and runs past midnight.
         let late = EventDraft::new_on(now.day, at(2026, 12, 21, 22, 50), "c".into(), NONE);
         assert_eq!((late.from, late.to), (at(2026, 12, 21, 23, 0), at(2026, 12, 22, 0, 0)));
+        // After eleven no hour of the day is left: the next day's, at nine.
+        for (h, mi) in [(23, 0), (23, 59)] {
+            let later = EventDraft::new_on(Day::new(2026, 12, 31), at(2026, 12, 31, h, mi), "c".into(), NONE);
+            assert_eq!((later.from, later.to), (at(2027, 1, 1, 9, 0), at(2027, 1, 1, 10, 0)));
+        }
     }
 
     #[test]
@@ -638,6 +654,19 @@ mod tests {
         // After the start already, or at it, and on a later day: as given.
         assert_eq!(end(day(24, 9, 0), day(24, 9, 0), true), day(24, 9, 0));
         assert_eq!(end(day(24, 9, 0), day(26, 2, 0), true), day(26, 2, 0));
+    }
+
+    #[test]
+    fn a_draft_is_written_down_and_read_back_whole() {
+        let mut e = EventDraft::new_on(Day::new(2026, 12, 24), at(2026, 12, 21, 8, 0), "c".into(), FirstAlerts { timed: Some(15), all_day: None });
+        (e.title, e.zone, e.skips) = ("晚饭 \"8pm\"".into(), EventZone::In("Asia/Tokyo".into()), vec![1_798_000_000.]);
+        e.repeat = Some(Rule { end: Some(crate::ics::End::After(5)), days: vec![(0, 1)], ..Rule::plain(crate::agenda::Every::Week, 2) });
+        let read: EventDraft = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert_eq!(read, e);
+        let mut r = ReminderDraft::new_on(Some(Day::new(2026, 12, 24)), "l".into());
+        r.set_time(Some(600));
+        let read: ReminderDraft = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(read, r);
     }
 
     #[test]

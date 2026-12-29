@@ -213,7 +213,7 @@ impl Toki {
             _ => self.general_rows(cx),
         };
         let title = SECTIONS.iter().find(|(k, _, _)| *k == section).map(|(_, name, _)| t(name)).unwrap_or(t("General"));
-        let list = self.render_font_list(window, cx);
+        let list = self.render_font_list(window, cx).or_else(|| self.render_cities(cx));
         let aside = match section {
             "general" => Some(self.language_pill(cx)),
             "fonts" => self.fetch_all_pill(cx),
@@ -250,6 +250,8 @@ impl Toki {
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.faces.open() {
                     this.font_list_close(window, cx);
+                } else if this.cities.is_open() {
+                    this.shut_cities(window, cx);
                 } else if this.menus.open.is_some() {
                     this.menus.close(cx);
                     cx.notify();
@@ -343,9 +345,7 @@ impl Toki {
                             this.settings_scroll.set_offset(point(px(0.), px(0.)));
                             this.menus.close(cx);
                             this.faces.shut();
-                            let mut ui = crate::ui_state::UiState::load();
-                            ui.settings_section = Some(key.to_string());
-                            ui.save();
+                            this.cities.shut();
                         }
                         cx.notify();
                     }))
@@ -455,6 +455,8 @@ impl Toki {
             crate::sys::set_menu_bar_shown(on);
             if !on {
                 this.close(cx);
+                // No card opens from here on.
+                this.take_begun_along();
             }
         }), cx);
         // The picture at the start of the controls and what is done with
@@ -591,6 +593,7 @@ impl Toki {
             }))
         });
         let lunar = self.motion.switch("lunar", self.lunar(), Rc::new(|this: &mut Self, on, _, cx| this.edit(|c| c.calendar.lunar = Some(on), false, cx)), cx);
+        let city = self.city_pill(weather_on, cx);
         let beside = |choice: AnyElement, on: bool, switch: AnyElement| h_flex().gap(px(10.)).items_center().child(crate::widgets::dimmed(choice, !on)).child(switch).into_any_element();
         vec![
             line(t("Week starts on"), None, week.into_any_element(), &theme),
@@ -598,6 +601,7 @@ impl Toki {
             line(t("Week numbers"), None, numbers, &theme),
             line(t("Second calendar"), None, beside(second_pill.into_any_element(), second_on, lunar), &theme),
             line(t("Weather"), None, beside(units.into_any_element(), weather_on, weather), &theme),
+            line(t("Weather city"), None, city, &theme),
         ]
     }
 
@@ -723,22 +727,7 @@ impl Toki {
             .cursor_pointer()
             .child(div().absolute().inset_0().rounded(px(PILL_H / 2.)).bg(theme.foreground.opacity(0.07 * lit(&hover))))
             .child(hover_layer(hover))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let id = id.clone();
-                this.edit(
-                    move |c| {
-                        let hidden = if kind == Kind::Events { &mut c.calendar.hidden_calendars } else { &mut c.calendar.hidden_lists };
-                        match hidden.iter().position(|h| *h == id) {
-                            Some(at) => {
-                                hidden.remove(at);
-                            }
-                            None => hidden.push(id.clone()),
-                        }
-                    },
-                    true,
-                    cx,
-                );
-            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.turn_source(kind == Kind::Events, &id, !on, cx)))
             .child(div().relative().flex_shrink_0().size(px(8.)).rounded_full().bg(mix(ink, over, at)))
             .child(div().relative().min_w_0().truncate().text_size(px(13.)).text_color(mix(theme.muted_foreground, over, at)).child(s.title.clone()))
             .when(filled.is_some(), |d| d.child(crate::widgets::next_frame()))

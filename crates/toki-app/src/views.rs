@@ -148,6 +148,13 @@ impl Toki {
         let items: Vec<Item> = self.on(day).into_iter().filter(|i| !matches!(i, Item::Event(e) if skip.contains(&event_key(e)))).collect();
         let room = room.saturating_sub(lanes);
         let (shown, more) = if items.len() + hidden > room { (room.saturating_sub(1).min(items.len()), items.len() + hidden - room.saturating_sub(1).min(items.len())) } else { (items.len(), 0) };
+        // One just shown that the square has no room for is marked where it is
+        // counted.
+        let keys: Vec<String> = items.iter().skip(shown).map(|i| match i {
+            Item::Event(e) => event_key(e),
+            Item::Reminder(r) => row_key(r),
+        }).collect();
+        let counted = self.marks_any(keys.iter().map(String::as_str)).and_then(|key| self.mark(&key, theme.link, Corners::all(px(4.))));
         let owned: Vec<Owned> = items.iter().take(shown).map(|i| match i {
             Item::Event(e) => Owned::Event((*e).clone()),
             Item::Reminder(r) => Owned::Reminder((*r).clone()),
@@ -220,7 +227,10 @@ impl Toki {
                     .when(more > 0, |d| {
                         d.child(
                             div()
-                                .px(px(8.))
+                                .relative()
+                                .children(counted)
+                                .mx(px(4.))
+                                .px(px(4.))
                                 .text_size(px(12.5))
                                 .text_color(theme.muted_foreground)
                                 .whitespace_nowrap()
@@ -277,6 +287,7 @@ impl Toki {
                     })
                     .child(hover_layer(hover))
                     .child(crate::widgets::placed(&places, at))
+                    .children(self.mark(&key, ink, Corners { top_left: ends_round(begins), bottom_left: ends_round(begins), top_right: ends_round(ends), bottom_right: ends_round(ends) }))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         swallow_click(window, cx);
                         if this.let_go() {
@@ -350,6 +361,7 @@ impl Toki {
             })
             .child(hover_layer(hover))
             .child(crate::widgets::placed(&places, at))
+            .children(self.mark(&key, ink, Corners::all(px(4.))))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 if this.let_go() {
@@ -718,6 +730,7 @@ impl Toki {
                                     .when(roomy, |d| d.children(place_name.map(|p| h_flex().gap(px(5.)).items_center().text_size(px(12.5)).text_color(theme.muted_foreground).child(Icon::default().path("icons/map-pin.svg").with_size(px(12.))).child(div().min_w_0().truncate().child(words(p)))))),
                             ),
                     )
+                    .children(self.mark(&key, ink, Corners::all(px(7.))))
                     .when(mine && starts, |d| d.child(foot_end(&place, &thing, Hold::Start, day, cx)))
                     .when(mine && ends, |d| d.child(foot_end(&place, &thing, Hold::End, day, cx))),
             )
@@ -727,11 +740,15 @@ impl Toki {
     /// An event made at a time of a day, beside where it was asked for.
     pub(crate) fn main_new_at(&mut self, day: Day, minute: u16, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.main.places.borrow_mut().insert("main:at".into(), Bounds::new(at - point(px(2.), px(2.)), size(px(4.), px(4.))));
-        let (calendar, _) = self.defaults.clone();
-        let calendar = calendar.filter(|d| self.calendars.iter().any(|s| s.id == *d && s.writable)).or_else(|| self.calendars.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
+        let calendar = self.home_for_new(false, None, true);
         let draft = toki_core::edit::EventDraft::new_at(toki_core::agenda::Moment { day, minute }, calendar, self.first_alerts());
         self.open_editor("main:at".into(), crate::edit::Target::NewEvent, None, crate::edit::Draft::Event(draft), cx);
     }
+}
+
+/// A bar's end: round where the event begins or ends, square where it goes on.
+fn ends_round(round: bool) -> Pixels {
+    px(if round { 4. } else { 0. })
 }
 
 /// What is in the hand, off the page by its shadow.

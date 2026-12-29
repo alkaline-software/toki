@@ -11,10 +11,12 @@
 mod arrive;
 mod assets;
 mod avatar;
+mod begun;
 mod browser;
 mod bubble;
 mod card;
 mod carry;
+mod cities;
 mod csd;
 mod days;
 mod detail;
@@ -44,6 +46,7 @@ mod repeating;
 mod second;
 mod settings;
 mod share;
+mod shown;
 mod sight;
 mod sources;
 mod stand;
@@ -75,8 +78,13 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-[", card::MonthBefore, on_card),
         KeyBinding::new("secondary-]", card::MonthAfter, on_card),
         KeyBinding::new("secondary-t", card::Today, on_card),
+        KeyBinding::new("secondary-left", card::MonthBefore, on_card),
+        KeyBinding::new("secondary-right", card::MonthAfter, on_card),
         KeyBinding::new("secondary-1", card::CalendarTab, on_card),
         KeyBinding::new("secondary-2", card::RemindersTab, on_card),
+        // The main window's keys for the two, on the card too.
+        KeyBinding::new("secondary-alt-1", card::CalendarTab, on_card),
+        KeyBinding::new("secondary-alt-2", card::RemindersTab, on_card),
         KeyBinding::new("secondary-shift-p", card::TogglePin, on_card),
         KeyBinding::new("secondary-z", card::UndoTick, on_card),
         KeyBinding::new("secondary-shift-z", card::RedoTick, on_card),
@@ -90,15 +98,22 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-tab", detail::PrevField, Some(detail::CONTEXT)),
         KeyBinding::new("secondary-e", detail::EditThing, Some(detail::CONTEXT)),
         KeyBinding::new("secondary-backspace", detail::DeleteThing, Some(detail::CONTEXT)),
+        // After ⌘⌫, which is the menu's: it shows an action's first key.
+        KeyBinding::new("backspace", detail::DeleteThing, Some(detail::CONTEXT)),
+        KeyBinding::new("delete", detail::DeleteThing, Some(detail::CONTEXT)),
         KeyBinding::new("escape", Escape, Some(settings::SETTINGS_CONTEXT)),
         KeyBinding::new("secondary-,", OpenSettings, None),
-        KeyBinding::new("secondary-1", shell::ShowCalendar, on_main),
-        KeyBinding::new("secondary-2", shell::ShowReminders, on_main),
-        KeyBinding::new("secondary-alt-1", shell::ShowDay, on_main),
-        KeyBinding::new("secondary-alt-2", shell::ShowWeek, on_main),
-        KeyBinding::new("secondary-alt-3", shell::ShowMonth, on_main),
-        KeyBinding::new("secondary-alt-4", shell::ShowYear, on_main),
+        // The views' are Apple's Calendar's; the two sections have the keys
+        // the views had.
+        KeyBinding::new("secondary-1", shell::ShowDay, on_main),
+        KeyBinding::new("secondary-2", shell::ShowWeek, on_main),
+        KeyBinding::new("secondary-3", shell::ShowMonth, on_main),
+        KeyBinding::new("secondary-4", shell::ShowYear, on_main),
+        KeyBinding::new("secondary-alt-1", shell::ShowCalendar, on_main),
+        KeyBinding::new("secondary-alt-2", shell::ShowReminders, on_main),
         KeyBinding::new("secondary-f", shell::Search, on_main),
+        KeyBinding::new("secondary-left", shell::PageBefore, on_main),
+        KeyBinding::new("secondary-right", shell::PageAfter, on_main),
         KeyBinding::new("secondary-[", shell::PageBefore, on_main),
         KeyBinding::new("secondary-]", shell::PageAfter, on_main),
         KeyBinding::new("secondary-t", shell::GoToday, on_main),
@@ -116,6 +131,10 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-e", shell::EditOpen, on_card),
         KeyBinding::new("secondary-backspace", shell::DeleteOpen, on_main),
         KeyBinding::new("secondary-backspace", shell::DeleteOpen, on_card),
+        KeyBinding::new("backspace", shell::DeleteOpen, on_main),
+        KeyBinding::new("backspace", shell::DeleteOpen, on_card),
+        KeyBinding::new("delete", shell::DeleteOpen, on_main),
+        KeyBinding::new("delete", shell::DeleteOpen, on_card),
         // The same actions as a field's, which has them first.
         KeyBinding::new("secondary-c", input::Copy, on_main),
         KeyBinding::new("secondary-c", input::Copy, on_card),
@@ -206,6 +225,8 @@ fn app_menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action(t("Today"), shell::GoToday),
                 MenuItem::action(t("Go to Date…"), shell::GoToDate),
+                MenuItem::action(t("Previous"), shell::PageBefore),
+                MenuItem::action(t("Next"), shell::PageAfter),
                 MenuItem::separator(),
                 MenuItem::action(t("Sidebar"), shell::ToggleSidebar),
             ],
@@ -398,7 +419,9 @@ fn main() {
         cx.bind_keys(key_bindings());
         set_menus(cx);
 
-        cx.on_app_quit(|_| {
+        cx.on_app_quit(|cx| {
+            // What is begun in an editor, as it is now.
+            toki::get(cx).update(cx, |m, cx| m.write_begun(cx));
             ui_state::finish();
             async {}
         })
@@ -410,8 +433,23 @@ fn main() {
             if m.read(cx).settings.is_some_and(|h| h.window_id() == id) {
                 m.update(cx, |m, cx| m.settings_closed(cx));
             }
+            if m.read(cx).main.window.is_some_and(|h| h.window_id() == id) {
+                m.update(cx, |m, cx| m.main_closed(cx));
+            }
         })
         .detach();
+
+        // A script's windows are drawn though they are covered.
+        if sys::behind() {
+            cx.spawn(async move |cx| loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                let covered: Vec<sys::Unseen> = cx.update(|cx| cx.windows().into_iter().filter_map(|w| w.update(cx, |_, window, _| sys::unseen(window)).ok().flatten()).collect());
+                for w in covered {
+                    w.frame();
+                }
+            })
+            .detach();
+        }
 
         if probe {
             let clicks = go.as_deref().map_or(0, |g| g.split(';').filter(|s| *s == "click" && !sys::behind()).count());
@@ -478,4 +516,41 @@ fn main() {
         })
         .detach();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{card, detail, key_bindings, shell};
+    use gpui::Action;
+
+    /// The keys an action has in a window, in the order they are bound.
+    fn keys(action: &dyn Action, window: &str) -> Vec<String> {
+        let mine = |b: &gpui::KeyBinding| b.action().partial_eq(action) && b.predicate().is_some_and(|p| p.to_string() == window);
+        key_bindings().iter().filter(|b| mine(b)).map(|b| b.keystrokes().iter().map(|k| k.unparse(gpui::OperatingSystem::Mac)).collect::<Vec<_>>().join(" ")).collect()
+    }
+
+    /// The views have the keys Apple's Calendar has them on, and no key is two
+    /// things in a window.
+    #[test]
+    fn a_hand_from_apples_calendar_finds_its_keys() {
+        let main = |a: &dyn Action| keys(a, shell::CONTEXT);
+        assert_eq!([main(&shell::ShowDay), main(&shell::ShowWeek), main(&shell::ShowMonth), main(&shell::ShowYear)], [["cmd-1"], ["cmd-2"], ["cmd-3"], ["cmd-4"]]);
+        assert_eq!((main(&shell::PageBefore), main(&shell::PageAfter)), (vec!["cmd-left".to_string(), "cmd-[".into()], vec!["cmd-right".to_string(), "cmd-]".into()]));
+        let all = key_bindings();
+        for (n, a) in all.iter().enumerate() {
+            for b in &all[n + 1..] {
+                let same = a.keystrokes().iter().map(|k| k.unparse(gpui::OperatingSystem::Mac)).eq(b.keystrokes().iter().map(|k| k.unparse(gpui::OperatingSystem::Mac))) && a.predicate().map(|p| p.to_string()) == b.predicate().map(|p| p.to_string());
+                assert!(!same, "{:?} is {} and {}", a.keystrokes(), a.action().name(), b.action().name());
+            }
+        }
+    }
+
+    /// The Edit menu shows an action's first key, and takes it: Delete's is
+    /// ⌘⌫, since a menu with a plain ⌫ would take it from every field.
+    #[test]
+    fn a_plain_delete_key_is_never_the_menus() {
+        for keys in [keys(&shell::DeleteOpen, shell::CONTEXT), keys(&shell::DeleteOpen, card::CONTEXT), keys(&detail::DeleteThing, detail::CONTEXT)] {
+            assert_eq!(keys, ["cmd-backspace", "backspace", "delete"]);
+        }
+    }
 }

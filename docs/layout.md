@@ -4,7 +4,7 @@ Where each part is, a line a file.
 
 ```
 Cargo.toml                 the workspace and the one version
-crates/toki-core/       everything without a window: paths, config, process, update, what is on each day (agenda.rs, kept by day in by_day.rs), the faces fetched (faces.rs, packs.rs), the person kept once for every app of the studio (you.rs, the standards' copy), the weather fetched from MET Norway and summed by day (weather.rs), the CLI
+crates/toki-core/       everything without a window: paths, config, process, update, what is on each day (agenda.rs, kept by day in by_day.rs), the faces fetched (faces.rs, packs.rs), the person kept once for every app of the studio (you.rs, the standards' copy), the weather fetched from MET Norway and summed by day (weather.rs), a city found by its name for it (cities.rs), the CLI
 crates/icons/           the studio's icons and their motion, the standards' copy (`../standards/docs/components.md`)
 crates/file-browser/    the studio's file browser, the standards' copy
 crates/settings-panel/  what the settings are built from, the standards' copy: the sizes, a group, a row, a list's field, the plan of the sections
@@ -14,6 +14,8 @@ crates/toki-app/        the window
   src/card.rs                the calendar under the item: its window, the month, the lists
   src/detail.rs              a row's details, in a window beside it
   src/edit.rs                the editor in that window, a right click's menus, the writes and their ⌘Z
+  src/begun.rs               what is begun in the editor and not saved, kept when its window goes
+  src/shown.rs               what was just written, brought back or found shown where it is and marked; where something new goes
   src/repeating.rs           the card under the editor's repeat: an interval, weekdays, an end, and a rule's name
   src/days.rs                the small month the editor's day, a repeat's end and Go to a date are chosen on
   src/carry.rs               an event carried to another day or time, and pulled longer
@@ -33,6 +35,7 @@ crates/toki-app/        the window
   src/panel.rs               the panel beside the calendar's pages: the week's and the year's sums
   src/second.rs              the second calendar: the Chinese lunar (toki-core's almanac) or another the system keeps, under a day, beside it and beside the year
   src/weather.rs             the weather heading the panel: the day's card, the week's lines, its symbols drawn in layers (assets/icons/weather/)
+  src/cities.rs              the weather's city, found by its name (Settings, Calendar)
   src/tasks.rs               the main window's reminders
   src/bubble.rs              the outline of both: a card with an arrow; how they fade and grow
   src/settings.rs            the settings window: its rail and pages, on the crate settings-panel

@@ -78,6 +78,9 @@ pub struct CalendarConfig {
     /// identifiers. What is not here is shown, so a new one is.
     pub hidden_calendars: Vec<String>,
     pub hidden_lists: Vec<String>,
+    /// The calendars left out before one was shown alone (`show_only`), for
+    /// the same line pressed again; none while none is.
+    pub hidden_before: Option<Vec<String>>,
     /// The time zone the calendar is shown and written in, by its name
     /// (`Asia/Shanghai`); none for the Mac's own.
     pub time_zone: Option<String>,
@@ -95,6 +98,65 @@ pub struct CalendarConfig {
     pub second: Option<String>,
     /// The weather's units: `system`, `metric`, `us` or `uk`.
     pub units: Option<String>,
+    /// The city the weather is for, as the person typed and chose it; none
+    /// for the one of the time zone the calendar is shown in.
+    pub city: Option<City>,
+}
+
+/// A city of the person's own choosing for the weather: what it is called and
+/// where it is.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct City {
+    pub name: String,
+    /// What tells it from another of its name: its state, its country.
+    pub region: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+impl CalendarConfig {
+    /// One calendar alone shown, or, pressed again on it, those shown before.
+    /// Where it was the only one with none kept, all of them.
+    pub fn show_only(&mut self, id: &str, all: &[String]) {
+        if self.shows_only(id, all) {
+            self.hidden_calendars = self.hidden_before.take().filter(|b| b.len() < all.len()).unwrap_or_default();
+            return;
+        }
+        let before = std::mem::replace(&mut self.hidden_calendars, all.iter().filter(|a| *a != id).cloned().collect());
+        self.hidden_before.get_or_insert(before);
+    }
+
+    /// Whether this calendar is the only one of `all` shown.
+    pub fn shows_only(&self, id: &str, all: &[String]) -> bool {
+        all.len() > 1 && all.iter().all(|a| (a == id) != self.hidden_calendars.contains(a))
+    }
+
+    /// A calendar shown, or left out, by the person's own hand: those shown
+    /// before one was alone are let go.
+    pub fn turn_calendar(&mut self, id: &str, shown: bool) {
+        self.hidden_before = None;
+        self.hidden_calendars.retain(|h| h != id);
+        if !shown {
+            self.hidden_calendars.push(id.to_string());
+        }
+    }
+
+    /// The same for a list of reminders.
+    pub fn turn_list(&mut self, id: &str, shown: bool) {
+        self.hidden_lists.retain(|h| h != id);
+        if !shown {
+            self.hidden_lists.push(id.to_string());
+        }
+    }
+
+    /// A calendar or a list something was just put in: in sight from here on,
+    /// among those shown before one was alone too.
+    pub fn bring_in_sight(&mut self, id: &str) {
+        for hidden in [Some(&mut self.hidden_calendars), Some(&mut self.hidden_lists), self.hidden_before.as_mut()].into_iter().flatten() {
+            hidden.retain(|h| h != id);
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -135,5 +197,46 @@ impl Config {
         change(&mut cfg);
         paths::ensure_dirs()?;
         paths::write_json(&paths::config_file(), &serde_json::to_value(&cfg)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CalendarConfig;
+
+    #[test]
+    fn one_shown_alone_brings_the_others_back() {
+        let all: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        let mut c = CalendarConfig { hidden_calendars: vec!["d".into()], ..Default::default() };
+        c.show_only("a", &all);
+        assert!(c.shows_only("a", &all) && !c.shows_only("b", &all));
+        // Another alone, then again: the set from before either.
+        c.show_only("b", &all);
+        assert!(c.shows_only("b", &all));
+        c.show_only("b", &all);
+        assert_eq!((c.hidden_calendars.clone(), c.hidden_before.clone()), (vec!["d".to_string()], None));
+        // Turned by hand meanwhile, the set before is let go, and one that is
+        // alone with none kept brings all of them.
+        c.show_only("a", &all);
+        c.turn_calendar("b", true);
+        assert_eq!(c.hidden_before, None);
+        c.turn_calendar("b", false);
+        assert!(c.shows_only("a", &all));
+        c.show_only("a", &all);
+        assert!(c.hidden_calendars.is_empty());
+        // The one brought in sight stays so once the others are back.
+        c.hidden_calendars = vec!["d".into()];
+        c.show_only("a", &all);
+        c.bring_in_sight("d");
+        assert_eq!(c.hidden_calendars, ["b", "c"]);
+        c.show_only("a", &all);
+        c.show_only("a", &all);
+        assert!(c.hidden_calendars.is_empty());
+    }
+
+    #[test]
+    fn one_calendar_is_never_only() {
+        let c = CalendarConfig::default();
+        assert!(!c.shows_only("a", &["a".into()]));
     }
 }

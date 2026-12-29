@@ -1,7 +1,7 @@
 //! A day, with no clock and no time zone, and the month as it is drawn.
 
 /// A day of the calendar the world shares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Day {
     pub year: i32,
     pub month: u8,
@@ -109,8 +109,9 @@ pub fn lanes(spans: &[(usize, usize)]) -> Vec<usize> {
 }
 
 /// A day as a person types one: `14`, `3/14`, `14.3.2027`, `2027-03-14`,
-/// `20270314`, `March 14`, `14 mars 2027`, `3月14日`, `2027`. What is not said
-/// is `near`'s, the page's: its year, or its month. `day_first` says which of
+/// `20270314`, `March 14`, `14 mars 2027`, `3月14日`, `2027`. A month not said is
+/// `near`'s, the page's, and a day or a month with no year is the one nearest
+/// it: 5 January, typed on December 29, is a week on. `day_first` says which of
 /// two numbers is the day; `months` are their names, in any language, January
 /// first.
 pub fn parse_day(text: &str, near: Day, day_first: bool, months: &[Vec<String>]) -> Option<Day> {
@@ -120,6 +121,9 @@ pub fn parse_day(text: &str, near: Day, day_first: bool, months: &[Vec<String>])
         let day = Day::new(y, u8::try_from(m).ok()?, u8::try_from(d).ok()?);
         ((1..=12).contains(&m) && d >= 1 && Day::from_number(day.number()) == day).then_some(day)
     };
+    // The nearest to the page of a day in every year, the one ahead where two
+    // are as far; the 29th of February is in one year of four, or of eight.
+    let nearest = |m: u32, d: u32| (near.year - 8..=near.year + 8).filter_map(|y| made(y, m, d)).min_by_key(|day| ((day.number() - near.number()).abs(), std::cmp::Reverse(*day)));
     // Its numbers, each with what follows it, and its words.
     let mut numbers: Vec<(u32, String, char)> = Vec::new();
     let mut words: Vec<String> = Vec::new();
@@ -147,21 +151,26 @@ pub fn parse_day(text: &str, near: Day, day_first: bool, months: &[Vec<String>])
     let (y, m, d) = (marked(&['年', '년']), marked(&['月', '월']), marked(&['日', '号', '號', '일']));
     if y.is_some() || m.is_some() || d.is_some() {
         let year = match y {
-            Some(y) => year_of(y)?,
-            None => near.year,
+            Some(y) => Some(year_of(y)?),
+            None => None,
         };
         // A number last with no mark is the day: 3月14.
         let d = d.or_else(|| numbers.last().filter(|n| m.is_some() && n.2 == ' ').map(|n| n.0));
         let month = m.unwrap_or(if y.is_some() && d.is_none() { 1 } else { near.month.into() });
-        return made(year, month, d.unwrap_or(1));
+        let day = d.unwrap_or(1);
+        return match year {
+            Some(year) => made(year, month, day),
+            None if m.is_some() => nearest(month, day),
+            None => made(near.year, month, day),
+        };
     }
     let named = words.iter().find_map(|w| months.iter().position(|names| names.iter().any(|n| { let n = n.to_lowercase(); n == *w || w.chars().count() >= 3 && n.starts_with(w.as_str()) })));
     if let Some(month) = named {
         let month = month as u32 + 1;
         return match numbers.as_slice() {
-            [] => made(near.year, month, 1),
+            [] => nearest(month, 1),
             [a] if a.1.len() == 4 => made(year_of(a.0)?, month, 1),
-            [a] => made(near.year, month, a.0),
+            [a] => nearest(month, a.0),
             [a, b] if a.1.len() == 4 => made(year_of(a.0)?, month, b.0),
             [a, b] => made(year_of(b.0)?, month, a.0),
             _ => None,
@@ -181,7 +190,7 @@ pub fn parse_day(text: &str, near: Day, day_first: bool, months: &[Vec<String>])
         [a, b] => {
             let (m, d) = order(a.0, b.0);
             // The only way it can be read, where the usual one is no day.
-            made(near.year, m, d).or_else(|| made(near.year, d, m))
+            nearest(m, d).or_else(|| nearest(d, m))
         }
         [a, b, c] if a.1.len() == 4 => made(year_of(a.0)?, b.0, c.0),
         [a, b, c] => {
@@ -201,17 +210,35 @@ mod tests {
     fn a_day_is_read_as_people_type_it() {
         let months: Vec<Vec<String>> = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].iter().zip(["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]).map(|(a, b)| vec![a.to_string(), b.to_string()]).collect();
         let read = |t: &str, day_first| parse_day(t, Day::new(2026, 12, 27), day_first, &months).map(|d| (d.year, d.month, d.day));
-        for (typed, is) in [("14", (2026, 12, 14)), ("2027-03-14", (2027, 3, 14)), ("2027/3/14", (2027, 3, 14)), ("20270314", (2027, 3, 14)), ("14 March", (2026, 3, 14)), ("mar 14, 2027", (2027, 3, 14)), ("14 mars 27", (2027, 3, 14)), ("décembre 2027", (2027, 12, 1)), ("Jun", (2026, 6, 1)), ("2027年3月14日", (2027, 3, 14)), ("3月14", (2026, 3, 14)), ("3月", (2026, 3, 1)), ("14日", (2026, 12, 14)), ("2027년 3월 14일", (2027, 3, 14)), ("2027", (2027, 1, 1)), ("2027-03", (2027, 3, 1)), ("3/2027", (2027, 3, 1))] {
+        for (typed, is) in [("14", (2026, 12, 14)), ("2027-03-14", (2027, 3, 14)), ("2027/3/14", (2027, 3, 14)), ("20270314", (2027, 3, 14)), ("14 March", (2027, 3, 14)), ("mar 14, 2027", (2027, 3, 14)), ("14 mars 27", (2027, 3, 14)), ("décembre 2027", (2027, 12, 1)), ("Jun", (2027, 6, 1)), ("2027年3月14日", (2027, 3, 14)), ("3月14", (2027, 3, 14)), ("3月", (2027, 3, 1)), ("14日", (2026, 12, 14)), ("2027년 3월 14일", (2027, 3, 14)), ("2027", (2027, 1, 1)), ("2027-03", (2027, 3, 1)), ("3/2027", (2027, 3, 1))] {
             assert_eq!(read(typed, true), Some(is), "{typed}");
             assert_eq!(read(typed, false), Some(is), "{typed}");
         }
         assert_eq!((read("3/4/27", true), read("3/4/27", false)), (Some((2027, 4, 3)), Some((2027, 3, 4))));
         // Only one way to read it.
-        assert_eq!((read("3/14", true), read("14.3.2027", false)), (Some((2026, 3, 14)), Some((2027, 3, 14))));
+        assert_eq!((read("3/14", true), read("14.3.2027", false)), (Some((2027, 3, 14)), Some((2027, 3, 14))));
         for typed in ["", "31", "30 Feb", "2027-13-01", "tomato", "1/2/3/4", "3000"] {
             let is = if typed == "31" { Some((2026, 12, 31)) } else { None };
             assert_eq!(read(typed, true), is, "{typed}");
         }
+    }
+
+    #[test]
+    fn a_day_with_no_year_is_the_nearest() {
+        let months: Vec<Vec<String>> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().map(|m| vec![m.to_string()]).collect();
+        let read = |t: &str, near: (i32, u8, u8)| parse_day(t, Day::new(near.0, near.1, near.2), true, &months).map(|d| (d.year, d.month, d.day));
+        for typed in ["5 Jan", "5/1", "1月5日", "1月5"] {
+            assert_eq!(read(typed, (2026, 12, 29)), Some((2027, 1, 5)), "{typed}");
+            assert_eq!(read(typed, (2026, 2, 1)), Some((2026, 1, 5)), "{typed}");
+        }
+        // Behind too, and a year said is that year.
+        assert_eq!(read("30 Dec", (2027, 1, 3)), Some((2026, 12, 30)));
+        assert_eq!(read("5 Jan 2026", (2026, 12, 29)), Some((2026, 1, 5)));
+        // Only its month missing, a day is the page's month's.
+        assert_eq!(read("5", (2026, 12, 29)), Some((2026, 12, 5)));
+        // A leap day is in the nearest year that has one.
+        assert_eq!(read("29 Feb", (2026, 12, 29)), Some((2028, 2, 29)));
+        assert_eq!(read("30 Feb", (2026, 12, 29)), None);
     }
 
     #[test]

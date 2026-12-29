@@ -4,9 +4,10 @@
 //! answer's Expires, ask again with If-Modified-Since, and send no more than
 //! four decimals of a place (two are sent: about a kilometer).
 //!
-//! The place is the city of the time zone the calendar is shown in, from the
-//! system's own table of zones (`zone.tab`): no permission is asked for and
-//! nothing finer than a city leaves the Mac. Sunrise and sunset are reckoned
+//! The place is the city the person chose (`cities.rs`), else that of the time
+//! zone the calendar is shown in, from the system's own table of zones
+//! (`zone.tab`): no permission is asked for and nothing finer than a city
+//! leaves the Mac. Sunrise and sunset are reckoned
 //! here, with nothing asked of the network.
 //!
 //! What is kept: each step of the forecast (an hour for the first two or three
@@ -188,10 +189,14 @@ fn http_date(s: &str) -> Option<i64> {
 /// The place of a time zone: its city's latitude and longitude, from the
 /// system's table of zones.
 pub fn place_of(zone: &str) -> Option<(f64, f64)> {
-    // The table comes with the system and does not change while the app
-    // runs: read once.
+    place_in(zone_table(), zone)
+}
+
+/// The system's table of zones. It comes with the system and does not change
+/// while the app runs: read once.
+pub fn zone_table() -> &'static str {
     static TABLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    place_in(TABLE.get_or_init(|| std::fs::read_to_string("/usr/share/zoneinfo/zone.tab").unwrap_or_default()), zone)
+    TABLE.get_or_init(|| std::fs::read_to_string("/usr/share/zoneinfo/zone.tab").unwrap_or_default())
 }
 
 /// The same, from the table's words.
@@ -280,10 +285,15 @@ impl Climate {
         paths::write_json(&Self::path(), &serde_json::to_value(self)?)
     }
 
+    /// Whether it is for this place.
+    pub fn is_for(&self, (lat, lon): (f64, f64)) -> bool {
+        (self.lat - round2(lat)).abs() < 1e-6 && (self.lon - round2(lon)).abs() < 1e-6
+    }
+
     /// Whether it is for this place and year, fetched today, with its days
     /// (one kept before it held them is fetched again).
-    pub fn fresh(&self, (lat, lon): (f64, f64), today: Day) -> bool {
-        (self.lat - round2(lat)).abs() < 1e-6 && (self.lon - round2(lon)).abs() < 1e-6 && self.year == today.year && self.fetched == today.number() && !self.days.is_empty()
+    pub fn fresh(&self, place: (f64, f64), today: Day) -> bool {
+        self.is_for(place) && self.year == today.year && self.fetched == today.number() && !self.days.is_empty()
     }
 }
 

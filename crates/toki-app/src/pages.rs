@@ -8,13 +8,16 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use std::collections::HashMap;
 
+use toki_core::agenda::Event;
 use toki_core::day::{grid, month_from, Day};
 
-use crate::card::seen;
+use crate::card::{named, seen};
 use crate::fonts::words;
 use crate::i18n::t;
 use crate::sys::{day_text, time_text, Shape};
+use crate::shown::Found;
 use crate::toki::{color, Toki};
+use crate::views::Owned;
 use crate::widgets::{Lights as _, lighting, lit, next_frame, point_at, swallow_click};
 
 /// A day of the year's page as it is painted: its place in the month's
@@ -216,16 +219,19 @@ impl Toki {
     pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.main.search_input.is_none() {
             let input = cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(t("Search events and reminders")));
-            cx.subscribe_in(&input, window, |this: &mut Self, _, ev: &gpui_component::input::InputEvent, _, cx| {
-                if matches!(ev, gpui_component::input::InputEvent::Change) {
+            cx.subscribe_in(&input, window, |this: &mut Self, _, ev: &gpui_component::input::InputEvent, window, cx| match ev {
+                gpui_component::input::InputEvent::Change => {
+                    this.search_go_to(0, cx);
                     this.run_search(cx);
                 }
+                gpui_component::input::InputEvent::PressEnter { .. } => this.search_take(None, window, cx),
+                _ => {}
             })
             .detach();
             self.main.search_input = Some(input);
         }
         self.main.search_open = true;
-        self.end_detail(cx);
+        self.leave_detail(cx);
         if let Some(input) = self.main.search_input.clone() {
             input.update(cx, |s, cx| {
                 s.focus(window, cx);
@@ -233,6 +239,42 @@ impl Toki {
             });
         }
         cx.notify();
+    }
+
+    /// What was found, as the list has it: the events from today on first, then
+    /// those before, the latest first, then the reminders.
+    fn search_found(&self, cx: &App) -> Vec<Owned> {
+        let typed = self.main.search_input.as_ref().map(|i| i.read(cx).value().to_string()).unwrap_or_default();
+        let words = toki_core::agenda::search_words(&typed);
+        let now = crate::sys::now();
+        let mut events: Vec<&Event> = self.main.search_hits.iter().collect();
+        events.sort_by(|a, b| (a.end < now).cmp(&(b.end < now)).then(if a.end < now { b.start.total_cmp(&a.start) } else { a.start.total_cmp(&b.start) }));
+        let reminders = self.reminders.iter().filter(|r| !r.done && toki_core::agenda::matches(&[Some(r.title.as_str()), r.notes.as_deref()], &words));
+        events.into_iter().take(60).cloned().map(Owned::Event).chain(reminders.take(30).cloned().map(Owned::Reminder)).collect()
+    }
+
+    /// The keys on the nth thing found, in sight.
+    fn search_go_to(&mut self, n: usize, cx: &mut Context<Self>) {
+        self.main.search_at = n;
+        self.main.search_scroll.scroll_to_item(n);
+        cx.notify();
+    }
+
+    /// ↑ and ↓ among the things found, the field keeping the keyboard.
+    pub(crate) fn search_step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let n = self.search_found(cx).len();
+        if n > 0 {
+            let at = (self.main.search_at.min(n - 1) as isize + by).clamp(0, n as isize - 1);
+            self.search_go_to(at as usize, cx);
+        }
+    }
+
+    /// The thing the keys are on, or the nth, pressed: the search goes, and the
+    /// thing itself is opened where it is on its page.
+    pub(crate) fn search_take(&mut self, n: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thing) = self.search_found(cx).into_iter().nth(n.unwrap_or(self.main.search_at)) else { return };
+        self.close_search(window, cx);
+        self.show_thing(true, Found::of(&thing), true, cx);
     }
 
     pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -277,39 +319,29 @@ impl Toki {
     pub(crate) fn render_search(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let Some(input) = self.main.search_input.clone() else { return div().into_any_element() };
-        let typed = input.read(cx).value().to_string();
-        let words = toki_core::agenda::search_words(&typed);
-        let now = crate::sys::now();
-        let mut events = self.main.search_hits.clone();
-        events.sort_by(|a, b| (a.end < now).cmp(&(b.end < now)).then(if a.end < now { b.start.total_cmp(&a.start) } else { a.start.total_cmp(&b.start) }));
-        events.truncate(60);
-        let reminders: Vec<toki_core::agenda::Reminder> = self.reminders.iter().filter(|r| !r.done && toki_core::agenda::matches(&[Some(r.title.as_str()), r.notes.as_deref()], &words)).take(30).cloned().collect();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for e in &events {
-            let ink = self.source(&e.source).map_or(theme.muted_foreground, |s| seen(color(s), &theme));
-            let when = if e.all_day { day_text(Shape::Medium, e.from.day) } else { format!("{}  {}", day_text(Shape::Medium, e.from.day), time_text(e.from.minute)) };
-            let day = e.from.day;
-            let place = self.source(&e.source).map(|s| s.title.clone()).unwrap_or_default();
-            rows.push(self.search_row(format!("search-e-{}-{}", e.id, e.start as i64), div().w(px(4.)).h(px(30.)).rounded(px(2.)).bg(ink).into_any_element(), e.title.clone(), when, place, &theme, cx, move |this, window, cx| {
-                this.close_search(window, cx);
-                this.main_choose(day, cx);
-                if !this.is_calendar() {
-                    let scale = this.scale();
-                    this.main_show(scale, cx);
-                }
-            }));
-        }
-        for r in &reminders {
-            let ink = self.source(&r.source).map_or(theme.muted_foreground, |s| seen(color(s), &theme));
-            let when = r.due.map(|d| format!("{}{}", day_text(Shape::Medium, d.on()), d.minute().map(|m| format!("  {}", time_text(m))).unwrap_or_default())).unwrap_or_default();
-            let list = r.source.clone();
-            let place = self.source(&r.source).map(|s| s.title.clone()).unwrap_or_default();
-            rows.push(self.search_row(format!("search-r-{}", r.id), Icon::default().path("icons/circle.svg").with_size(px(15.)).text_color(ink).into_any_element(), r.title.clone(), when, place, &theme, cx, move |this, window, cx| {
-                this.close_search(window, cx);
-                this.main.list = list.clone();
-                this.main_show("reminders", cx);
-            }));
-        }
+        let found = self.search_found(cx);
+        // What was found is fewer than it was: the keys stay on one of it.
+        self.main.search_at = self.main.search_at.min(found.len().saturating_sub(1));
+        let rows: Vec<AnyElement> = found
+            .into_iter()
+            .enumerate()
+            .map(|(n, thing)| {
+                let (key, title, source, when, reminder) = match &thing {
+                    Owned::Event(e) => {
+                        let when = if e.all_day { day_text(Shape::Medium, e.from.day) } else { format!("{}  {}", day_text(Shape::Medium, e.from.day), time_text(e.from.minute)) };
+                        (format!("search-e-{}-{}", e.id, e.start as i64), named(e.title.clone()), e.source.clone(), when, false)
+                    }
+                    Owned::Reminder(r) => {
+                        let when = r.due.map(|d| format!("{}{}", day_text(Shape::Medium, d.on()), d.minute().map(|m| format!("  {}", time_text(m))).unwrap_or_default())).unwrap_or_default();
+                        (format!("search-r-{}", r.id), named(r.title.clone()), r.source.clone(), when, true)
+                    }
+                };
+                let ink = self.source(&source).map_or(theme.muted_foreground, |s| seen(color(s), &theme));
+                let place = self.source(&source).map(|s| s.title.clone()).unwrap_or_default();
+                let mark = if reminder { Icon::default().path("icons/circle.svg").with_size(px(15.)).text_color(ink).into_any_element() } else { div().w(px(4.)).h(px(30.)).rounded(px(2.)).bg(ink).into_any_element() };
+                self.search_row(n, key, mark, title, when, place, &theme, cx)
+            })
+            .collect();
         let focus = input.read(cx).focus_handle(cx);
         self.main.scrollers.name_over(&self.main.search_scroll);
         let any = !rows.is_empty();
@@ -346,6 +378,16 @@ impl Toki {
                             .items_center()
                             .when(any, |d| d.border_b_1().border_color(theme.border))
                             .child(Icon::default().path("icons/search.svg").with_size(px(17.)).text_color(theme.muted_foreground))
+                            // Before the field, whose own ↑ and ↓ go to its
+                            // start and end.
+                            .capture_action(cx.listener(|this, _: &gpui_component::input::MoveUp, _, cx| {
+                                this.search_step(-1, cx);
+                                cx.stop_propagation();
+                            }))
+                            .capture_action(cx.listener(|this, _: &gpui_component::input::MoveDown, _, cx| {
+                                this.search_step(1, cx);
+                                cx.stop_propagation();
+                            }))
                             .child(div().id("main-search-field").track_focus(&focus).flex_1().min_w_0().text_size(px(15.)).child(gpui_component::input::Input::new(&input).appearance(false).bordered(false))),
                     )
                     .when(any, |d| d.child(v_flex().relative().flex_1().min_h_0().child(v_flex().id("main-search-hits").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.main.search_scroll).p(px(8.)).children(rows)).vertical_scrollbar(&self.main.search_scroll))),
@@ -353,12 +395,15 @@ impl Toki {
             .into_any_element()
     }
 
-    /// One thing found: its mark, its name, when it is and where it is
-    /// kept; a press does `go`.
+    /// One thing found: its mark, its name, when it is and where it is kept, on
+    /// a plate while the keys or the pointer are on it: the pointer takes the
+    /// keys' place along, so one is lit at a time.
     #[allow(clippy::too_many_arguments)]
-    fn search_row(&mut self, key: String, mark: AnyElement, title: String, when: String, place: String, theme: &gpui_component::Theme, cx: &mut Context<Self>, go: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static) -> AnyElement {
+    fn search_row(&mut self, n: usize, key: String, mark: AnyElement, title: String, when: String, place: String, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.motion.amount(&format!("main-search-on-{n}"), n == self.main.search_at, cx);
+        let plate = on.unwrap_or(if n == self.main.search_at { 1. } else { 0. });
         h_flex()
-            .id(ElementId::Name(key.clone().into()))
+            .id(ElementId::Name(key.into()))
             .relative()
             .h(px(48.))
             .flex_shrink_0()
@@ -367,13 +412,20 @@ impl Toki {
             .items_center()
             .rounded(px(9.))
             .cursor_pointer()
-            .lights(key, theme.foreground.opacity(0.06))
+            .bg(theme.foreground.opacity(0.08 * plate))
+            .when(on.is_some(), |d| d.child(next_frame()))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.main.search_at != n {
+                    this.main.search_at = n;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
-                go(this, window, cx);
+                this.search_take(Some(n), window, cx);
             }))
             .child(div().w(px(16.)).flex_shrink_0().flex().justify_center().child(mark))
-            .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(words(title))).child(div().truncate().text_size(px(12.5)).text_color(theme.muted_foreground).child(words(when))))
+            .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(words(title))).when(!when.is_empty(), |d| d.child(div().truncate().text_size(px(12.5)).text_color(theme.muted_foreground).child(words(when)))))
             .child(div().flex_shrink_0().max_w(px(160.)).truncate().text_size(px(12.5)).text_color(theme.muted_foreground).child(words(place)))
             .into_any_element()
     }

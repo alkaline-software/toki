@@ -1,7 +1,7 @@
 //! The core from a terminal: each part run without the window, by a
 //! person or an agent. A product adds a subcommand for each part it has.
 
-use toki_core::{almanac, config::Config, day::Day, paths, update, weather};
+use toki_core::{almanac, cities, config::Config, day::Day, paths, update, weather};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -48,6 +48,22 @@ fn main() {
                     0
                 }
                 Ok(None) => 0,
+                Err(e) => {
+                    eprintln!("toki-core: {e}");
+                    1
+                }
+            }
+        }
+        Some("cities") => {
+            // The search of cities asked for a name, in a language.
+            let name = args.get(1).map_or("Melbourne", String::as_str);
+            match cities::search(name, args.get(2).map_or("en", String::as_str), &format!("Toki/{} github.com/{}", update::current_version(), update::REPO)) {
+                Ok(found) => {
+                    for c in found {
+                        println!("{:>7.2} {:>7.2}  {}  {}", c.lat, c.lon, c.name, c.region);
+                    }
+                    0
+                }
                 Err(e) => {
                     eprintln!("toki-core: {e}");
                     1
@@ -105,7 +121,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: toki-core paths | config | almanac [from year] [to year] | update | --try-update <version> <bundle>");
+            eprintln!("usage: toki-core paths | config | almanac [from year] [to year] | weather [zone] | climate [zone] | cities <name> [language] | update | --try-update <version> <bundle>");
             2
         }
     };

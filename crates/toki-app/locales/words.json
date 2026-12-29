@@ -3193,5 +3193,113 @@
     "fr": "Celui du système",
     "de": "Vom System",
     "es": "El del sistema"
+  },
+  "Draft": {
+    "zh-Hans": "草稿",
+    "zh-Hant": "草稿",
+    "ja": "下書き",
+    "ko": "초안",
+    "fr": "Brouillon",
+    "de": "Entwurf",
+    "es": "Borrador"
+  },
+  "Completed": {
+    "zh-Hans": "已完成",
+    "zh-Hant": "已完成",
+    "ja": "完了済み",
+    "ko": "완료됨",
+    "fr": "Terminés",
+    "de": "Erledigt",
+    "es": "Completados"
+  },
+  "Previous": {
+    "zh-Hans": "上一页",
+    "zh-Hant": "上一頁",
+    "ja": "前へ",
+    "ko": "이전",
+    "fr": "Précédent",
+    "de": "Zurück",
+    "es": "Anterior"
+  },
+  "Next": {
+    "zh-Hans": "下一页",
+    "zh-Hant": "下一頁",
+    "ja": "次へ",
+    "ko": "다음",
+    "fr": "Suivant",
+    "de": "Weiter",
+    "es": "Siguiente"
+  },
+  "Weather city": {
+    "zh-Hans": "天气城市",
+    "zh-Hant": "天氣城市",
+    "ja": "天気の都市",
+    "ko": "날씨 도시",
+    "fr": "Ville de la météo",
+    "de": "Wetterort",
+    "es": "Ciudad del tiempo"
+  },
+  "Search cities": {
+    "zh-Hans": "搜索城市",
+    "zh-Hant": "搜尋城市",
+    "ja": "都市を検索",
+    "ko": "도시 검색",
+    "fr": "Rechercher une ville",
+    "de": "Ort suchen",
+    "es": "Buscar una ciudad"
+  },
+  "By time zone": {
+    "zh-Hans": "按时区",
+    "zh-Hant": "按時區",
+    "ja": "タイムゾーンに合わせる",
+    "ko": "시간대에 따라",
+    "fr": "Selon le fuseau horaire",
+    "de": "Nach Zeitzone",
+    "es": "Según la zona horaria"
+  },
+  "By time zone ({city})": {
+    "zh-Hans": "按时区（{city}）",
+    "zh-Hant": "按時區（{city}）",
+    "ja": "タイムゾーンに合わせる（{city}）",
+    "ko": "시간대에 따라({city})",
+    "fr": "Selon le fuseau horaire ({city})",
+    "de": "Nach Zeitzone ({city})",
+    "es": "Según la zona horaria ({city})"
+  },
+  "No city of that name": {
+    "zh-Hans": "没有这个名字的城市",
+    "zh-Hant": "沒有這個名字的城市",
+    "ja": "その名前の都市はありません",
+    "ko": "해당 이름의 도시 없음",
+    "fr": "Aucune ville de ce nom",
+    "de": "Kein Ort mit diesem Namen",
+    "es": "Ninguna ciudad con ese nombre"
+  },
+  "Couldn't look for cities.": {
+    "zh-Hans": "暂时搜不了城市。",
+    "zh-Hant": "暫時搜尋不了城市。",
+    "ja": "都市を検索できませんでした。",
+    "ko": "도시를 검색하지 못했습니다.",
+    "fr": "Impossible de rechercher les villes.",
+    "de": "Die Ortssuche war nicht möglich.",
+    "es": "No se pudieron buscar ciudades."
+  },
+  "Calendars (⌥⌘1)": {
+    "zh-Hans": "日历 (⌥⌘1)",
+    "zh-Hant": "行事曆 (⌥⌘1)",
+    "ja": "カレンダー (⌥⌘1)",
+    "ko": "캘린더 (⌥⌘1)",
+    "fr": "Calendriers (⌥⌘1)",
+    "de": "Kalender (⌥⌘1)",
+    "es": "Calendarios (⌥⌘1)"
+  },
+  "Reminders (⌥⌘2)": {
+    "zh-Hans": "待办 (⌥⌘2)",
+    "zh-Hant": "待辦 (⌥⌘2)",
+    "ja": "リマインダー (⌥⌘2)",
+    "ko": "미리 알림 (⌥⌘2)",
+    "fr": "Rappels (⌥⌘2)",
+    "de": "Erinnerungen (⌥⌘2)",
+    "es": "Recordatorios (⌥⌘2)"
   }
 }

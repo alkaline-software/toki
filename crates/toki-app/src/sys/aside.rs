@@ -27,11 +27,14 @@ thread_local! {
 }
 
 /// Where a window's top left goes: a point in from the right edge of the
-/// screen farthest right, and a point over its foot.
+/// screen farthest right, and a point over its foot, or as many as
+/// `TOKI_BEHIND` says: another product's copy on the same point covers it, and
+/// the system draws no window that is covered.
 fn corner() -> NSPoint {
+    let up = std::env::var("TOKI_BEHIND").ok().and_then(|n| n.parse::<f64>().ok()).unwrap_or(1.).clamp(1., 40.);
     let screens = MainThreadMarker::new().map(NSScreen::screens);
     let far = screens.into_iter().flatten().map(|s| s.frame()).max_by(|a, b| (a.origin.x + a.size.width).total_cmp(&(b.origin.x + b.size.width)));
-    far.map_or(NSPoint::new(0., 1.), |f| NSPoint::new(f.origin.x + f.size.width - 1., f.origin.y + 1.))
+    far.map_or(NSPoint::new(0., up), |f| NSPoint::new(f.origin.x + f.size.width - 1., f.origin.y + up))
 }
 
 /// The system's own class under gpui's. Asked by kind: a window that is

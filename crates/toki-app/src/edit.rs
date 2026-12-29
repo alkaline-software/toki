@@ -23,12 +23,14 @@ use gpui::*;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, Size, Theme};
+use serde::{Deserialize, Serialize};
 
 use toki_core::agenda::{Due, Event, Every, Moment, Reminder};
 use toki_core::day::{month_from, Day};
 use toki_core::edit::{EndRead, EventDraft, EventZone, FirstAlerts, ReminderDraft, parse_time};
 use toki_core::ics::Rule;
 
+use crate::begun::Begun;
 use crate::card::seen;
 use crate::days::DAYS_W;
 use crate::detail::Detail;
@@ -40,7 +42,7 @@ use crate::toki::{color, event_key, row_key, Toki};
 use crate::widgets::{anchor, choice_pill, hover_layer, lit, swallow_click, Anchors, Press};
 
 /// What an editor or a write is for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Target {
     NewEvent,
     NewReminder,
@@ -63,7 +65,7 @@ impl Target {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Draft {
     Event(EventDraft),
     Reminder(ReminderDraft),
@@ -83,6 +85,9 @@ pub(crate) enum Op {
     Changed { at: Target, before: Draft, after: Draft, future: bool },
     /// Put away: taken back by making it again, where it is then.
     Gone { at: Option<Target>, draft: Draft, future: bool },
+    /// Made together, by one press (a calendar file added, several pasted):
+    /// taken back together.
+    Together(Vec<(Target, Draft)>),
 }
 
 /// A write for the store's thread.
@@ -187,6 +192,7 @@ impl Toki {
             return;
         }
         self.menu_on = Some(MenuOn::Row(key));
+        self.menu_at = at;
         self.menus.show("card", at, entries);
         cx.notify();
     }
@@ -312,7 +318,10 @@ impl Toki {
                 entries.extend([choice("new-event", "icons/calendar-plus.svg", t("New Event")), Entry::Rule]);
             }
             if self.calendars.len() > 1 {
-                entries.push(choice("only", "icons/eye.svg", t("Show Only This Calendar")));
+                let all: Vec<String> = self.calendars.iter().map(|s| s.id.clone()).collect();
+                // Ticked while it is so: pressed again, those shown before are
+                // back.
+                entries.push(Entry::Choice { id: "only".into(), icon: "icons/eye.svg", label: t("Show Only This Calendar").into(), picture: false, chosen: self.cfg.calendar.shows_only(&id, &all) });
             }
             if !hidden.is_empty() {
                 entries.push(choice("show-all", "icons/eye.svg", t("Show All Calendars")));
@@ -438,24 +447,11 @@ impl Toki {
                     self.recolor(events, id, *c, cx);
                 }
             }
-            (MenuOn::Source(_, id), "only") => {
-                let others: Vec<String> = self.calendars.iter().filter(|s| s.id != id).map(|s| s.id.clone()).collect();
-                self.edit(move |c| c.calendar.hidden_calendars = others.clone(), true, cx);
-            }
-            (MenuOn::Source(..) | MenuOn::Card(_), "show-all") => self.edit(|c| c.calendar.hidden_calendars.clear(), true, cx),
-            (MenuOn::Source(_, cal), "hide" | "show") => {
-                let show = id == "show";
-                self.edit(
-                    move |c| {
-                        c.calendar.hidden_calendars.retain(|h| *h != cal);
-                        if !show {
-                            c.calendar.hidden_calendars.push(cal.clone());
-                        }
-                    },
-                    true,
-                    cx,
-                );
-            }
+            (MenuOn::Source(_, id), "only") => self.show_only(&id, cx),
+            (MenuOn::Source(..) | MenuOn::Card(_), "show-all") => self.edit(|c| (c.calendar.hidden_calendars, c.calendar.hidden_before) = (Vec::new(), None), true, cx),
+            (MenuOn::Source(_, cal), "hide" | "show") => self.turn_source(true, &cal, id == "show", cx),
+            (MenuOn::Times(key), "delete-one" | "delete-future") => self.delete_times(&key, id == "delete-future", cx),
+            (MenuOn::Carried, "carry-one" | "carry-future") => self.answer_carried(Some(id == "carry-future"), cx),
             _ => {}
         }
         cx.notify();
@@ -502,14 +498,13 @@ impl Toki {
     /// Something new on `day`, in the editor beside its square or, for a
     /// reminder on its own tab, beside the list.
     pub(crate) fn begin_new(&mut self, reminder: bool, day: Day, cx: &mut Context<Self>) {
-        let (calendar, list) = self.defaults.clone();
-        let first = |sources: &[toki_core::agenda::Source], default: Option<String>| default.filter(|d| sources.iter().any(|s| s.id == *d && s.writable)).or_else(|| sources.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
+        let home = self.home_for_new(reminder, None, false);
         let (target, draft) = if reminder {
             let due = (self.tab == "calendar").then_some(day);
-            (Target::NewReminder, Draft::Reminder(ReminderDraft::new_on(due, first(&self.lists, list))))
+            (Target::NewReminder, Draft::Reminder(ReminderDraft::new_on(due, home)))
         } else {
             let now = crate::sys::moment(crate::sys::now());
-            (Target::NewEvent, Draft::Event(EventDraft::new_on(day, now, first(&self.calendars, calendar), self.first_alerts())))
+            (Target::NewEvent, Draft::Event(EventDraft::new_on(day, now, home, self.first_alerts())))
         };
         let place = if self.tab == "calendar" { format!("day-{}", day.number()) } else { "list-top".into() };
         self.open_editor(place, target, None, draft, cx);
@@ -541,15 +536,68 @@ impl Toki {
     pub(crate) fn ask_delete(&mut self, key: String, cx: &mut Context<Self>) {
         if let Some(e) = self.events.iter().find(|e| event_key(e) == key && !e.fixed) {
             if e.rule.is_some() {
-                self.open_asking(key, cx);
+                self.ask_times(key, cx);
                 return;
             }
             let (at, draft) = (Target::of_event(e), Draft::Event(crate::sys::event_draft(e)));
             self.remove(at, draft, false, cx);
         } else if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
             if r.rule.is_some() && r.due.is_some() && !r.done {
-                self.open_asking(key, cx);
+                self.ask_times(key, cx);
                 return;
+            }
+            let (at, draft) = (Target::Reminder { id: r.id.clone() }, Draft::Reminder(ReminderDraft::of(r)));
+            self.remove(at, draft, false, cx);
+        }
+    }
+
+    /// Which times of a repeating thing to put away, asked in its details, or
+    /// where an editor with words in it has their place, on the menu it was
+    /// asked from.
+    fn ask_times(&mut self, key: String, cx: &mut Context<Self>) {
+        if !self.detail_holds(cx) {
+            return self.open_asking(key, cx);
+        }
+        let reminder = self.reminders.iter().any(|r| row_key(r) == key);
+        let (said, one, all) = if reminder { (t("This is a repeating reminder."), t("Delete This Reminder"), t("Delete All Future Reminders")) } else { (t("This is a repeating event."), t("Delete This Event"), t("Delete All Future Events")) };
+        self.ask_on_menu(MenuOn::Times(key), said, vec![danger("delete-one", "icons/trash.svg", one), danger("delete-future", "icons/trash.svg", all)], cx);
+    }
+
+    /// A question put on a menu, where the last one was or the pointer let go.
+    pub(crate) fn ask_on_menu(&mut self, on: MenuOn, said: &'static str, answers: Vec<Entry>, cx: &mut Context<Self>) {
+        let main = self.main_anchor.is_some() || self.near_main || matches!(on, MenuOn::Carried);
+        let mut entries = vec![Entry::Head(said.into())];
+        entries.extend(answers);
+        self.menu_on = Some(on);
+        self.menu_place = self.main_anchor.clone();
+        self.menus.show("card", self.menu_at, entries);
+        if let Some(m) = self.menus.open.as_mut().filter(|_| main) {
+            m.what = "main";
+        }
+        cx.notify();
+    }
+
+    /// A menu put away with nothing chosen: what it asked of an event let go
+    /// elsewhere is let be.
+    pub(crate) fn menu_let_be(&mut self, cx: &mut Context<Self>) {
+        self.menus.close(cx);
+        if matches!(self.menu_on.take(), Some(MenuOn::Carried)) {
+            self.answer_carried(None, cx);
+        }
+        cx.notify();
+    }
+
+    /// Times of a thing put away: this one, or with `future` every one from it
+    /// on. One of a repeating reminder is skipped, as the system's Reminders
+    /// does.
+    pub(crate) fn delete_times(&mut self, key: &str, future: bool, cx: &mut Context<Self>) {
+        if let Some(e) = self.events.iter().find(|e| event_key(e) == key && !e.fixed) {
+            let (at, draft) = (Target::of_event(e), Draft::Event(crate::sys::event_draft(e)));
+            self.remove(at, draft, future && e.rule.is_some(), cx);
+        } else if let Some(r) = self.reminders.iter().find(|r| row_key(r) == key) {
+            if r.rule.is_some() && r.due.is_some() && !r.done && !future {
+                let id = r.id.clone();
+                return self.skip(id, None, Way::Done, cx);
             }
             let (at, draft) = (Target::Reminder { id: r.id.clone() }, Draft::Reminder(ReminderDraft::of(r)));
             self.remove(at, draft, false, cx);
@@ -563,6 +611,7 @@ impl Toki {
     pub(crate) fn skip(&mut self, id: String, back: Option<Option<Due>>, way: Way, cx: &mut Context<Self>) {
         let Some(r) = self.reminders.iter().find(|r| r.id == id).cloned() else { return };
         self.writing = true;
+        let show = self.show_next.take();
         let was = r.due;
         let asked: Task<Result<(), String>> = match self.store.clone() {
             Some(store) => {
@@ -590,6 +639,7 @@ impl Toki {
                         this.say(tf("It could not be written: {why}", &[("why", &why)]));
                     }
                     Ok(()) => {
+                        this.shown_after = show.map(|main| (id.clone(), main));
                         let op = Op::Skip(id, was);
                         match way {
                             Way::Done => {
@@ -606,6 +656,7 @@ impl Toki {
                     this.read(true, cx);
                 } else {
                     this.arrange();
+                    this.show_after(cx);
                 }
                 cx.notify();
             });
@@ -645,8 +696,14 @@ impl Toki {
         if self.writing {
             return;
         }
+        self.unsay();
+        // Whatever it does is shown where it did it.
+        let main = self.hand_in_main();
+        self.show_next = Some(main);
         match self.undo.pop() {
             Some(Op::Tick(id, done)) => {
+                self.show_next = None;
+                self.shown_after = Some((id.clone(), main));
                 self.redo.push(Op::Tick(id.clone(), done));
                 self.complete(id, !done, cx);
             }
@@ -662,7 +719,8 @@ impl Toki {
                 let at = if matches!(draft, Draft::Event(_)) { Target::NewEvent } else { Target::NewReminder };
                 self.run(Job::Save { at, was: None, draft }, false, Way::Undone, cx);
             }
-            None => {}
+            Some(Op::Together(made)) => self.run_together(made, true, Way::Undone, cx),
+            None => self.show_next = None,
         }
     }
 
@@ -671,8 +729,12 @@ impl Toki {
         if self.writing {
             return;
         }
+        let main = self.hand_in_main();
+        self.show_next = Some(main);
         match self.redo.pop() {
             Some(Op::Tick(id, done)) => {
+                self.show_next = None;
+                self.shown_after = Some((id.clone(), main));
                 self.undo.push(Op::Tick(id.clone(), done));
                 self.complete(id, done, cx);
             }
@@ -687,7 +749,8 @@ impl Toki {
                 self.gone_draft = Some(draft);
                 self.run(Job::Remove { at }, future, Way::Redone, cx);
             }
-            Some(Op::Gone { at: None, .. }) | None => {}
+            Some(Op::Together(made)) => self.run_together(made, false, Way::Redone, cx),
+            Some(Op::Gone { at: None, .. }) | None => self.show_next = None,
         }
     }
 
@@ -706,6 +769,13 @@ impl Toki {
     fn run(&mut self, job: Job, future: bool, way: Way, cx: &mut Context<Self>) {
         self.writing = true;
         let gone = self.gone_draft.take();
+        let (show, saving) = (self.show_next.take(), self.saving.take());
+        // The day something is put away from, to go back to.
+        let left = match &job {
+            Job::Remove { at: Target::Event { start, .. } } => Some(crate::sys::moment(*start).day),
+            Job::Remove { at: Target::Reminder { id } } => self.reminders.iter().find(|r| r.id == *id).and_then(|r| r.due).map(|d| d.on()),
+            _ => None,
+        };
         // What the undo stacks will hold once the system has it.
         let (made, was_draft) = match &job {
             Job::Save { at, was, draft } => (at.is_new(), Some((was.clone(), draft.clone(), at.clone()))),
@@ -715,32 +785,8 @@ impl Toki {
         let asked: Task<Result<Option<Target>, String>> = match self.store.clone() {
             Some(store) => {
                 let rx = store.ask(move |held| match job {
-                    Job::Save { at, was, draft: Draft::Event(d), .. } => {
-                        let on = match &at {
-                            Target::Event { id, start, .. } => Some((id.clone(), *start)),
-                            _ => None,
-                        };
-                        let was = match was {
-                            Some(Draft::Event(w)) => Some(w),
-                            _ => None,
-                        };
-                        let repeats = d.repeat.is_some();
-                        held.save_event(on, was, d, future).map(|(id, start)| Some(Target::Event { id, start, repeats }))
-                    }
-                    Job::Save { at, was, draft: Draft::Reminder(d), .. } => {
-                        let id = match at {
-                            Target::Reminder { id } => Some(id),
-                            _ => None,
-                        };
-                        let was = match was {
-                            Some(Draft::Reminder(w)) => Some(w),
-                            _ => None,
-                        };
-                        held.save_reminder(id, was, d).map(|id| Some(Target::Reminder { id }))
-                    }
-                    Job::Remove { at: Target::Event { id, start, .. } } => held.remove_event(&id, start, future).map(|_| None),
-                    Job::Remove { at: Target::Reminder { id } } => held.remove_reminder(&id).map(|_| None),
-                    Job::Remove { .. } => Ok(None),
+                    Job::Save { at, was, draft } => save_in(held, at, was, draft, future).map(Some),
+                    Job::Remove { at } => remove_in(held, &at, future).map(|_| None),
                 });
                 cx.background_spawn(async move { rx.await.unwrap_or_else(|_| Err("the calendar went away".into())) })
             }
@@ -761,8 +807,18 @@ impl Toki {
                 match said {
                     Err(why) => {
                         this.say(tf("It could not be written: {why}", &[("why", &why)]));
+                        // What the editor held is back in it: nothing typed is
+                        // lost to the system's refusal.
+                        if let Some((main, begun)) = saving {
+                            *this.begun.of(main) = Some(begun);
+                            this.write_begun(cx);
+                        }
                     }
                     Ok(now) => {
+                        let found = was_draft.as_ref().zip(now.as_ref()).and_then(|((_, draft, _), at)| crate::shown::Found::written(at, draft));
+                        if let Some((_, draft, _)) = &was_draft {
+                            this.bring_in_sight(draft.source(), cx);
+                        }
                         // The stacks: what was done goes on the one, and its
                         // way back on the other.
                         let op = match (was_draft, now, removing) {
@@ -800,6 +856,11 @@ impl Toki {
                         if removing && way == Way::Done {
                             this.say_quietly(if takes_back { t("Deleted. ⌘Z brings it back.") } else { t("Deleted.") });
                         }
+                        match (show, found, left) {
+                            (Some(main), Some(found), _) => this.show_thing(main, found, false, cx),
+                            (Some(main), None, Some(day)) => this.show_day(main, day, cx),
+                            _ => {}
+                        }
                     }
                 }
                 if this.store.is_some() {
@@ -812,6 +873,127 @@ impl Toki {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Several things made by one press, one step for ⌘Z: written in one job,
+    /// or with `away` put away in one. Those the system would not take are said,
+    /// and the step is of the rest.
+    pub(crate) fn run_together(&mut self, things: Vec<(Target, Draft)>, away: bool, way: Way, cx: &mut Context<Self>) {
+        if things.is_empty() {
+            return;
+        }
+        self.writing = true;
+        let show = self.show_next.take();
+        let one = move |held: &crate::sys::store::Held, at: &Target, draft: &Draft| if away { remove_in(held, at, at.repeats()).map(|_| at.clone()) } else { save_in(held, new_of(draft), None, draft.clone(), false) };
+        type Done = (Vec<(Target, Draft)>, Vec<(Target, Draft)>, Option<String>);
+        let asked: Task<Done> = match self.store.clone() {
+            Some(store) => {
+                let rx = store.ask(move |held| {
+                    let mut done: Done = Default::default();
+                    for (at, draft) in things {
+                        match one(held, &at, &draft) {
+                            Ok(now) => done.0.push((now, draft)),
+                            Err(why) => {
+                                done.1.push((at, draft));
+                                done.2 = Some(why);
+                            }
+                        }
+                    }
+                    done
+                });
+                cx.background_spawn(async move { rx.await.unwrap_or_else(|_| (Vec::new(), Vec::new(), Some("the calendar went away".into()))) })
+            }
+            None => {
+                let before = self.events.clone();
+                let done = things.into_iter().map(|(at, draft)| {
+                    let job = if away { Job::Remove { at: at.clone() } } else { Job::Save { at: new_of(&draft), was: None, draft: draft.clone() } };
+                    let now = self.write_here(job, at.repeats()).ok().flatten().unwrap_or(at);
+                    (now, draft)
+                }).collect();
+                self.fold_events(&before, cx);
+                Task::ready((done, Vec::new(), None))
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let (done, left, why) = asked.await;
+            let _ = this.update(cx, |this, cx| {
+                this.writing = false;
+                if let Some(why) = why {
+                    this.say(tf("It could not be written: {why}", &[("why", &why)]));
+                }
+                let first = done.iter().filter_map(|(at, d)| crate::shown::Found::written(at, d).zip(d.day())).min_by_key(|(_, day)| *day);
+                for (_, d) in done.iter().filter(|_| !away) {
+                    this.bring_in_sight(&d.source().to_string(), cx);
+                }
+                // Those that would not go stay to be taken back.
+                if !left.is_empty() && away {
+                    this.undo.push(Op::Together(left));
+                }
+                if !done.is_empty() {
+                    match way {
+                        Way::Done => {
+                            this.redo.clear();
+                            this.undo.push(Op::Together(done));
+                        }
+                        Way::Undone => this.redo.push(Op::Together(done)),
+                        Way::Redone => this.undo.push(Op::Together(done)),
+                    }
+                }
+                if let (Some(main), Some((found, day))) = (show, first) {
+                    if away { this.show_day(main, day, cx) } else { this.show_thing(main, found, false, cx) }
+                }
+                if this.store.is_some() {
+                    this.read(true, cx);
+                } else {
+                    this.arrange();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+/// Where a thing is made from its draft.
+fn new_of(draft: &Draft) -> Target {
+    if matches!(draft, Draft::Event(_)) { Target::NewEvent } else { Target::NewReminder }
+}
+
+/// A draft written to the system, where it is then.
+fn save_in(held: &crate::sys::store::Held, at: Target, was: Option<Draft>, draft: Draft, future: bool) -> Result<Target, String> {
+    match draft {
+        Draft::Event(d) => {
+            let on = match at {
+                Target::Event { id, start, .. } => Some((id, start)),
+                _ => None,
+            };
+            let was = match was {
+                Some(Draft::Event(w)) => Some(w),
+                _ => None,
+            };
+            let repeats = d.repeat.is_some();
+            held.save_event(on, was, d, future).map(|(id, start)| Target::Event { id, start, repeats })
+        }
+        Draft::Reminder(d) => {
+            let id = match at {
+                Target::Reminder { id } => Some(id),
+                _ => None,
+            };
+            let was = match was {
+                Some(Draft::Reminder(w)) => Some(w),
+                _ => None,
+            };
+            held.save_reminder(id, was, d).map(|id| Target::Reminder { id })
+        }
+    }
+}
+
+fn remove_in(held: &crate::sys::store::Held, at: &Target, future: bool) -> Result<(), String> {
+    match at {
+        Target::Event { id, start, .. } => held.remove_event(id, *start, future),
+        Target::Reminder { id } => held.remove_reminder(id),
+        Target::NewEvent | Target::NewReminder => Ok(()),
     }
 }
 
@@ -883,6 +1065,10 @@ pub(crate) enum MenuOn {
     Sections,
     /// The time zone the calendar is in.
     Zone,
+    /// Which times of a repeating thing to put away, by its row.
+    Times(String),
+    /// Which times of a repeating event let go elsewhere go there.
+    Carried,
 }
 
 /// The zones an event's hours may be in, few: the one the calendar is
@@ -1233,6 +1419,8 @@ pub(crate) struct Editor {
     /// Written or put away already: a key heard twice (⌘↩ by the field
     /// and by the window) writes once.
     done: bool,
+    /// What it holds was begun before and left: its foot says Draft.
+    returned: bool,
     /// A line for one more alert, asked by its plus and not chosen yet.
     adding_alert: bool,
     /// Its place's and its link's fields, asked for by their marks while
@@ -1292,7 +1480,7 @@ impl Editor {
         for (clock, field) in [(&from_time, Field::From), (&to_time, Field::To)] {
             watch_clock(clock, field, window, cx);
         }
-        Self { target, was, first: draft.clone(), draft, title, place, notes, link, from_time, to_time, end_read: None, future: false, other: None, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false, adding_alert: false, place_open: false, link_open: false, custom: None, custom_gone: None, repeating: None, repeating_gone: None }
+        Self { target, was, first: draft.clone(), draft, title, place, notes, link, from_time, to_time, end_read: None, future: false, other: None, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false, returned: false, adding_alert: false, place_open: false, link_open: false, custom: None, custom_gone: None, repeating: None, repeating_gone: None }
     }
 
     /// Whether anything in it was changed and is not saved: what is typed in
@@ -1307,6 +1495,55 @@ impl Editor {
             m.is_some() && (clock.hour.read(cx).value() != h || clock.minute.read(cx).value() != mm)
         };
         !self.done && (self.draft != self.first || typed(&self.from_time, from) || typed(&self.to_time, to))
+    }
+
+    /// What was begun before and left, back in it.
+    pub(crate) fn revive(&mut self, begun: Begun) {
+        (self.first, self.other, self.future, self.returned) = (begun.first, begun.other, begun.future, true);
+    }
+
+    /// What it holds now, a time half typed in its fields with it, to be kept
+    /// for when it opens again beside `place`.
+    pub(crate) fn begun(&self, place: String, cx: &App) -> Begun {
+        let mut draft = self.draft.clone();
+        self.take_typed(&mut draft, cx);
+        Begun { place, target: self.target.clone(), was: self.was.clone(), first: self.first.clone(), draft, other: self.other.clone(), future: self.future }
+    }
+
+    /// The times in its fields that the draft has only once they are left.
+    fn take_typed(&self, draft: &mut Draft, cx: &App) {
+        let typed = |clock: &Clock, was: Option<u16>| {
+            let (h, m) = (clock.hour.read(cx).value().to_string(), clock.minute.read(cx).value().to_string());
+            let (shown_h, shown_m) = clock_words(was);
+            let hour = (!same_number(&h, &shown_h)).then(|| typed_hour(&h, was, crate::sys::on_24())).flatten();
+            let was = hour.map(|(to, _)| to).or(was);
+            let minute = (!same_number(&m, &shown_m)).then(|| typed_minute(&m, was)).flatten();
+            minute.or(hour.map(|(to, _)| to)).map(|to| (to, hour.is_some_and(|(_, either)| either)))
+        };
+        match draft {
+            Draft::Event(d) if !d.all_day => {
+                if let Some((minute, _)) = typed(&self.from_time, Some(d.from.minute)) {
+                    d.move_start(Moment { day: d.from.day, minute });
+                } else if let Some((minute, either)) = typed(&self.to_time, Some(d.to.minute)) {
+                    d.end_by_clock(EndRead { at: Moment { day: d.to.day, minute }, either });
+                }
+            }
+            Draft::Reminder(d) if d.due.is_some() => {
+                if let Some((minute, _)) = typed(&self.from_time, d.due.and_then(|d| d.minute())) {
+                    d.set_time(Some(minute));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The keyboard at the end of its name, to go on writing.
+    pub(crate) fn focus_end(&self, window: &mut Window, cx: &mut App) {
+        self.focus_title(window, cx);
+        self.title.update(cx, |s, cx| {
+            let end = s.value().len();
+            s.set_selected_range(end..end, cx);
+        });
     }
 
     pub(crate) fn focus_title(&self, window: &mut Window, cx: &mut App) {
@@ -1373,8 +1610,8 @@ impl Detail {
         let Some(toki) = self.toki.upgrade() else { return };
         let (calendar, list, day) = {
             let m = toki.read(cx);
-            let first = |sources: &[toki_core::agenda::Source], default: Option<String>| default.filter(|d| sources.iter().any(|s| s.id == *d && s.writable)).or_else(|| sources.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
-            (first(&m.calendars, m.defaults.0.clone()), first(&m.lists, m.defaults.1.clone()), m.day_beside())
+            let main = m.detail.as_ref().is_some_and(|d| d.in_main());
+            (m.home_for_new(false, None, main), m.home_for_new(true, None, main), m.day_beside())
         };
         let alerts = toki.read(cx).first_alerts();
         self.shut_days(cx);
@@ -1666,6 +1903,8 @@ impl Detail {
             }
         }
         let (target, was, future) = (e.target.clone(), e.was.clone(), e.future && e.target.repeats());
+        // As it is, for a write the system would not take.
+        let held = e.begun(String::new(), cx);
         if let Some(e) = self.editor.as_mut() {
             e.done = true;
         }
@@ -1674,8 +1913,12 @@ impl Detail {
         let toki = self.toki.clone();
         cx.defer(move |cx| {
             let _ = toki.update(cx, |m, cx| {
+                let main = m.detail.as_ref().is_some_and(|d| d.in_main());
+                let place = m.detail.as_ref().map(|d| d.key.clone()).unwrap_or_default();
                 m.detail_editing = false;
                 if !same {
+                    m.saving = Some((main, Begun { place, ..held }));
+                    m.show_next = Some(main);
                     m.write(target, was, draft, future, cx);
                 }
                 m.close_detail(cx);
@@ -2337,7 +2580,7 @@ impl Detail {
             .px(px(16.))
             .gap(px(8.))
             .items_center()
-            .child(div().flex_1())
+            .child(h_flex().flex_1().min_w_0().gap(px(6.)).text_size(px(12.5)).text_color(theme.muted_foreground).when(e.returned, |d| d.child(Icon::default().path("icons/pencil-simple.svg").with_size(px(13.))).child(div().truncate().child(words(t("Draft"))))))
             .child(choice_pill("editor-cancel", "icons/close.svg", t("Cancel"), Press::Quiet, false, theme).on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 this.cancel(cx);

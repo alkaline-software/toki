@@ -1,6 +1,6 @@
 //! What the windows remember between launches: whether the calendar is
-//! pinned, the settings' section, whether Toki was opened before, and the
-//! main window's place, its sidebar and its view.
+//! pinned, whether Toki was opened before, the main window's place, its
+//! sidebar and its view, and what was begun in an editor and not saved.
 //! `<home>/state/ui.json`, held in memory and written when any of it
 //! changes, away from the window's thread. An unreadable
 //! file means defaults, never a refusal to start.
@@ -46,8 +46,10 @@ pub struct UiState {
     pub opened: bool,
     /// The calendar stays when another app takes the keyboard.
     pub pinned: bool,
-    /// The settings' section last shown, where they open again.
-    pub settings_section: Option<String>,
+    /// An event or a reminder begun and not saved, on the card and in the main
+    /// window (`begun.rs`).
+    pub begun_card: Option<crate::begun::Begun>,
+    pub begun_main: Option<crate::begun::Begun>,
     /// What the file panel remembers: how a folder shows, its columns and its
     /// places (`browser.rs`).
     pub browser: file_browser::Kept,

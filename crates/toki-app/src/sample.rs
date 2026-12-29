@@ -72,7 +72,7 @@ pub fn fill(toki: &mut Toki) {
             let Day { year, month, day } = today.plus(days);
             Due { year, month, day, time }
         });
-        Reminder { id: title.into(), source: list.into(), title: title.into(), notes: None, url: None, priority: 0, due, rule: repeats.map(|(e, n)| Rule::plain(e, n)), alert: None, done: false }
+        Reminder { id: title.into(), source: list.into(), title: title.into(), notes: None, url: None, priority: 0, due, rule: repeats.map(|(e, n)| Rule::plain(e, n)), alert: None, done: false, done_at: None }
     };
     let mut call = reminder("errands", "Call the library", Some((0, Some((17, 0)))), None);
     call.priority = 1;

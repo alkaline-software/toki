@@ -8,7 +8,7 @@ use gpui::*;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
-use toki_core::agenda::{groups, Group, Reminder};
+use toki_core::agenda::{completed, groups, Group, Reminder};
 
 use crate::card::{group_name, line, marked_title, on_color, seen};
 use crate::fonts::words;
@@ -25,20 +25,29 @@ const READ_W: f32 = 720.;
 const HEAD_H: f32 = 76.;
 const GROUP_H: f32 = 41.;
 const TASK_GUESS: f32 = 62.;
+/// The line for a new one with the room over it, and that of those ticked off.
+const NEW_ROW_H: f32 = 46.;
+const DONE_ROW_H: f32 = 36.;
 
 impl Toki {
     /// The reminders of the list shown, open ones and those leaving.
     fn shown_reminders(&self) -> Vec<Reminder> {
-        let today = self.today;
-        let keep = |r: &Reminder| match self.main.list.as_str() {
-            "all" => true,
-            "today" => r.due.is_some_and(|d| d.on() <= today),
-            "scheduled" => r.due.is_some(),
-            id => r.source == id,
-        };
+        let keep = |r: &Reminder| self.list_has(&self.main.list, r.due.map(|d| d.on()), &r.source);
         let mut all: Vec<Reminder> = self.reminders.iter().filter(|r| !r.done && keep(r)).cloned().collect();
         all.extend(self.left.values().map(|l| l.reminder.clone()).filter(|r| keep(r)));
         all
+    }
+
+    /// Those of the list shown that are ticked off, the last first: under Today
+    /// what was ticked today, or was due on it.
+    fn completed_reminders(&self) -> Vec<Reminder> {
+        let list = self.main.list.as_str();
+        let midnight = crate::sys::begins(self.today);
+        let keep = |r: &&Reminder| match list {
+            "today" => r.due.is_some_and(|d| d.on() == self.today) || r.done_at.is_some_and(|at| at >= midnight),
+            _ => self.list_has(list, r.due.map(|d| d.on()), &r.source),
+        };
+        completed(self.reminders.iter().filter(keep)).into_iter().filter(|r| !self.left.contains_key(&row_key(r))).cloned().collect()
     }
 
     pub(crate) fn render_tasks(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -63,13 +72,14 @@ impl Toki {
             rows.row(name);
             for r in list {
                 let key = row_key(r);
-                let tall = self.main.places.borrow().get(&format!("main:task-{key}")).map(|b| f32::from(b.size.height));
-                if !rows.passes(tall, self.left.contains_key(&key) || self.detail.as_ref().is_some_and(|d| d.key == key)) {
+                let tall = self.main.tall.get(&format!("main:task-{key}")).copied();
+                if !rows.passes(tall, self.left.contains_key(&key) || self.reveals(&key) || self.detail.as_ref().is_some_and(|d| d.key == key)) {
                     rows.row(self.render_task(r, !one_list, cx));
                 }
             }
         }
         let empty = rows.is_empty();
+        let rows_h = rows.down();
         let rows = rows.done();
         // A line at the foot to write a new one on.
         let key = "main-task-new".to_string();
@@ -95,6 +105,7 @@ impl Toki {
             }))
             .child(Icon::default().path(crate::widgets::lively("main-task-new", "icons/circle-plus.svg")).with_size(px(17.)))
             .child(words(t("New Reminder")));
+        let done = self.render_completed(rows_h + NEW_ROW_H, !one_list, &theme, cx);
         self.main.scrollers.name(&self.main.page_scroll);
         let list = v_flex()
             .w_full()
@@ -105,7 +116,8 @@ impl Toki {
             .child(div().h(px(1.)).bg(line(&theme)))
             .children(rows)
             .when(empty, |d| d.child(div().py(px(24.)).text_color(theme.muted_foreground).child(words(t("No reminders")))))
-            .child(new);
+            .child(new)
+            .children(done);
         div()
             .relative()
             .size_full()
@@ -113,6 +125,53 @@ impl Toki {
             .children(crate::widgets::edge_fade(&self.main.page_scroll, theme.background, true, px(0.)))
             .vertical_scrollbar(&self.main.page_scroll)
             .into_any_element()
+    }
+
+    /// What is ticked off in this list, at its foot: a quiet line with how many,
+    /// which a press opens under itself and a second shuts, so nothing over it
+    /// moves. A tick there is taken back by a press. One with no day was found
+    /// nowhere once it was ticked (the owner's decision, December 29, 2026).
+    fn render_completed(&mut self, top: f32, with_list: bool, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let all = self.completed_reminders();
+        if all.is_empty() {
+            return None;
+        }
+        let open = self.main.completed;
+        let moving = self.motion.amount("main-completed", open, cx);
+        let at = moving.unwrap_or(if open { 1. } else { 0. });
+        let key = "main-completed";
+        let head = h_flex()
+            .id(key)
+            .relative()
+            .h(px(DONE_ROW_H))
+            .px(px(10.))
+            .gap(px(10.))
+            .items_center()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .text_color(theme.muted_foreground)
+            .lights(key, theme.foreground.opacity(0.05))
+            .on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.main.completed = !this.main.completed;
+                cx.notify();
+            }))
+            .child(Icon::default().path("icons/circle-check.svg").with_size(px(17.)))
+            .child(words(t("Completed")))
+            .child(div().text_size(px(12.)).child(all.len().to_string()))
+            .child(Icon::default().path("icons/chevron-down.svg").with_size(px(13.)).rotate(radians(-std::f32::consts::FRAC_PI_2 * (1. - at))));
+        let mut rows = crate::sight::Rows::new(&self.main.page_scroll, top + DONE_ROW_H, 0., TASK_GUESS);
+        if at > 0. {
+            for r in &all {
+                let key = row_key(r);
+                let tall = self.main.tall.get(&format!("main:task-{key}")).copied();
+                if !rows.passes(tall, self.reveals(&key) || self.detail.as_ref().is_some_and(|d| d.key == key)) {
+                    rows.row(self.render_task(r, with_list, cx));
+                }
+            }
+        }
+        let body = (at > 0.).then(|| v_flex().opacity(at).when(moving.is_some(), |d| d.child(next_frame())).children(rows.done()));
+        Some(v_flex().child(head).children(body).into_any_element())
     }
 
     /// A reminder: its tick, its name and notes, and when it is due, with
@@ -152,7 +211,7 @@ impl Toki {
                     .when(filling > 0., |d| d.child(div().absolute().top(px(-2.)).left(px(-2.)).size(px(18.)).rounded_full().bg(ink).opacity(filling).flex().items_center().justify_center().child(Icon::default().path("icons/check.svg").with_size(px(12.)).text_color(on_color(ink)))))
                     .when(filling > 0. && filling < 1., |d| d.child(next_frame())),
             );
-        let overdue = r.due.is_some_and(|d| d.on() < self.today);
+        let overdue = !r.done && r.due.is_some_and(|d| d.on() < self.today);
         let this_year = self.today.year;
         let due = r.due.map(|d| {
             let day = if d.on() == self.today { t("Today").to_string() } else if d.on() == self.today.plus(1) { t("Tomorrow").to_string() } else { day_text(if d.year == this_year { Shape::Short } else { Shape::ShortYear }, d.on()) };
@@ -192,6 +251,7 @@ impl Toki {
             .border_color(line(&theme).opacity(0.5))
             .child(hover_layer(hover))
             .child(crate::widgets::placed(&places, at))
+            .children(self.mark(&key, ink, Corners::all(px(8.))))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 if e.click_count() == 2 {

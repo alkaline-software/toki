@@ -190,16 +190,14 @@ impl Held {
         self.events(start, end, hidden).into_iter().filter(|e| toki_core::agenda::matches(&[Some(e.title.as_str()), e.location.as_deref(), e.notes.as_deref()], words)).collect()
     }
 
-    /// Every reminder not ticked off, with a day or without, and those
-    /// ticked off that had a day, which their day still shows. The system
-    /// has no way to ask for those by the day they were due, so all are
-    /// read and the rest left.
+    /// Every reminder, and every one ticked off: its day still shows one that
+    /// had a day, and its list has them all under Completed.
     pub fn reminders(&self, hidden: &[String]) -> Vec<Reminder> {
         let Some(shown) = self.shown(Kind::Reminders, hidden) else { return Vec::new() };
         let (tx, rx) = mpsc::channel();
         let found = RcBlock::new(move |list: *mut NSArray<EKReminder>| {
             let list = unsafe { list.as_ref() };
-            let _ = tx.send(list.map(|l| l.iter().filter(|r| unsafe { !r.isCompleted() || r.dueDateComponents().is_some() }).map(|r| reminder(&r)).collect()).unwrap_or_default());
+            let _ = tx.send(list.map(|l| l.iter().map(|r| reminder(&r)).collect()).unwrap_or_default());
         });
         unsafe { self.0.fetchRemindersMatchingPredicate_completion(&self.0.predicateForRemindersInCalendars(Some(&shown)), &found) };
         // The system calls back on a thread of its own. Should it never, the
@@ -488,6 +486,11 @@ impl Held {
                 if draft.repeat != was.as_ref().and_then(|w| w.repeat.clone()).filter(|_| id.is_some()) || id.is_none() {
                     r.setRecurrenceRules(draft.repeat.as_ref().filter(|_| draft.due.is_some()).map(|r| NSArray::from_retained_slice(&[rule(r)])).as_deref());
                 }
+            }
+            // One ticked off that was put away, brought back as it was. A tick
+            // on one that repeats would move it on.
+            if id.is_none() && draft.done && draft.repeat.is_none() {
+                r.setCompleted(true);
             }
         }
         self.save(&r)?;
@@ -1075,6 +1078,7 @@ fn reminder(r: &EKReminder) -> Reminder {
             rule: read_rule(r),
             alert: reminder_alert(r),
             done: r.isCompleted(),
+            done_at: r.completionDate().map(|d| d.timeIntervalSince1970()),
         }
     }
 }
@@ -1309,7 +1313,7 @@ fn writes(store: &Store, say: &mut impl FnMut(String)) {
         check(say, "weekly event", r);
     }
     if let Some(list) = list {
-        let draft = ReminderDraft { list, title: "Toki test".into(), due: Some(Due { year: day.year, month: day.month, day: day.day, time: None }), repeat: None, priority: 0, notes: String::new(), url: String::new(), alert: None };
+        let draft = ReminderDraft { list, title: "Toki test".into(), due: Some(Due { year: day.year, month: day.month, day: day.day, time: None }), repeat: None, priority: 0, notes: String::new(), url: String::new(), alert: None, done: false };
         let m = made_r.clone();
         let d = draft.clone();
         let r = ask(Box::new(move |h| {

@@ -139,6 +139,9 @@ pub struct Toki {
     pub(crate) made: usize,
     /// What a menu of the calendar's is on.
     pub(crate) menu_on: Option<crate::edit::MenuOn>,
+    /// Where a row's menu was asked, or something was let go, for a question
+    /// that follows.
+    pub(crate) menu_at: Point<Pixels>,
     /// The details are the editor: a press on the calendar leaves them.
     pub(crate) detail_editing: bool,
     /// The field the next editor opened from the details takes the
@@ -147,6 +150,23 @@ pub struct Toki {
     /// The top the next editor opens with, the details' it takes the place
     /// of.
     pub(crate) edit_top: Option<f32>,
+    /// What each window has begun and not saved (`begun.rs`), whether a change
+    /// to it waits to be written down, and what the editor about to open comes
+    /// back with.
+    pub(crate) begun: crate::begun::Kept,
+    pub(crate) begun_waits: bool,
+    pub(crate) reviving: Option<crate::begun::Begun>,
+    /// The hand was last in the main window: what a key does shows there.
+    pub(crate) near_main: bool,
+    /// The write under way is shown once it is done, in the main window
+    /// (`true`) or on the card, and what the editor held, for one that fails.
+    pub(crate) show_next: Option<bool>,
+    pub(crate) saving: Option<(bool, crate::begun::Begun)>,
+    /// The thing just written, brought back or found, marked for a moment
+    /// (`shown.rs`), and one to be shown once the system has been read.
+    pub(crate) marked: Option<crate::shown::Marked>,
+    pub(crate) shown_after: Option<(String, bool)>,
+    pub(crate) reveal: Option<crate::shown::Reveal>,
     /// The main window (`shell.rs`).
     pub(crate) main: crate::shell::Main,
     /// The place in the main window the details or the editor about to
@@ -208,6 +228,8 @@ pub struct Toki {
     pub(crate) settings_scroll: ScrollHandle,
     pub(crate) settings_focus: Option<FocusHandle>,
     pub(crate) faces: crate::faces::Faces,
+    /// The weather's city, looked for in Calendar (`cities.rs`).
+    pub(crate) cities: crate::cities::Cities,
     pub(crate) lang_at: Option<Instant>,
     pub(crate) at_login: bool,
     pub(crate) login_said: Option<String>,
@@ -404,9 +426,19 @@ impl Toki {
             gone_draft: None,
             made: 0,
             menu_on: None,
+            menu_at: Point::default(),
             detail_editing: false,
             edit_focus: None,
             edit_top: None,
+            begun: crate::begun::Kept::load(&ui, Config::load().app.menu_bar),
+            begun_waits: false,
+            reviving: None,
+            near_main: false,
+            show_next: None,
+            saving: None,
+            marked: None,
+            shown_after: None,
+            reveal: None,
             main: crate::shell::Main::new(today, cx),
             main_anchor: None,
             menu_place: None,
@@ -442,10 +474,11 @@ impl Toki {
             heights: Rc::default(),
             settings: None,
             ground: Cell::new(None),
-            settings_section: crate::settings::section_named(ui.settings_section.as_deref().unwrap_or("general")),
+            settings_section: crate::settings::SECTIONS[0].0,
             settings_scroll: ScrollHandle::new(),
             settings_focus: None,
             faces: Default::default(),
+            cities: Default::default(),
             lang_at: None,
             at_login: false,
             login_said: None,
@@ -556,6 +589,7 @@ impl Toki {
         }
         *self.reminders = now;
         self.flips.retain(|id, _| self.telling.contains(id));
+        self.show_after(cx);
     }
 
     /// The events of the day chosen as they are now, against `before`: one
@@ -742,6 +776,7 @@ impl Toki {
             self.remember_zone(z, cx);
         }
         self.edit(move |c| c.calendar.time_zone = name.clone(), false, cx);
+        self.weather_moved();
         // Which reads the calendar again, in the new zone's days.
         self.day_changed(cx);
     }
@@ -814,6 +849,10 @@ impl Toki {
         self.show_month(month_from(day, 0), cx);
     }
 
+    pub(crate) fn is_reading(&self) -> bool {
+        self.reading
+    }
+
     pub(crate) fn go_today(&mut self, cx: &mut Context<Self>) {
         self.choose(self.today, cx);
         self.show_month(month_from(self.today, 0), cx);
@@ -844,7 +883,7 @@ impl Toki {
                 let _ = this.update(cx, |this, cx| {
                     this.told(&id);
                     let mut now = this.reminders.clone();
-                    now.iter_mut().filter(|r| r.id == id).for_each(|r| r.done = done);
+                    now.iter_mut().filter(|r| r.id == id).for_each(|r| (r.done, r.done_at) = (done, done.then(crate::sys::now)));
                     this.take_reminders(now, cx);
                     cx.notify();
                 });
@@ -929,6 +968,13 @@ impl Toki {
         self.notice = Some((words.into(), Cell::default()));
     }
 
+    /// What was said as done has been taken back: it goes as it would have.
+    pub(crate) fn unsay(&mut self) {
+        if let Some((_, said)) = self.notice.as_ref().filter(|_| self.notice_quiet) {
+            said.set(Said::Since(Instant::now() - settings_panel::NOTE_FOR));
+        }
+    }
+
     /// The number of the week that begins on a day, as the system's calendar
     /// counts them.
     pub(crate) fn week_number(&self, first: Day) -> u8 {
@@ -996,10 +1042,7 @@ impl Toki {
     pub(crate) fn menu_pick(&mut self, key: &str, cx: &mut Context<Self>) {
         match key {
             "quit" => cx.quit(),
-            "open" => {
-                self.close(cx);
-                self.open_main(cx);
-            }
+            "open" => self.go_to_main(cx),
             // The calendar, and once it is drawn, the editor beside today.
             "new-event" | "new-reminder" => {
                 let reminder = key == "new-reminder";
@@ -1028,9 +1071,11 @@ impl Toki {
         }
     }
 
-    /// The settings shown, on `section` or where they were left.
+    /// The settings shown, on `section`, else on the first of them; open
+    /// already, where they are.
     pub fn open_settings(&mut self, section: Option<&'static str>, cx: &mut Context<Self>) {
         self.read_you(cx);
+        let section = section.or(self.settings.is_none().then_some(crate::settings::SECTIONS[0].0));
         if let Some(s) = section.filter(|s| *s != self.settings_section) {
             self.settings_section = s;
             self.settings_scroll.set_offset(point(px(0.), px(0.)));
@@ -1046,7 +1091,9 @@ impl Toki {
         self.settings = None;
         self.settings_focus = None;
         self.name_input = None;
+        self.settings_scroll.set_offset(point(px(0.), px(0.)));
         self.faces.shut();
+        self.cities.shut();
         self.ground.set(None);
         if std::mem::take(&mut self.looking) {
             self.close(cx);
@@ -1581,6 +1628,49 @@ impl Toki {
                 // An event made at an hour of the day chosen, as two presses do.
                 "newat" => self.main_new_at(self.main.day, value.parse().unwrap_or(540), point(px(500.), px(400.)), cx),
                 // The clock times are on, as the settings' row sets it.
+                // The settings' card that finds the weather's city: `city` opens
+                // it or puts it away, `city=mel` types in it, `city=line:1`
+                // chooses a line.
+                "city" => self.probe_cities(value, cx),
+                // Which calendars are shown, and by what set before.
+                "shown" => eprintln!("toki: hidden {:?} before {:?} lists {:?} chosen {:?} city {:?}", self.cfg.calendar.hidden_calendars, self.cfg.calendar.hidden_before, self.cfg.calendar.hidden_lists, self.main.calendar, self.cfg.calendar.city),
+                // A calendar turned by its tick (`turn=<id>`), or shown alone.
+                "turn" => {
+                    let on = self.cfg.calendar.hidden_calendars.iter().any(|h| h == value);
+                    self.turn_source(true, value, on, cx);
+                }
+                "only" => self.show_only(value, cx),
+                // What each window has begun, and what is open.
+                "begun" => {
+                    self.write_begun(cx);
+                    let ui = crate::ui_state::UiState::load();
+                    let said = |b: &Option<crate::begun::Begun>| b.as_ref().map(|b| (b.target.clone(), b.draft.clone()));
+                    eprintln!("toki: begun card {:?} main {:?} open {} holds {} in main {}", said(&ui.begun_card), said(&ui.begun_main), self.detail.is_some(), self.detail_holds(cx), self.detail.as_ref().is_some_and(|d| d.in_main()));
+                }
+                // Where the main window stands: its page, its day, its search.
+                "main" => eprintln!("toki: main {} day {:?} list {} search {} at {} completed {} open {}", self.main.view, self.main.day, self.main.list, self.main.search_open, self.main.search_at, self.main.completed, self.main.window.is_some()),
+                // The main window closed as its button closes it, and opened
+                // again; the card put away.
+                "shutmain" => {
+                    if let Some(h) = self.main.window {
+                        cx.defer(move |cx| { let _ = h.update(cx, |_, window, _| window.remove_window()); });
+                    }
+                }
+                "openmain" => self.open_main(cx),
+                // The settings opened as ⌘, opens them, or on a section by its
+                // key; put away; and the section they are on.
+                "settings" => self.open_settings((!value.is_empty()).then(|| crate::settings::section_named(value)), cx),
+                "shutsettings" => {
+                    if let Some(h) = self.settings {
+                        cx.defer(move |cx| { let _ = h.update(cx, |_, window, _| window.remove_window()); });
+                    }
+                }
+                "section" => eprintln!("toki: settings open {} on {}", self.settings.is_some(), self.settings_section),
+                "shutcard" => {
+                    // After the keys struck before it.
+                    let me = cx.weak_entity();
+                    cx.defer(move |cx| { let _ = me.update(cx, |this, cx| this.close(cx)); });
+                }
                 "clock" => self.choose_clock(if value.is_empty() { "system" } else { value }, cx),
                 "sidebar" => self.toggle_sidebar(cx),
                 // The strip's Calendar or Reminders, as a press chooses it.

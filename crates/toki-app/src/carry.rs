@@ -129,7 +129,7 @@ impl Toki {
             return false;
         }
         if !c.moving {
-            self.end_detail(cx);
+            self.leave_detail(cx);
             let hours = self.main.hours_shown.get();
             self.main.hours_held = (self.main.view != "month").then_some(hours);
         }
@@ -143,6 +143,7 @@ impl Toki {
         // the pointer stays there.
         let grid = self.main.grid.get();
         let past = (self.main.view != "month" && now.is_none_or(|s| s.minute.is_some())).then(|| if at.y < grid.top() + px(4.) { Some(false) } else if at.y > grid.bottom() - px(14.) { Some(true) } else { None }).flatten();
+        self.menu_at = at;
         let Some(c) = self.main.carry.as_mut() else { return };
         c.moving = true;
         c.copies = copies && c.hold == Hold::All;
@@ -301,8 +302,16 @@ impl Toki {
     /// The details of a repeating event let go elsewhere, beside it there,
     /// asking which of its times goes.
     fn ask_carried(&mut self, key: String, cx: &mut Context<Self>) {
-        let place = self.main.places.borrow().keys().find(|k| k.contains(&key) && !k.starts_with("main:panel-")).cloned();
-        let Some(beside) = place.and_then(|p| self.main_beside(&p, cx)).or_else(|| self.main_beside("main:new", cx)) else { return };
+        // An editor with words in it has the details' place: asked on a menu
+        // where it was let go.
+        if self.detail_holds(cx) {
+            use crate::menu::Entry;
+            let answers = vec![Entry::choice("carry-one", "icons/calendar.svg", crate::i18n::t("This Event")), Entry::choice("carry-future", "icons/repeat.svg", crate::i18n::t("All Future Events"))];
+            return self.ask_on_menu(crate::edit::MenuOn::Carried, crate::i18n::t("This is a repeating event."), answers, cx);
+        }
+        let day = self.events.iter().find(|e| event_key(e) == key).map(|e| e.from.day);
+        let place = self.place_of(&key, day);
+        let Some(beside) = self.main_beside(&place, cx) else { return };
         self.open_beside(key, beside, None, Some(crate::detail::Asking::Carry), cx);
     }
 
@@ -366,6 +375,7 @@ impl Toki {
         let grab = Spot { day, minute };
         self.main.carry = Some(Carry { shown: key_of(&thing), thing, hold, copies: has("copy"), from: Point::default(), grab, moving: true, past: None });
         self.main.hours_held = (self.main.view != "month").then(|| self.main.hours_shown.get());
+        self.menu_at = self.main.places.borrow().get(&format!("main:day-{}", day.plus(n(1)).number())).map_or(self.menu_at, |b| b.center());
         self.lay(Spot { day: day.plus(n(1)), minute: if has("allday") { None } else { minute.map(|m| m + n(2)).or(has("hours").then(|| n(2))) } });
         self.arrange();
         if !has("hold") {

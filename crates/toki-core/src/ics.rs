@@ -4,11 +4,13 @@
 //! zones (`Clock`); a zone Outlook names its own way is given the name
 //! everyone else has for it.
 
+use serde::{Deserialize, Serialize};
+
 use crate::agenda::{Every, Moment};
 use crate::day::Day;
 
 /// The clock a time in a file is told by.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Clock {
     Utc,
     /// A zone by its name (`Australia/Melbourne`).
@@ -18,7 +20,7 @@ pub enum Clock {
 }
 
 /// A time as the file has it; a day alone has no clock, and its minute is 0.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct When {
     pub at: Moment,
     pub clock: Clock,
@@ -26,7 +28,7 @@ pub struct When {
 }
 
 /// How a repeating event goes on, with what `Every` alone does not say.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub every: Every,
     pub interval: u32,
@@ -40,7 +42,7 @@ pub struct Rule {
     pub end: Option<End>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum End {
     After(u32),
     Until(When),

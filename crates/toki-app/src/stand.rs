@@ -56,9 +56,9 @@ impl Toki {
                     _ => self.made_id(),
                 };
                 let some = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
-                let r = Reminder { id: id.clone(), source: d.list.clone(), title: d.title.clone(), notes: some(&d.notes), url: some(&d.url), priority: d.priority, due: d.due, rule: d.repeat.clone(), alert: d.alert, done: false };
+                let r = Reminder { id: id.clone(), source: d.list.clone(), title: d.title.clone(), notes: some(&d.notes), url: some(&d.url), priority: d.priority, due: d.due, rule: d.repeat.clone(), alert: d.alert, done: d.done, done_at: d.done.then(crate::sys::now) };
                 match self.reminders.iter_mut().find(|x| x.id == id) {
-                    Some(x) => *x = Reminder { done: x.done, ..r },
+                    Some(x) => *x = Reminder { done: x.done, done_at: x.done_at, ..r },
                     None => self.reminders.push(r),
                 }
                 Ok(Some(Target::Reminder { id }))

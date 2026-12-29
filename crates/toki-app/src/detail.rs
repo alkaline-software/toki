@@ -19,6 +19,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Root, Sizable as _,
 
 use toki_core::agenda::{notes, place_links, with_links, web_link, Event, Link, Reminder, Reply};
 
+use crate::begun::Begun;
 use crate::bubble::{Bubble, Fade, Side, ARROW_H, ARROW_W, GO, RADIUS, SHADE};
 use crate::card::{cut_edges, lay, line, named, seen, CARD_W, SIDE};
 use crate::edit::{alert_name, due_alert_name, Draft, Editor, Sources, Target};
@@ -60,12 +61,29 @@ pub struct Opened {
     resized: Option<Instant>,
     /// How many draws that change is still owed.
     owed: u8,
+    /// Hears the editor change, to write down what is begun in it.
+    _changes: Option<Subscription>,
 }
 
 impl Opened {
     /// The window of the list its calendar drops, while it is open.
     pub fn sources_window(&self, cx: &App) -> Option<AnyWindowHandle> {
         self.view.read(cx).sources_window.map(Into::into)
+    }
+
+    /// Whether they stand beside a place in the main window, or by the card.
+    pub(crate) fn in_main(&self) -> bool {
+        self.beside.main.is_some()
+    }
+
+    /// What was begun in their editor and is not saved (`begun.rs`).
+    pub(crate) fn begun(&self, cx: &App) -> Option<Begun> {
+        let d = self.view.read(cx);
+        // Its window not there yet, what it is to come back with.
+        if d.editor.is_none() {
+            return d.reviving.clone();
+        }
+        d.editor.as_ref().filter(|e| e.written(cx)).map(|e| e.begun(self.key.clone(), cx))
     }
 
     /// The editor's times written again: the clock they are on is another.
@@ -90,7 +108,7 @@ impl Opened {
         let (Some(window), view) = (self.window, self.view.clone()) else { return };
         let (name, value) = (name.to_string(), value.to_string());
         cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| view.update(cx, |d, cx| if d.info.is_some() { d.info_probe(&name, &value, window, cx) } else if d.over.is_some() || name == "over" { d.probe_over(&name, &value, window, cx) } else { d.probe(&name, &value, window, cx) }));
+            let _ = window.update(cx, |_, window, cx| view.update(cx, |d, cx| if d.arrival.is_some() { d.arrival_end(name == "save", cx) } else if d.info.is_some() { d.info_probe(&name, &value, window, cx) } else if d.over.is_some() || name == "over" { d.probe_over(&name, &value, window, cx) } else { d.probe(&name, &value, window, cx) }));
         });
     }
 
@@ -249,6 +267,10 @@ pub struct Detail {
     /// What is made or changed here, once the window is there to type in;
     /// the editor then.
     pending: Option<(Target, Option<Draft>, Draft)>,
+    /// What was begun and left, come back in this editor once its window is
+    /// there; and whether the person has not been in it since it came back.
+    reviving: Option<Begun>,
+    untouched: bool,
     pub(crate) editor: Option<Editor>,
     /// A calendar's or a list's info, once the window is there; what it
     /// opens with before.
@@ -311,10 +333,12 @@ impl Toki {
 
     /// A click on a thing: whether its details are to open. Open already, a
     /// second press has them put away (its editor too, while nothing is
-    /// written in it). An editor with words in it stays, whatever is pressed.
+    /// written in it). An editor with words in it stays, whatever is pressed,
+    /// and comes forward to say so.
     pub(crate) fn opens(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let shut = self.pressed.take().as_deref() == Some(key);
         if self.detail_holds(cx) {
+            self.show_held(cx);
             return false;
         }
         let same = self.detail.as_ref().is_some_and(|d| d.key == key);
@@ -323,8 +347,44 @@ impl Toki {
     }
 
     /// Whether the editor open has anything in it not saved.
-    fn detail_holds(&self, cx: &App) -> bool {
+    pub(crate) fn detail_holds(&self, cx: &App) -> bool {
         self.detail_editing && self.detail.as_ref().is_some_and(|d| d.view.read(cx).holds(cx))
+    }
+
+    /// Whether what is open came back with words in it from before, and the
+    /// person has not been in it since.
+    pub(crate) fn detail_untouched(&self, cx: &App) -> bool {
+        self.detail.as_ref().is_some_and(|d| d.view.read(cx).untouched)
+    }
+
+    /// The editor with words in it in front, the keyboard in it: what was asked
+    /// for has to wait for it.
+    pub(crate) fn show_held(&mut self, cx: &mut Context<Self>) {
+        let Some((d, window)) = self.detail.as_ref().and_then(|d| d.window.map(|w| (d, w))) else { return };
+        // Beside a place in the main window, that comes forward with it.
+        let (view, under) = (d.view.clone(), self.main.window.filter(|_| d.in_main()));
+        cx.defer(move |cx| {
+            if let Some(under) = under {
+                let _ = under.update(cx, |_, window, _| window.activate_window());
+            }
+            let _ = window.update(cx, |_, window, cx| {
+                window.activate_window();
+                view.update(cx, |d, cx| {
+                    if let Some(e) = d.editor.as_ref().filter(|_| window.focused(cx).is_none_or(|f| f == d.focus)) {
+                        e.focus_end(window, cx);
+                    }
+                });
+            });
+        });
+    }
+
+    /// The day, the page, the search or another thing gone to: the details go,
+    /// the editor too while nothing is written in it. With words in it the page
+    /// moves under it, and Save, Cancel and Escape alone end it.
+    pub(crate) fn leave_detail(&mut self, cx: &mut Context<Self>) {
+        if !self.detail_holds(cx) {
+            self.end_detail(cx);
+        }
     }
 
     /// The details of a row, beside it: at the calendar's left, or its
@@ -336,10 +396,15 @@ impl Toki {
     /// The editor beside the place named `place`: a row, a day's square,
     /// or the top of the list. Asked for again by what opened it, it is put
     /// away; by another, it gives way; with words in it, it stays.
+    /// What its window has begun and not shown yet is what opens.
     pub(crate) fn open_editor(&mut self, place: String, target: Target, was: Option<Draft>, draft: Draft, cx: &mut Context<Self>) {
+        let main = place.starts_with("main:") || self.main_anchor.is_some();
+        if self.begun_waiting(main) {
+            return self.show_begun(main, cx);
+        }
         if self.detail_editing {
             if self.detail_holds(cx) {
-                return;
+                return self.show_held(cx);
             }
             let same = self.detail.as_ref().is_some_and(|d| d.key == place && d.view.read(cx).edits_as(&target, &draft));
             self.end_detail(cx);
@@ -377,13 +442,18 @@ impl Toki {
             self.open_beside(key, beside, edit, asking, cx);
             return;
         }
-        let Some(at) = self.places.borrow().get(&key).copied() else { return };
+        let Some(beside) = self.card_beside(&key) else { return };
+        self.open_beside(key, beside, edit, asking, cx);
+    }
+
+    /// Beside a place the card drew, on the screens.
+    pub(crate) fn card_beside(&self, key: &str) -> Option<Beside> {
+        let at = self.places.borrow().get(key).copied()?;
         let (card_x, card_y) = self.card_at;
         // The row's middle, kept to what of it the card shows.
         let top = card_y - ARROW_H;
-        let row = (top + f32::from(at.center().y)).clamp(card_y + RADIUS, card_y + self.tall.to - RADIUS);
-        let beside = Beside { left: card_x + REACH, right: card_x + CARD_W - REACH, row, middle: point(px(card_x + CARD_W / 2.), px(card_y)), leftward: true, main: None };
-        self.open_beside(key, beside, edit, asking, cx);
+        let row = (top + f32::from(at.center().y)).clamp(card_y + RADIUS, card_y + (self.tall.to - RADIUS).max(RADIUS));
+        Some(Beside { left: card_x + REACH, right: card_x + CARD_W - REACH, row, middle: point(px(card_x + CARD_W / 2.), px(card_y)), leftward: true, main: None })
     }
 
     /// The details beside a place on the screens.
@@ -392,15 +462,18 @@ impl Toki {
     }
 
     fn open_with(&mut self, key: String, beside: Beside, edit: Option<(Target, Option<Draft>, Draft)>, info: Option<crate::info::InfoSeed>, asking: Option<Asking>, cx: &mut Context<Self>) {
-        if self.detail_editing {
-            return;
+        if self.detail_holds(cx) {
+            return self.show_held(cx);
         }
-        self.close_detail(cx);
+        self.end_detail(cx);
+        let Some((display, screen, side)) = beside.room(cx) else { return };
+        let reviving = self.reviving.take();
         let thing = Thing::of(&key, &self.events, &self.reminders);
         let arrival = self.arriving.take().map(crate::arrive::Arrival::new);
         if thing.is_none() && edit.is_none() && info.is_none() && arrival.is_none() {
             return;
         }
+        let returned = reviving.is_some();
         let editing = edit.is_some() || arrival.is_some() || info.as_ref().is_some_and(|i| i.focus != crate::info::InfoFocus::Nothing);
         let informing = info.is_some();
         let focus_on = self.edit_focus.take();
@@ -408,16 +481,17 @@ impl Toki {
         self.detail_editing = editing;
         let Beside { left, right, row, main, .. } = beside;
         let main_window = main.and(self.main.window);
-        let Some((display, screen, side)) = beside.room(cx) else { return };
         let b = display.bounds();
         let weak = cx.entity().downgrade();
         let wrote = thing.clone();
         let said = cx.background_spawn(async move { wrote.as_ref().map(Said::of).unwrap_or_default() });
-        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, editor: None, pending_info: info, info: None, arrival, asking, over: None, kept: None, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, went: false, stays, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), scrollers: Rc::default(), anchors: Default::default(), sources_window: None, shut_by_press: false });
+        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, reviving, untouched: returned, editor: None, pending_info: info, info: None, arrival, asking, over: None, kept: None, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, went: false, stays, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), scrollers: Rc::default(), anchors: Default::default(), sources_window: None, shut_by_press: false });
         let most = MOST_H.min(screen.1 - screen.0);
         let place = view.read(cx).frame(most, screen.0);
         let bounds = Bounds::new(place.origin - b.origin, place.size);
-        self.detail = Some(Opened { key: key.clone(), view: view.clone(), window: None, beside, hung: Hung::default(), seen: None, resized: None, owed: 0 });
+        // What is written in its editor is written down (`begun.rs`).
+        let changes = editing.then(|| cx.observe(&view, |this: &mut Self, _, cx| this.begun_changed(cx)));
+        self.detail = Some(Opened { key: key.clone(), view: view.clone(), window: None, beside, hung: Hung::default(), seen: None, resized: None, owed: 0, _changes: changes });
         let display = display.id();
         // After this update: opening draws the window, which reads `Toki`.
         cx.spawn(async move |this, cx| {
@@ -453,7 +527,11 @@ impl Toki {
                         // The editor's fields belong to this window.
                         shown.update(cx, |d, cx| {
                             if let Some((target, was, draft)) = d.pending.take() {
-                                d.editor = Some(Editor::new(target, was, draft, window, cx));
+                                let mut editor = Editor::new(target, was, draft, window, cx);
+                                if let Some(begun) = d.reviving.take() {
+                                    editor.revive(begun);
+                                }
+                                d.editor = Some(editor);
                             }
                             if let Some(seed) = d.pending_info.take() {
                                 d.info = Some(crate::info::Info::new(seed, window, cx));
@@ -480,8 +558,14 @@ impl Toki {
                 }
                 let focus = view.read(cx).focus.clone();
                 window.focus(&focus, cx);
+                // What was begun comes back beside its window, which keeps the
+                // keyboard: a person who opened it to look at the day goes on
+                // as ever, and one press goes on writing.
+                if returned {
+                    view.update(cx, |d, cx| if let Some(e) = &d.editor { e.focus_end(window, cx) });
+                }
                 // The editor takes the keyboard: something new in its name, to be typed.
-                if editing || informing {
+                if (editing || informing) && !returned {
                     window.activate_window();
                     view.update(cx, |d, cx| {
                         if let Some(e) = &d.editor {
@@ -494,7 +578,9 @@ impl Toki {
                 }
                 view.update(cx, |_, cx| {
                     cx.observe_window_activation(window, move |this: &mut Detail, window, cx| {
-                        if !window.is_window_active() {
+                        if window.is_window_active() {
+                            this.untouched = false;
+                        } else {
                             let _ = this.toki.update(cx, |m, cx| m.lost_keyboard(cx));
                         }
                     })
@@ -587,7 +673,7 @@ impl Toki {
     /// The day chosen where the details stand: the main window's own, or the
     /// card's.
     pub(crate) fn day_beside(&self) -> toki_core::day::Day {
-        if self.detail.as_ref().is_some_and(|d| d.beside.main.is_some()) { self.main.day } else { self.chosen }
+        if self.detail.as_ref().is_some_and(Opened::in_main) { self.main.day } else { self.chosen }
     }
 
     pub(crate) fn end_detail(&mut self, cx: &mut Context<Self>) {
@@ -595,6 +681,7 @@ impl Toki {
         self.answer_carried(None, cx);
         self.detail_editing = false;
         let Some(open) = self.detail.take() else { return };
+        self.write_begun(cx);
         // What was being written over in them is kept.
         let view = open.view.clone();
         cx.defer(move |cx| view.update(cx, |d, cx| d.leave_over(cx)));
@@ -621,7 +708,7 @@ impl Toki {
 impl Detail {
     /// Whether it holds anything the person wrote and has not saved.
     fn holds(&self, cx: &App) -> bool {
-        self.editor.as_ref().is_some_and(|e| e.written(cx)) || self.info.as_ref().is_some_and(|i| i.written(cx)) || self.arrival.is_some()
+        self.reviving.is_some() || self.editor.as_ref().is_some_and(|e| e.written(cx)) || self.info.as_ref().is_some_and(|i| i.written(cx)) || self.arrival.is_some()
     }
 
     /// Whether its editor is one for such a thing: both new, or both not,
@@ -1011,12 +1098,24 @@ impl Render for Detail {
                 this.shut_sources(cx);
             }))
             .on_action(cx.listener(|this, _: &Escape, window, cx| if this.over.is_some() { this.done_over(false, window, cx) } else { this.escape(cx) }))
-            .on_action(cx.listener(|this, _: &crate::CloseWindow, _, cx| this.escape(cx)))
+            .on_action(cx.listener(|this, _: &crate::CloseWindow, _, cx| this.close_under(cx)))
             .on_action(cx.listener(|this, _: &SaveEdit, window, cx| if this.info.is_some() { this.info_save(window, cx) } else if this.editor.is_some() { this.save(window, cx) } else if this.over.is_some() { this.done_over(true, window, cx) }))
             .on_action(cx.listener(|this, _: &EditThing, _, cx| this.begin_edit(cx)))
             .on_action(cx.listener(|this, _: &NextField, window, cx| if this.over.is_some() { this.step_over(1, window, cx) } else { this.step_field(1, window, cx) }))
             .on_action(cx.listener(|this, _: &PrevField, window, cx| if this.over.is_some() { this.step_over(-1, window, cx) } else { this.step_field(-1, window, cx) }))
-            .on_action(cx.listener(|this, _: &DeleteThing, _, cx| this.delete(false, cx)))
+            // ⌫, ⌦ and ⌘⌫, outside a field: never what is being written, and
+            // once it has asked which times, the buttons answer.
+            .on_action(cx.listener(|this, _: &DeleteThing, _, cx| {
+                let shown = this.editor.is_none() && this.info.is_none() && this.arrival.is_none() && this.over.is_none();
+                let mine = match &this.thing {
+                    Some(Thing::Event(e)) => !e.fixed,
+                    Some(Thing::Reminder(r)) => this.toki.upgrade().is_some_and(|m| m.read(cx).source(&r.source).is_none_or(|s| s.writable)),
+                    None => false,
+                };
+                if shown && mine && this.asking.is_none() {
+                    this.delete(false, cx);
+                }
+            }))
             // What the main window's keys do to the thing whose details are
             // open, with the keyboard here.
             .on_action(cx.listener(|this, _: &gpui_component::input::Copy, _, cx| this.for_thing(|m, key, cx| { m.copy_thing(Some(key), cx); }, cx)))
@@ -1109,6 +1208,19 @@ impl Detail {
         } else {
             self.shut(cx);
         }
+    }
+
+    /// ⌘W: what is open goes as by Escape, but for words not saved, which only
+    /// Escape, Cancel and Save end: the window they stand by is closed and
+    /// keeps them.
+    fn close_under(&mut self, cx: &mut Context<Self>) {
+        if !self.editor.as_ref().is_some_and(|e| e.written(cx)) {
+            return self.escape(cx);
+        }
+        let toki = self.toki.clone();
+        cx.defer(move |cx| {
+            let _ = toki.update(cx, |m, cx| m.close_beside(cx));
+        });
     }
 
     /// The thing's key, as its row has it.
@@ -1264,18 +1376,12 @@ impl Detail {
             cx.notify();
             return;
         }
-        let thing = self.thing.clone();
         cx.defer(move |cx| {
             let _ = toki.update(cx, |m, cx| {
+                let main = m.detail.as_ref().is_some_and(Opened::in_main);
                 m.end_detail(cx);
-                match thing {
-                    Some(Thing::Event(e)) if e.rule.is_some() => m.remove(Target::of_event(&e), Draft::Event(crate::sys::event_draft(&e)), future, cx),
-                    // A repeating reminder: this time skipped, as the
-                    // system's Reminders does, or the reminder put away.
-                    Some(Thing::Reminder(r)) if repeating && !future => m.skip(r.id.clone(), None, crate::edit::Way::Done, cx),
-                    Some(Thing::Reminder(r)) if repeating => m.remove(Target::Reminder { id: r.id.clone() }, Draft::Reminder(toki_core::edit::ReminderDraft::of(&r)), false, cx),
-                    _ => m.ask_delete(key, cx),
-                }
+                m.near_main = main;
+                if repeating { m.delete_times(&key, future, cx) } else { m.ask_delete(key, cx) }
             });
         });
     }

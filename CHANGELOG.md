@@ -16,9 +16,21 @@
 12. **Settings in five sections.** How the calendar looks is on one page and your calendars and lists on another, and every page fits its window. A list stays by its button as the window changes size.
 13. **12 or 24 hours.** Every time follows your Mac's clock, in the editor too, or the one you choose in Settings, Calendar.
 14. **An alert for new events.** Choose in Settings, Calendar what new events begin with, and what all-day ones do.
+15. **Drafts.** An event or a reminder half written stays when you go elsewhere, and is there when Toki opens again, after a quit too.
+16. **The weather's city** is named on its card, and Settings, Calendar can set any city.
+17. **Search from the keyboard.** ↑, ↓ and Return choose a result, which opens where it is.
+18. **Completed reminders** are at the foot of their list, where they can be unticked.
+19. **Apple Calendar's keys.** ⌘1 to ⌘4 are the day, week, month and year, ⌘← and ⌘→ turn the page, and ⌫ deletes the open event. Calendar and Reminders are ⌥⌘1 and ⌥⌘2.
 
 **Fixes**
 
+- What you save or undo is shown: the calendar goes to its day and marks it. Undoing an import takes one ⌘Z.
+- The window opens on today.
+- The menu bar's month names another time zone while the calendar is on one, and a press goes back to your Mac's.
+- New events go to the calendar chosen in the sidebar, and never to a hidden one by default.
+- A new event made after 11 PM is on the next day, and "5 Jan" in Go to Date is the nearest one.
+- Show Only This Calendar, chosen again, brings back the calendars shown before.
+- Settings open at General.
 - Typing an event's end never moves its start: from 9 AM, an end of 2 is 2 PM.
 - The hours 20 to 23 can be typed in a time's field.
 - ⌘Z after deleting one time of a repeating event brings back that time alone.

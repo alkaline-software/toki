@@ -79,6 +79,40 @@ pub fn hold_aside() {
 #[cfg(not(target_os = "macos"))]
 pub fn hold_aside() {}
 
+/// A view that draws a frame when asked, for a window the system gives none.
+#[cfg(target_os = "macos")]
+pub struct Unseen(objc2::rc::Retained<objc2_app_kit::NSView>);
+#[cfg(not(target_os = "macos"))]
+pub struct Unseen;
+
+/// A script's window that is covered (another product's copy on the same point,
+/// an app over the whole screen), which the system asks for no frame: what it
+/// is to draw them by itself with (`Unseen::frame`). None for one in sight.
+#[cfg(target_os = "macos")]
+pub fn unseen(window: &gpui::Window) -> Option<Unseen> {
+    let view = ns_view(window)?;
+    let seen = view.window()?.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible);
+    (!seen).then(|| Unseen(objc2::Message::retain(view)))
+}
+#[cfg(not(target_os = "macos"))]
+pub fn unseen(_window: &gpui::Window) -> Option<Unseen> {
+    None
+}
+
+impl Unseen {
+    /// A frame drawn as the system would ask for one. Never inside an update,
+    /// which a frame is one of its own.
+    pub fn frame(&self) {
+        // SAFETY: gpui's view answers its layer's delegate method, which reads
+        // no argument, on the main thread.
+        #[cfg(target_os = "macos")]
+        unsafe {
+            let none: *mut objc2::runtime::AnyObject = std::ptr::null_mut();
+            let _: () = objc2::msg_send![&*self.0, displayLayer: none];
+        }
+    }
+}
+
 /// Where a window's top left stands on the screens; one held aside, where it
 /// was asked to stand, so what opens beside it is laid out as the person sees it.
 pub fn origin(window: &gpui::Window) -> gpui::Point<gpui::Pixels> {
@@ -730,6 +764,49 @@ fn zone_city_asked(name: Option<&str>) -> String {
     f.setDateFormat(Some(&NSString::from_str("VVV")));
     f.stringFromDate(&NSDate::now()).to_string()
 }
+/// The same in a language named, for a thread of its own: nothing is kept.
+#[cfg(target_os = "macos")]
+pub fn zone_city_in(zone: &str, lang: &str) -> String {
+    use objc2_foundation::{NSDate, NSDateFormatter, NSLocale, NSString, NSTimeZone};
+    let Some(zone) = NSTimeZone::timeZoneWithName(&NSString::from_str(zone)) else { return String::new() };
+    let f = NSDateFormatter::new();
+    f.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(&NSString::from_str(lang))));
+    f.setTimeZone(Some(&zone));
+    f.setDateFormat(Some(&NSString::from_str("VVV")));
+    f.stringFromDate(&NSDate::now()).to_string()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn zone_city_in(zone: &str, _lang: &str) -> String {
+    zone_city(Some(zone))
+}
+
+/// A country by its two letters, in a language.
+#[cfg(target_os = "macos")]
+pub fn country_name(code: &str, lang: &str) -> String {
+    use objc2_foundation::{NSLocale, NSString};
+    NSLocale::localeWithLocaleIdentifier(&NSString::from_str(lang)).localizedStringForCountryCode(&NSString::from_str(code)).map_or(code.to_string(), |n| n.to_string())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn country_name(code: &str, _lang: &str) -> String {
+    code.to_string()
+}
+
+/// Chinese in its traditional writing, or its simplified, as the system turns
+/// the one into the other.
+#[cfg(target_os = "macos")]
+pub fn written_in(text: &str, traditional: bool) -> String {
+    use objc2_foundation::NSString;
+    let way = NSString::from_str(if traditional { "Hans-Hant" } else { "Hant-Hans" });
+    let from = NSString::from_str(text);
+    // SAFETY: NSString's own method, its answer autoreleased and kept here.
+    let turned: Option<objc2::rc::Retained<NSString>> = unsafe { objc2::msg_send![&from, stringByApplyingTransform: &*way, reverse: false] };
+    turned.map_or(text.to_string(), |t| t.to_string())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn written_in(text: &str, _traditional: bool) -> String {
+    text.to_string()
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn zone_city(name: Option<&str>) -> String {
     name.and_then(|n| n.rsplit('/').next()).unwrap_or("").replace('_', " ")

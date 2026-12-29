@@ -1,6 +1,7 @@
 //! The weather beside the calendar: the day's at the head of its panel, the
 //! week's as a column of days. The forecast is MET Norway's
-//! (`toki_core::weather`), for the city of the zone the calendar is shown in.
+//! (`toki_core::weather`), for the city the person chose (`cities.rs`), else
+//! that of the zone the calendar is shown in.
 //!
 //! It is fetched as it is drawn and found missing or past its Expires: in
 //! the background, once at a time, and after a failure not again for five
@@ -80,11 +81,31 @@ impl Toki {
         self.cfg.calendar.weather.unwrap_or(true)
     }
 
-    /// The zone the weather is for, and its city's place: the zone the
-    /// calendar is shown in.
+    /// The city the weather is for and its place: the one the person chose,
+    /// else that of the zone the calendar is shown in.
     pub(crate) fn weather_place(&self) -> Option<(String, (f64, f64))> {
-        let zone = self.cfg.calendar.time_zone.clone().or_else(crate::sys::mac_zone)?;
-        weather::place_of(&zone).map(|p| (zone, p))
+        if let Some(c) = &self.cfg.calendar.city {
+            return Some((c.name.clone(), (c.lat, c.lon)));
+        }
+        // Made-up weather is a made-up person's, wherever the Mac is.
+        let zone = if self.main.weather.sample { Some("Australia/Melbourne".into()) } else { self.cfg.calendar.time_zone.clone().or_else(crate::sys::mac_zone) }?;
+        weather::place_of(&zone).map(|p| (crate::sys::zone_city(Some(&zone)), p))
+    }
+
+    /// The weather is another place's from here on, by a city chosen or another
+    /// zone: what was held of the one before is not drawn, and the new one's is
+    /// asked for at once, whatever the last asking came to.
+    pub(crate) fn weather_moved(&mut self) {
+        let Some((_, place)) = self.weather_place() else { return };
+        let w = &mut self.main.weather;
+        (w.failed, w.climate_failed) = (None, None);
+        if w.sample || w.forecast.as_ref().is_some_and(|f| f.is_for(place)) {
+            return;
+        }
+        (w.came, w.climate_came) = (None, None);
+        w.forecast = None;
+        w.climate = w.climate.take().filter(|c| c.is_for(place));
+        w.record = w.record.take().map(|r| r.for_place(place));
     }
 
     /// The forecast to draw, fetched first where it is missing, for another
@@ -214,6 +235,7 @@ impl Toki {
                 t("Couldn't get this day's weather.")
             }
         } else {
+            // One for here that does not reach the day is no failure.
             if w.forecast.is_some() || w.failed.is_none() {
                 return None;
             }
@@ -237,7 +259,7 @@ impl Toki {
     /// Today's weather as it is now and over the hours to come, another
     /// day's as it will be; nothing for a day the forecast does not reach.
     fn coming_card(&mut self, day: Day, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (zone, place) = self.weather_place().unwrap_or_default();
+        let (city, place) = self.weather_place().unwrap_or_default();
         let sample = self.main.weather.sample;
         let came = self.main.weather.came;
         let forecast = self.forecast(cx)?;
@@ -300,6 +322,8 @@ impl Toki {
                 m.remember_main(cx);
                 cx.notify();
             }))
+            // Its city over it, whole: beside the numbers a long name was cut.
+            .child(v_flex().flex_1().min_w_0().gap(px(3.)).child(div().text_size(px(11.5)).line_height(px(15.)).text_color(theme.muted_foreground).child(where_line(&city))).child(h_flex().gap(px(10.)).items_center()
             .child(symbol(kind, is_night, 34., light))
             // The temperature and what it is stand on one middle line,
             // whichever is wider: a word of one sign (晴) under a number of
@@ -326,7 +350,7 @@ impl Toki {
                     .text_color(theme.muted_foreground)
                     .when(!range.is_empty(), |v| v.child(h_flex().w_full().flex_wrap().justify_end().gap_x(px(4.)).gap_y(px(2.)).children(range.into_iter().map(|u| div().whitespace_nowrap().child(words(u))))))
                     .children(under.into_iter().map(|u: String| div().whitespace_nowrap().child(words(u)))),
-            )
+            )))
             .child(Icon::default().path("icons/chevron-down.svg").with_size(px(14.)).text_color(theme.muted_foreground).rotate(radians(std::f32::consts::PI * turned)));
 
         // The hours: today's from now, another day's whole; each its time,
@@ -388,10 +412,9 @@ impl Toki {
         };
         let grid = h_flex().flex_wrap().gap_x(px(12.)).gap_y(px(10.)).children(facts.into_iter().map(fact));
 
-        // Where, and whose it is, as the data's licence asks.
-        let city = crate::sys::zone_city(Some(&zone));
-        let source = if sample || city.is_empty() { t("MET Norway").to_string() } else { format!("{city} · {}", t("MET Norway")) };
-        let foot = h_flex().gap(px(5.)).items_center().text_size(px(10.5)).text_color(theme.muted_foreground.opacity(0.8)).child(Icon::default().path("icons/map-pin.svg").with_size(px(11.))).child(words(source));
+        // Whose it is, as the data's licence asks; where is on the head.
+        let source = t("MET Norway");
+        let foot = div().text_size(px(10.5)).text_color(theme.muted_foreground.opacity(0.8)).child(words(source));
 
         // The rest unfolds under the head as the card opens, and folds
         // back up into it.
@@ -504,7 +527,7 @@ impl Toki {
     /// warmest and coldest, its sky, its rain; opened, its rain, its wind,
     /// its air's water, the sun's strength, its sunrise and its sunset.
     fn record_card(&mut self, day: Day, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (zone, place) = self.weather_place().unwrap_or_default();
+        let (city, place) = self.weather_place().unwrap_or_default();
         let sample = self.main.weather.sample;
         if !sample && std::env::var_os("TOKI_GO").is_none() {
             self.ask_climate(cx);
@@ -534,6 +557,8 @@ impl Toki {
                 m.remember_main(cx);
                 cx.notify();
             }))
+            // Its city over it, whole: beside the numbers a long name was cut.
+            .child(v_flex().flex_1().min_w_0().gap(px(3.)).child(div().text_size(px(11.5)).line_height(px(15.)).text_color(theme.muted_foreground).child(where_line(&city))).child(h_flex().gap(px(10.)).items_center()
             .child(symbol(kind, false, 34., light))
             .child(
                 v_flex()
@@ -543,8 +568,7 @@ impl Toki {
                     .child(h_flex().whitespace_nowrap().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child(words(temp(k.high))).child(span_low(temp(k.low), theme.muted_foreground)))
                     .child(div().max_w_full().text_center().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(words(kind_name(kind)))),
             )
-            .child(div().flex_1())
-            .child(v_flex().items_end().gap(px(2.)).text_size(px(11.5)).text_color(theme.muted_foreground).when(k.rain >= 0.2, |d| d.child(div().whitespace_nowrap().child(words(rain_text(k.rain))))))
+            .child(v_flex().flex_1().min_w_0().items_end().gap(px(2.)).text_size(px(11.5)).text_color(theme.muted_foreground).when(k.rain >= 0.2, |d| d.child(div().whitespace_nowrap().child(words(rain_text(k.rain))))))))
             .child(Icon::default().path("icons/chevron-down.svg").with_size(px(14.)).text_color(theme.muted_foreground).rotate(radians(std::f32::consts::PI * turned)));
         let body = (open || moving.is_some()).then(|| {
             let sun = weather::sun(day, if sample { (-37.82, 144.97) } else { place });
@@ -571,11 +595,9 @@ impl Toki {
                     .child(Icon::default().path(icon).with_size(px(15.)).text_color(theme.muted_foreground))
                     .child(v_flex().min_w_0().child(div().text_size(px(10.5)).text_color(theme.muted_foreground).child(words(name))).child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(words(value))))
             }));
-            // Where, and whose numbers they are, as each source asks.
-            let city = crate::sys::zone_city(Some(&zone));
-            let whose = if k.measured { t("NASA POWER") } else { t("MET Norway") };
-            let source = if sample || city.is_empty() { whose.to_string() } else { format!("{city} · {whose}") };
-            let foot = h_flex().gap(px(5.)).items_center().text_size(px(10.5)).text_color(theme.muted_foreground.opacity(0.8)).child(Icon::default().path("icons/map-pin.svg").with_size(px(11.))).child(words(source));
+            // Whose numbers they are, as each source asks.
+            let source = if k.measured { t("NASA POWER") } else { t("MET Norway") };
+            let foot = div().text_size(px(10.5)).text_color(theme.muted_foreground.opacity(0.8)).child(words(source));
             let body = v_flex().px(px(12.)).pb(px(10.)).pt(px(2.)).gap(px(12.)).child(div().h(px(1.)).bg(theme.foreground.opacity(0.07))).child(grid).child(foot);
             self.folding("weather-body", moving, body, cx)
         });
@@ -715,7 +737,7 @@ impl Toki {
         let key = |dashed: bool, label: &'static str| {
             h_flex().gap(px(5.)).items_center().child(if dashed { h_flex().gap(px(2.)).children((0..3).map(|_| div().w(px(3.)).h(px(1.5)).bg(theme.muted_foreground))).into_any_element() } else { div().w(px(13.)).h(px(2.)).rounded_full().bg(theme.muted_foreground).into_any_element() }).child(words(label))
         };
-        let foot = h_flex().flex_wrap().gap_x(px(12.)).gap_y(px(3.)).items_center().text_size(px(10.5)).text_color(theme.muted_foreground).child(key(false, t("This year"))).child(key(true, t("10-year average"))).child(div().ml_auto().child(words(t("NASA POWER"))));
+        let foot = h_flex().flex_wrap().gap_x(px(12.)).gap_y(px(3.)).items_center().text_size(px(10.5)).text_color(theme.muted_foreground).child(key(false, t("This year"))).child(key(true, t("10-year average"))).child(div().ml_auto().child(words(self.weather_place().map(|(city, _)| city).filter(|c| !c.is_empty()).map_or(t("NASA POWER").to_string(), |city| format!("{city} · {}", t("NASA POWER"))))));
         let card = v_flex()
             .p(px(12.))
             .gap(px(10.))
@@ -784,8 +806,15 @@ impl Toki {
                 .child(range_bar(from, to, dot, &theme))
                 .child(div().w(px(30.)).flex_shrink_0().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).child(words(temp(d.high))))
         });
-        Some(coming(v_flex().gap(px(2.)).children(rows), came).into_any_element())
+        let city = self.weather_place().map(|(city, _)| city).unwrap_or_default();
+        let place = div().pb(px(2.)).text_size(px(11.5)).text_color(theme.muted_foreground).child(where_line(&city));
+        Some(coming(v_flex().gap(px(2.)).child(place).children(rows), came).into_any_element())
     }
+}
+
+/// The city a day's weather is of, cut where it is long.
+fn where_line(city: &str) -> AnyElement {
+    div().max_w_full().truncate().whitespace_nowrap().child(words(city.to_string())).into_any_element()
 }
 
 /// A day's coldest after its warmest, quieter: ` / 13°`.

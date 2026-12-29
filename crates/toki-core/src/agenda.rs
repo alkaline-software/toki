@@ -2,11 +2,13 @@
 //! from the system (`sys/store.rs` in the app crate) and everything that
 //! decides what is shown works on these, with no system asked.
 
+use serde::{Deserialize, Serialize};
+
 use crate::day::Day;
 use crate::ics::Rule;
 
 /// A time on a clock in the person's own time zone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Moment {
     pub day: Day,
     /// Minutes since the day began.
@@ -325,7 +327,7 @@ impl Event {
 
 /// When a reminder is due, as the person set it: a day, and a time only
 /// when they gave one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Due {
     pub year: i32,
     pub month: u8,
@@ -355,7 +357,7 @@ impl Due {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Every {
     Day,
     Week,
@@ -377,8 +379,9 @@ pub struct Reminder {
     pub rule: Option<Rule>,
     /// Minutes before the time it is due that the system tells the person.
     pub alert: Option<i32>,
-    /// Ticked off.
+    /// Ticked off, and when, in seconds since 1970.
     pub done: bool,
+    pub done_at: Option<f64>,
 }
 
 impl Reminder {
@@ -482,6 +485,25 @@ pub fn groups(reminders: &[Reminder], today: Day) -> Vec<(Group, Vec<&Reminder>)
         }
     }
     out
+}
+
+/// The reminders ticked off, the last one first; one whose tick has no time
+/// goes by the day it was due, and with neither it is last.
+pub fn completed<'a>(reminders: impl IntoIterator<Item = &'a Reminder>) -> Vec<&'a Reminder> {
+    let at = |r: &Reminder| r.done_at.unwrap_or_else(|| r.due.map_or(f64::MIN, |d| f64::from(d.on().number()) * 86_400.));
+    let mut found: Vec<&Reminder> = reminders.into_iter().filter(|r| r.done).collect();
+    found.sort_by(|a, b| at(b).total_cmp(&at(a)));
+    found
+}
+
+/// Where something new goes: the first of those `wanted` that can be written
+/// in and is shown, else the first shown of all, since one hidden would take
+/// it out of sight. With every one of them hidden it is the first wanted.
+pub fn home_for<'a>(sources: &'a [Source], hidden: &[String], wanted: &[Option<&str>]) -> Option<&'a Source> {
+    let open: Vec<&Source> = sources.iter().filter(|s| s.writable).collect();
+    let shown = |s: &&&Source| !hidden.contains(&s.id);
+    let of = |id: &Option<&str>| id.and_then(|id| open.iter().find(|s| s.id == id));
+    wanted.iter().filter_map(of).find(shown).or_else(|| open.iter().find(shown)).or_else(|| wanted.iter().find_map(of)).or(open.first()).copied()
 }
 
 /// A link in what a person wrote: where it is in the text, and what it

@@ -1,7 +1,7 @@
 //! What stands on a day and in the list of reminders, on made-up ones.
 
 use toki_core::ics::Rule;
-use toki_core::agenda::{call_link, groups, in_order, links, map_link, not_a_phone, notes, on_day, place_links, with_links, web_link, Due, Event, Every, Group, Item, Link, Moment, Reminder, Source};
+use toki_core::agenda::{call_link, completed, groups, home_for, in_order, links, map_link, not_a_phone, notes, on_day, place_links, with_links, web_link, Due, Event, Every, Group, Item, Link, Moment, Reminder, Source};
 use toki_core::almanac::{festivals, solar_term, traditional, Lunar};
 use toki_core::day::Day;
 
@@ -14,7 +14,7 @@ fn event(id: &str, from: (Day, u16), to: (Day, u16), all_day: bool) -> Event {
 
 fn reminder(id: &str, due: Option<(Day, Option<(u8, u8)>)>, repeats: Option<(Every, u32)>) -> Reminder {
     let due = due.map(|(d, time)| Due { year: d.year, month: d.month, day: d.day, time });
-    Reminder { id: id.into(), source: "b".into(), title: id.into(), notes: None, url: None, priority: 0, due, rule: repeats.map(|(e, n)| Rule::plain(e, n)), alert: None, done: false }
+    Reminder { id: id.into(), source: "b".into(), title: id.into(), notes: None, url: None, priority: 0, due, rule: repeats.map(|(e, n)| Rule::plain(e, n)), alert: None, done: false, done_at: None }
 }
 
 fn names(items: &[Item]) -> Vec<String> {
@@ -252,4 +252,29 @@ fn a_day_kept_is_the_day_looked_for() {
     same(&events, &reminders);
     reminders.iter_mut().for_each(|r| r.due = r.due.map(|d| Due { month: d.month % 12 + 1, day: 1, ..d }));
     same(&events, &reminders);
+}
+
+#[test]
+fn what_is_ticked_off_is_found_the_last_first_with_a_day_or_none() {
+    let ticked = |id: &str, due: Option<Day>, at: Option<f64>| Reminder { done: true, done_at: at, ..reminder(id, due.map(|d| (d, None)), None) };
+    let all = [ticked("old", None, Some(10.)), reminder("open", None, None), ticked("new", None, Some(1e9)), ticked("untold", None, None), ticked("dated", Some(TODAY), None)];
+    assert_eq!(completed(&all).iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["dated", "new", "old", "untold"]);
+}
+
+#[test]
+fn something_new_never_goes_by_default_where_it_cannot_be_seen() {
+    let of = |id: &str, writable: bool| Source { id: id.into(), writable, ..Default::default() };
+    let all = [of("holidays", false), of("work", true), of("home", true), of("trips", true)];
+    let hidden = |h: &[&str]| h.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let home = |h: &[&str], wanted: &[Option<&str>]| home_for(&all, &hidden(h), wanted).map(|s| s.id.as_str());
+    // The one chosen, else the system's own.
+    assert_eq!(home(&[], &[Some("trips"), Some("home")]), Some("trips"));
+    assert_eq!(home(&[], &[None, Some("home")]), Some("home"));
+    // One hidden, read only or gone is passed over, for the next and then for any shown.
+    assert_eq!(home(&["trips"], &[Some("trips"), Some("home")]), Some("home"));
+    assert_eq!(home(&["home"], &[None, Some("home")]), Some("work"));
+    assert_eq!(home(&[], &[Some("holidays"), Some("gone")]), Some("work"));
+    // All of them hidden: still somewhere.
+    assert_eq!(home(&["work", "home", "trips"], &[None, Some("home")]), Some("home"));
+    assert_eq!(home_for(&all[..1], &[], &[None]), None);
 }

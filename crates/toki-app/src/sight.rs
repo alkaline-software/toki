@@ -62,6 +62,11 @@ impl Rows {
         }
     }
 
+    /// How far down the list the rows gone through reach.
+    pub fn down(&self) -> f32 {
+        self.at
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty() && self.away == 0.
     }

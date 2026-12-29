@@ -23,6 +23,8 @@ What Toki shows comes from two places: the system's calendars and reminders (`sy
 
 ## Reading
 
+Every reminder is read, those ticked off too, with a day or without: its day shows one that had a day, and its list has them all under Completed.
+
 `Toki::read` (`toki.rs`) asks for the events of the month shown and the months beside it, and for the reminders. It runs at launch, each time the calendar opens, when a month comes that was not read, after a tick, and when the system says something changed while a window is open. The system's notice comes in bursts, so one read follows each. One read runs at a time.
 
 On a Mac with nine calendars and three lists, a read took about 10 ms.
@@ -33,7 +35,7 @@ Ticking was tried on December 20, 2026 on reminders made for it and deleted afte
 
 ## Writing
 
-The editor writes through `Held::save_event`, `remove_event`, `save_reminder` and `remove_reminder` (`sys/store.rs`), from a draft (`toki_core::edit`).
+The editor writes through `Held::save_event`, `remove_event`, `save_reminder` and `remove_reminder` (`sys/store.rs`), from a draft (`toki_core::edit`). Several made by one press, a calendar file's, are written in one job (`Toki::run_together`).
 
 - **Only what changed is written** (`EventDraft::changed`). A field the editor does not show, a second alarm, a place picked on a map, people, stays as the system has it.
 - **An occurrence is found by its identifier and its start**: every time of a repeating event has the series' identifier.

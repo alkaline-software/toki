@@ -410,7 +410,7 @@ impl Toki {
 
     /// The page shown put through the system's printing.
     pub(crate) fn print_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.end_detail(cx);
+        self.leave_detail(cx);
         let sheets = self.sheets(crate::sys::paper());
         // Its panel runs a loop of its own, which draws this window: not
         // from inside a draw or an event of it.
