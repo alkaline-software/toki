@@ -31,10 +31,37 @@ pub struct EventDraft {
     /// most `MOST_ALERTS`, as the system's Calendar adds them; for one that
     /// lasts all day, before its first midnight, so -540 is 9:00 on the day.
     pub alerts: Vec<i32>,
+    /// Whether those are still what the settings give a new event
+    /// (`FirstAlerts`) and none was chosen for it: made all day, or timed
+    /// again, it has that kind's.
+    pub alerts_given: bool,
     /// The time zone its hours are in: the one the calendar is shown in, a
     /// zone of its own (a flight, a ticket bought for a place), or none,
     /// floating at the same hour wherever the person is (a run at nine).
     pub zone: EventZone,
+}
+
+/// The alert a new event begins with, from the settings: one with a time,
+/// and one all day, each in the minutes its kind is counted in
+/// (`EventDraft::alerts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FirstAlerts {
+    pub timed: Option<i32>,
+    pub all_day: Option<i32>,
+}
+
+impl FirstAlerts {
+    fn of(self, all_day: bool) -> Vec<i32> {
+        if all_day { self.all_day } else { self.timed }.into_iter().collect()
+    }
+}
+
+/// An end given by its clock alone: when that is on the day it was on, and
+/// whether its hour may be of either half of the day (typed on a clock of 12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndRead {
+    pub at: Moment,
+    pub either: bool,
 }
 
 /// The time zone an event's hours are read in, as the system's Calendar
@@ -58,15 +85,29 @@ pub const FIRST_HOUR: u16 = 9 * 60;
 impl EventDraft {
     pub fn of(e: &Event) -> Self {
         let to = if e.all_day { Moment { day: e.last_day(), minute: 0 } } else { e.to };
-        Self { calendar: e.source.clone(), title: e.title.clone(), all_day: e.all_day, from: e.from, to, location: e.location.clone().unwrap_or_default(), notes: e.notes.clone().unwrap_or_default(), url: e.url.clone().unwrap_or_default(), repeat: e.rule.clone(), skips: Vec::new(), alerts: e.alerts.iter().copied().take(MOST_ALERTS).collect(), zone: e.zone.clone().map_or(EventZone::Floating, EventZone::In) }
+        Self { calendar: e.source.clone(), title: e.title.clone(), all_day: e.all_day, from: e.from, to, location: e.location.clone().unwrap_or_default(), notes: e.notes.clone().unwrap_or_default(), url: e.url.clone().unwrap_or_default(), repeat: e.rule.clone(), skips: Vec::new(), alerts: e.alerts.iter().copied().take(MOST_ALERTS).collect(), alerts_given: false, zone: e.zone.clone().map_or(EventZone::Floating, EventZone::In) }
     }
 
     /// A new event on `day`: today at the next whole hour that has room
     /// before midnight, another day at nine, an hour long.
-    pub fn new_on(day: Day, now: Moment, calendar: String) -> Self {
+    pub fn new_on(day: Day, now: Moment, calendar: String, first: FirstAlerts) -> Self {
         let hour = if day == now.day && now.minute < 23 * 60 { (now.minute / 60 + 1) * 60 } else { FIRST_HOUR };
-        let from = Moment { day, minute: hour.min(23 * 60) };
-        Self { calendar, title: String::new(), all_day: false, from, to: later(from, NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, skips: Vec::new(), alerts: Vec::new(), zone: EventZone::Shown }
+        Self::new_at(Moment { day, minute: hour.min(23 * 60) }, calendar, first)
+    }
+
+    /// A new event from then, an hour long, with the alert new events begin
+    /// with: every way one is made comes here.
+    pub fn new_at(from: Moment, calendar: String, first: FirstAlerts) -> Self {
+        Self { calendar, title: String::new(), all_day: false, from, to: later(from, NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, skips: Vec::new(), alerts: first.of(false), alerts_given: true, zone: EventZone::Shown }
+    }
+
+    /// Made to last all day, or to have a time. The alert it was given goes
+    /// with the kind; one chosen for it stays.
+    pub fn set_all_day(&mut self, all_day: bool, first: FirstAlerts) {
+        if self.alerts_given && self.all_day != all_day {
+            self.alerts = first.of(all_day);
+        }
+        self.all_day = all_day;
     }
 
     /// The start moved, the end with it by as much, so it lasts as long.
@@ -82,6 +123,16 @@ impl EventDraft {
         self.to = to;
         if minutes_between(self.from, self.to) < 0 {
             self.from = earlier(to, NEW_LENGTH);
+        }
+    }
+
+    /// The end set by its clock, the start left where it is: one that would
+    /// come before it is the first such time after it, in the other half of the
+    /// day where its hour may be of either, else on the next day.
+    pub fn end_by_clock(&mut self, read: EndRead) {
+        self.to = read.at;
+        while minutes_between(self.from, self.to) < 0 {
+            self.to = later(self.to, if read.either { 720 } else { 1440 });
         }
     }
 
@@ -301,7 +352,7 @@ pub fn as_reminder(e: &EventDraft, list: String, was: Option<&ReminderDraft>) ->
         priority: was.map_or(0, |w| w.priority),
         notes: e.notes.clone(),
         url: e.url.clone(),
-        alert: (!e.all_day).then(|| told_at(e.alerts.first().copied())).flatten(),
+        alert: (!e.all_day).then(|| as_told(e)).flatten(),
     }
 }
 
@@ -309,19 +360,20 @@ pub fn as_reminder(e: &EventDraft, list: String, was: Option<&ReminderDraft>) ->
 /// starts then and lasts as long as `was` did, the event's draft before an
 /// earlier switch, or an hour; due on a day alone, it lasts that day; due
 /// on none, it keeps the times of `was`, or starts as a new event on `day`
-/// does. The calendar, the place and the alert are those of `was`.
-pub fn as_event(r: &ReminderDraft, calendar: String, was: Option<&EventDraft>, day: Day, now: Moment) -> EventDraft {
-    let mut e = was.cloned().unwrap_or_else(|| EventDraft::new_on(day, now, calendar));
+/// does. The calendar, the place and the alert are those of `was`, or a new
+/// event's.
+pub fn as_event(r: &ReminderDraft, calendar: String, was: Option<&EventDraft>, day: Day, now: Moment, first: FirstAlerts) -> EventDraft {
+    let mut e = was.cloned().unwrap_or_else(|| EventDraft::new_on(day, now, calendar, first));
     let length = if e.all_day { NEW_LENGTH } else { minutes_between(e.from, e.to).clamp(0, i64::from(u16::MAX)) as u16 };
     if let Some(due) = r.due {
         match due.minute() {
             Some(minute) => {
-                e.all_day = false;
+                e.set_all_day(false, first);
                 e.from = Moment { day: due.on(), minute };
                 e.to = later(e.from, length);
             }
             None => {
-                e.all_day = true;
+                e.set_all_day(true, first);
                 e.from = Moment { day: due.on(), minute: 0 };
                 e.to = e.from;
             }
@@ -333,16 +385,18 @@ pub fn as_event(r: &ReminderDraft, calendar: String, was: Option<&EventDraft>, d
     e.url = r.url.clone();
     // The alert the reminder was given from the event's leaves the event's
     // as it was; another one chosen there is taken.
-    if r.due.is_some_and(|d| d.time.is_some()) && r.alert != told_at(e.alerts.first().copied()) {
+    if r.due.is_some_and(|d| d.time.is_some()) && r.alert != as_told(&e) {
         e.alerts = r.alert.into_iter().collect();
+        e.alerts_given = false;
     }
     e
 }
 
 /// An event's alert as a reminder's: one before it starts is kept, and
-/// none is the reminder's time, which the system's Reminders tells at.
-fn told_at(alert: Option<i32>) -> Option<i32> {
-    alert.filter(|m| *m >= 0).or(Some(0))
+/// none, or the one new events are given, is the reminder's time, which the
+/// system's Reminders tells at.
+fn as_told(e: &EventDraft) -> Option<i32> {
+    e.alerts.first().copied().filter(|m| *m >= 0 && !e.alerts_given).or(Some(0))
 }
 
 /// The most alerts an event is given, as the person asked: the system's
@@ -389,13 +443,15 @@ pub fn parse_time(text: &str) -> Option<u16> {
 mod tests {
     use super::*;
 
+    const NONE: FirstAlerts = FirstAlerts { timed: None, all_day: None };
+
     fn at(y: i32, mo: u8, d: u8, h: u16, mi: u16) -> Moment {
         Moment { day: Day::new(y, mo, d), minute: h * 60 + mi }
     }
 
     #[test]
     fn another_zone_or_floating_is_a_change_of_when() {
-        let was = EventDraft::new_on(Day::new(2026, 12, 21), at(2026, 12, 21, 8, 0), "c".into());
+        let was = EventDraft::new_on(Day::new(2026, 12, 21), at(2026, 12, 21, 8, 0), "c".into(), NONE);
         assert_eq!(was.zone, EventZone::Shown);
         let mut d = was.clone();
         d.zone = EventZone::In("Asia/Tokyo".into());
@@ -408,7 +464,7 @@ mod tests {
     #[test]
     fn a_switch_between_event_and_reminder_keeps_what_both_have() {
         let now = at(2026, 12, 21, 8, 0);
-        let mut e = EventDraft::new_on(Day::new(2026, 12, 24), now, "cal".into());
+        let mut e = EventDraft::new_on(Day::new(2026, 12, 24), now, "cal".into(), NONE);
         (e.title, e.notes, e.location) = ("Dinner".into(), "Bring wine".into(), "Mia's".into());
         e.move_start(at(2026, 12, 24, 18, 30));
         e.move_end(at(2026, 12, 24, 21, 0));
@@ -416,19 +472,19 @@ mod tests {
         assert_eq!((r.title.as_str(), r.notes.as_str(), r.list.as_str()), ("Dinner", "Bring wine", "list"));
         assert_eq!(r.due, Some(Due { year: 2026, month: 12, day: 24, time: Some((18, 30)) }));
         // Back unchanged: the event as it was, its place and length too.
-        assert_eq!(as_event(&r, "other".into(), Some(&e), now.day, now), e);
+        assert_eq!(as_event(&r, "other".into(), Some(&e), now.day, now, NONE), e);
         // The reminder moved to nine on Christmas: the event follows, as long as it was.
         let mut later_r = r.clone();
         later_r.set_day(Some(Day::new(2026, 12, 25)));
         later_r.set_time(Some(9 * 60));
-        let back = as_event(&later_r, "other".into(), Some(&e), now.day, now);
+        let back = as_event(&later_r, "other".into(), Some(&e), now.day, now, NONE);
         assert_eq!((back.from, back.to, back.location.as_str(), back.calendar.as_str()), (at(2026, 12, 25, 9, 0), at(2026, 12, 25, 11, 30), "Mia's", "cal"));
         // Due on a day alone: all that day. Due on none: the times it had.
         later_r.set_time(None);
-        let day = as_event(&later_r, "c".into(), None, now.day, now);
+        let day = as_event(&later_r, "c".into(), None, now.day, now, NONE);
         assert!(day.all_day && day.from.day == Day::new(2026, 12, 25) && day.to.day == day.from.day);
         later_r.set_day(None);
-        assert_eq!(as_event(&later_r, "c".into(), Some(&e), now.day, now).from, e.from);
+        assert_eq!(as_event(&later_r, "c".into(), Some(&e), now.day, now, NONE).from, e.from);
         // An event all day becomes a reminder due that day with no time.
         let mut whole = e.clone();
         whole.all_day = true;
@@ -438,16 +494,16 @@ mod tests {
     #[test]
     fn a_reminder_with_a_time_is_told_at_it_and_keeps_its_alert_through_a_switch() {
         let now = at(2026, 12, 21, 8, 0);
-        let mut e = EventDraft::new_on(Day::new(2026, 12, 24), now, "cal".into());
+        let mut e = EventDraft::new_on(Day::new(2026, 12, 24), now, "cal".into(), NONE);
         e.url = "https://example.com".into();
         // An event with no alert: the reminder is told at its time, and
         // back again the event has none still.
         let mut r = as_reminder(&e, "list".into(), None);
         assert_eq!((r.alert, r.url.as_str()), (Some(0), "https://example.com"));
-        assert_eq!(as_event(&r, "c".into(), Some(&e), now.day, now).alerts, Vec::<i32>::new());
+        assert_eq!(as_event(&r, "c".into(), Some(&e), now.day, now, NONE).alerts, Vec::<i32>::new());
         // Another alert chosen on the reminder is the event's.
         r.alert = Some(15);
-        assert_eq!(as_event(&r, "c".into(), Some(&e), now.day, now).alerts, vec![15]);
+        assert_eq!(as_event(&r, "c".into(), Some(&e), now.day, now, NONE).alerts, vec![15]);
         // A reminder given a time is told at it; without one, it is told at none.
         let mut plain = ReminderDraft::new_on(Some(Day::new(2026, 12, 24)), "list".into());
         assert_eq!(plain.alert, None);
@@ -484,7 +540,7 @@ mod tests {
 
     #[test]
     fn what_is_in_a_zone_of_its_own_is_carried_on_its_clocks() {
-        let mut d = EventDraft::new_on(Day::new(2026, 12, 28), at(2026, 12, 27, 8, 0), "c".into());
+        let mut d = EventDraft::new_on(Day::new(2026, 12, 28), at(2026, 12, 27, 8, 0), "c".into(), NONE);
         d.zone = EventZone::In("Asia/Tokyo".into());
         // Shown from 11 to 12 where the calendar is; 9 to 10 in its own.
         let was = (at(2026, 12, 28, 11, 0), at(2026, 12, 28, 12, 0));
@@ -508,18 +564,18 @@ mod tests {
     #[test]
     fn a_new_event_starts_at_the_next_hour_today_and_at_nine_another_day() {
         let now = at(2026, 12, 21, 14, 20);
-        let today = EventDraft::new_on(now.day, now, "c".into());
+        let today = EventDraft::new_on(now.day, now, "c".into(), NONE);
         assert_eq!((today.from, today.to), (at(2026, 12, 21, 15, 0), at(2026, 12, 21, 16, 0)));
-        let other = EventDraft::new_on(Day::new(2026, 12, 24), now, "c".into());
+        let other = EventDraft::new_on(Day::new(2026, 12, 24), now, "c".into(), NONE);
         assert_eq!((other.from, other.to), (at(2026, 12, 24, 9, 0), at(2026, 12, 24, 10, 0)));
         // Late at night it starts at eleven and runs past midnight.
-        let late = EventDraft::new_on(now.day, at(2026, 12, 21, 22, 50), "c".into());
+        let late = EventDraft::new_on(now.day, at(2026, 12, 21, 22, 50), "c".into(), NONE);
         assert_eq!((late.from, late.to), (at(2026, 12, 21, 23, 0), at(2026, 12, 22, 0, 0)));
     }
 
     #[test]
     fn the_end_keeps_its_distance_and_never_comes_before_the_start() {
-        let mut d = EventDraft::new_on(Day::new(2026, 12, 24), at(2026, 12, 21, 8, 0), "c".into());
+        let mut d = EventDraft::new_on(Day::new(2026, 12, 24), at(2026, 12, 21, 8, 0), "c".into(), NONE);
         d.move_start(at(2026, 12, 24, 23, 30));
         assert_eq!(d.to, at(2026, 12, 25, 0, 30));
         d.move_end(at(2026, 12, 24, 20, 0));
@@ -533,7 +589,7 @@ mod tests {
 
     #[test]
     fn only_what_was_changed_is_said() {
-        let d = EventDraft::new_on(Day::new(2026, 12, 24), at(2026, 12, 21, 8, 0), "c".into());
+        let d = EventDraft::new_on(Day::new(2026, 12, 24), at(2026, 12, 21, 8, 0), "c".into(), NONE);
         let mut e = d.clone();
         assert!(!e.changed(&d).any());
         e.title = "Lunch".into();
@@ -559,5 +615,70 @@ mod tests {
         assert!(r.due.is_none() && r.repeat.is_none());
         r.set_time(Some(600));
         assert_eq!(r.due, None);
+    }
+
+    #[test]
+    fn an_end_by_its_clock_never_moves_the_start() {
+        let day = |d: u8, h: u16, mi: u16| at(2026, 12, d, h, mi);
+        let end = |from: Moment, read: Moment, either: bool| {
+            let mut d = EventDraft::new_at(from, "c".into(), NONE);
+            d.end_by_clock(EndRead { at: read, either });
+            assert_eq!(d.from, from);
+            assert!(d.fits());
+            d.to
+        };
+        // From nine in the morning, 2 on a clock of 12: the afternoon's.
+        assert_eq!(end(day(24, 9, 0), day(24, 2, 0), true), day(24, 14, 0));
+        assert_eq!(end(day(24, 9, 0), day(24, 0, 0), true), day(24, 12, 0));
+        // From nine at night, 2: the night's, the next day.
+        assert_eq!(end(day(24, 21, 0), day(24, 14, 0), true), day(25, 2, 0));
+        // On a clock of 24 an hour is one hour.
+        assert_eq!(end(day(24, 22, 0), day(24, 2, 0), false), day(25, 2, 0));
+        assert_eq!(end(day(24, 9, 0), day(24, 14, 0), false), day(24, 14, 0));
+        // After the start already, or at it, and on a later day: as given.
+        assert_eq!(end(day(24, 9, 0), day(24, 9, 0), true), day(24, 9, 0));
+        assert_eq!(end(day(24, 9, 0), day(26, 2, 0), true), day(26, 2, 0));
+    }
+
+    #[test]
+    fn a_new_event_begins_with_the_alert_of_its_kind() {
+        let now = at(2026, 12, 21, 8, 0);
+        let first = FirstAlerts { timed: Some(15), all_day: Some(-540) };
+        let new = EventDraft::new_on(now.day, now, "c".into(), first);
+        assert_eq!(new.alerts, [15]);
+        assert_eq!(EventDraft::new_at(now, "c".into(), first).alerts, [15]);
+        // All day and back: each kind's own.
+        let mut d = new.clone();
+        d.set_all_day(true, first);
+        assert_eq!(d.alerts, [-540]);
+        d.set_all_day(false, first);
+        assert_eq!(d, new);
+        // Taken off, or another chosen: that is kept.
+        (d.alerts, d.alerts_given) = (Vec::new(), false);
+        d.set_all_day(true, first);
+        d.set_all_day(false, first);
+        assert!(d.alerts.is_empty());
+        // One that is there already keeps what it has.
+        (d.alerts, d.alerts_given) = (vec![60], false);
+        d.set_all_day(true, first);
+        assert_eq!(d.alerts, [60]);
+        assert!(EventDraft::new_on(now.day, now, "c".into(), NONE).alerts.is_empty());
+    }
+
+    #[test]
+    fn the_alert_new_events_are_given_is_no_reminders() {
+        let now = at(2026, 12, 21, 8, 0);
+        let first = FirstAlerts { timed: Some(15), all_day: Some(900) };
+        let e = EventDraft::new_on(now.day, now, "c".into(), first);
+        let r = as_reminder(&e, "l".into(), None);
+        assert_eq!(r.alert, Some(0));
+        assert_eq!(as_event(&r, "c".into(), Some(&e), now.day, now, first), e);
+        // Begun as a reminder, due on a day alone, then at a time.
+        let mut r = ReminderDraft::new_on(Some(now.day), "l".into());
+        assert_eq!(as_event(&r, "c".into(), None, now.day, now, first).alerts, [900]);
+        r.set_time(Some(600));
+        assert_eq!(as_event(&r, "c".into(), None, now.day, now, first).alerts, [15]);
+        r.alert = Some(30);
+        assert_eq!(as_event(&r, "c".into(), None, now.day, now, first).alerts, [30]);
     }
 }

@@ -1,8 +1,9 @@
 //! Dates and times written as the system writes them in the window's
 //! language: the names of the months and of the days, their order, the
 //! marks between them. The language is the window's and the region the
-//! system's, so English in Australia puts the day before the month. The
-//! clock goes to 12, whatever the system's setting.
+//! system's, so English in Australia puts the day before the month. A time is
+//! on a clock of 12 or of 24 as the caller says (`sys::on_24`), written as the
+//! language and the region write that one: 3:05 PM, 下午3:05, 15:05.
 //!
 //! The days handed here have no time zone, and neither do the formatters:
 //! each is at UTC, where a day begins at its number times 86400.
@@ -19,6 +20,10 @@ use objc2_foundation::{NSCalendar, NSCalendarIdentifierGregorian, NSDate, NSDate
 use toki_core::day::Day;
 
 use super::Shape;
+
+/// A time's templates, on each clock.
+const ON_12: &str = "hmm";
+const ON_24: &str = "Hmm";
 
 #[derive(Default)]
 struct Kept {
@@ -63,7 +68,8 @@ fn formatter(shape: Shape) -> Retained<NSDateFormatter> {
         Shape::Medium => "yMMMEd",
         Shape::Short => "MMMd",
         Shape::ShortYear => "yyMMMd",
-        Shape::Time => "hmm",
+        Shape::Time => ON_12,
+        Shape::Time24 => ON_24,
         Shape::Hour => "h",
         Shape::Weekday => "EEEE",
         Shape::WeekdayShort => "EEE",
@@ -87,8 +93,32 @@ pub fn day(shape: Shape, day: Day) -> String {
     written(shape, i64::from(day.number()) * 86400)
 }
 
-pub fn time(minute: u16) -> String {
-    written(Shape::Time, i64::from(minute) * 60)
+pub fn time(minute: u16, on_24: bool) -> String {
+    written(if on_24 { Shape::Time24 } else { Shape::Time }, i64::from(minute) * 60)
+}
+
+/// The way a locale writes what a template asks for, without the words it puts
+/// between the parts (HH 'Uhr').
+fn pattern(template: &str, locale: &NSLocale) -> String {
+    let whole = NSDateFormatter::dateFormatFromTemplate_options_locale(&NSString::from_str(template), 0, Some(locale)).map(|f| f.to_string()).unwrap_or_default();
+    whole.split('\'').step_by(2).collect()
+}
+
+/// Whether a locale's hours go to 24: the person's own (`currentLocale`)
+/// answers with System Settings' 24-hour time where it is set, else as the
+/// region has it.
+fn goes_to_24(locale: &NSLocale) -> bool {
+    pattern("j", locale).contains(['H', 'k'])
+}
+
+pub fn system_on_24() -> bool {
+    goes_to_24(&NSLocale::currentLocale())
+}
+
+/// Whether an hour of one digit is written with a zero before it on a clock of
+/// 24: 09:30, and in Japanese or Spanish 9:30.
+pub fn hour_padded() -> bool {
+    pattern(ON_24, &locale()).contains("HH")
 }
 
 /// The system's calendar of an identifier, at UTC, where every day here is.
@@ -121,9 +151,10 @@ pub fn other_day(id: &'static str, day: Day) -> Option<i64> {
     Some(calendar_of(id)?.component_fromDate(NSCalendarUnit::Day, &NSDate::dateWithTimeIntervalSince1970(f64::from(day.number()) * 86400.)) as i64)
 }
 
-/// An hour alone, its half of the day with it: 6 AM, 上午6时.
-pub fn hour(hour: u16) -> String {
-    written(Shape::Hour, i64::from(hour % 24) * 3600)
+/// An hour alone, its half of the day with it: 6 AM, 上午6时. On a clock of 24
+/// it has its minutes, 06:00: a 06 by itself does not say it is a time.
+pub fn hour(hour: u16, on_24: bool) -> String {
+    if on_24 { time(hour % 24 * 60, true) } else { written(Shape::Hour, i64::from(hour % 24) * 3600) }
 }
 
 /// The words for the two halves of the day: AM and PM, 上午 and 下午.
@@ -158,4 +189,55 @@ pub fn lasting(seconds: f64) -> Option<String> {
 /// The day a week starts on as the system has it, 0 for Sunday.
 pub fn first_weekday() -> u8 {
     (NSCalendar::currentCalendar().firstWeekday().saturating_sub(1) % 7) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of(id: &str) -> Retained<NSLocale> {
+        NSLocale::localeWithLocaleIdentifier(&NSString::from_str(id))
+    }
+
+    /// Five past six and three in the afternoon, as a locale writes them. The
+    /// thin space ICU puts before AM is a space here.
+    fn both(id: &str, on_24: bool) -> [String; 2] {
+        KEPT.with_borrow_mut(|k| *k = Kept { locale: Some(of(id)), ..Kept::default() });
+        [6 * 60 + 5, 15 * 60].map(|m| time(m, on_24).replace(['\u{202f}', '\u{a0}'], " "))
+    }
+
+    #[test]
+    fn a_time_is_written_as_its_place_writes_it_on_either_clock() {
+        for (id, twelve, twenty_four) in [
+            ("en_US", ["6:05 AM", "3:00 PM"], ["06:05", "15:00"]),
+            ("en_AU", ["6:05 am", "3:00 pm"], ["06:05", "15:00"]),
+            ("de_DE", ["6:05 AM", "3:00 PM"], ["06:05", "15:00"]),
+            ("fr_FR", ["6:05 AM", "3:00 PM"], ["06:05", "15:00"]),
+            ("es_ES", ["6:05 a. m.", "3:00 p. m."], ["6:05", "15:00"]),
+            ("ja_JP", ["午前6:05", "午後3:00"], ["6:05", "15:00"]),
+            ("ko_KR", ["오전 6:05", "오후 3:00"], ["06:05", "15:00"]),
+        ] {
+            assert_eq!(both(id, false), twelve, "{id}");
+            assert_eq!(both(id, true), twenty_four, "{id}");
+            assert_eq!(hour_padded(), twenty_four[0].starts_with('0'), "{id}");
+            assert_eq!(hour(6, true), twenty_four[0].replace("05", "00"), "{id}");
+            assert_eq!(hour(24, true).trim_start_matches('0'), ":00", "{id}");
+        }
+        // Chinese says which part of the day in words, and none on 24.
+        for id in ["zh-Hans_CN", "zh-Hant_TW"] {
+            assert!(both(id, false)[1].ends_with("3:00") && both(id, false)[1].starts_with("下午"));
+            assert_eq!(both(id, true), ["06:05", "15:00"]);
+        }
+        forget();
+    }
+
+    #[test]
+    fn the_clock_is_the_regions_unless_the_person_set_one() {
+        for (id, to_24) in [("en_US", false), ("en_AU", false), ("en_GB", true), ("de_DE", true), ("fr_FR", true), ("zh-Hans_CN", true), ("ja_JP", true), ("ko_KR", false), ("de_AU", false)] {
+            assert_eq!(goes_to_24(&of(id)), to_24, "{id}");
+        }
+        // What System Settings' switch does to the person's own locale.
+        assert!(goes_to_24(&of("en_US@hours=h23")));
+        assert!(!goes_to_24(&of("de_DE@hours=h12")));
+    }
 }

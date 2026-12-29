@@ -104,6 +104,7 @@ pub(crate) fn draft_of(e: &Incoming, calendar: String) -> EventDraft {
         repeat: e.rule.clone(),
         skips: e.skips.iter().map(when_seconds).collect(),
         alerts: e.alerts.iter().copied().take(toki_core::edit::MOST_ALERTS).collect(),
+        alerts_given: false,
         zone,
     }
 }
@@ -424,6 +425,19 @@ mod tests {
         assert!(draft_of(&all[1], "c".into()).repeat.is_none());
         // An hour long, whatever zone this machine is in.
         assert_eq!(toki_core::edit::minutes_between(d.from, d.to), 60);
+    }
+
+    #[test]
+    fn an_event_of_a_file_keeps_its_own_alerts() {
+        let of = |alarm: &str| draft_of(&ics::read(&format!("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nSUMMARY:Flight\nDTSTART:20270104T100000Z\nDTEND:20270104T110000Z\n{alarm}END:VEVENT\nEND:VCALENDAR"))[0], "c".into());
+        let first = toki_core::edit::FirstAlerts { timed: Some(15), all_day: Some(-540) };
+        for (alarm, alerts) in [("", vec![]), ("BEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT30M\nEND:VALARM\n", vec![30])] {
+            let mut d = of(alarm);
+            assert_eq!(d.alerts, alerts);
+            // Made all day in the editor, it is given none of the settings'.
+            d.set_all_day(true, first);
+            assert_eq!(d.alerts, alerts);
+        }
     }
 
     #[test]

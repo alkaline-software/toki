@@ -15,9 +15,9 @@ The window has the day, the week, the month and the year, with the sidebar's sma
 - **Calendars:** show or hide them, make, rename and recolor them, share them, and subscribe to public ones.
 - **Weather:** the day's forecast and its hours beside the calendar, the weather of the past year, and the year's temperatures by month.
 - **Getting around:** the scroll wheel, ⌘[ and ⌘] turn a page, ⌘T returns to today.
-- **Settings:** the calendars and lists shown, the day a week starts on, lunar dates, units, appearance, fonts, language, and whether the menu bar icon is there.
+- **Settings:** the calendars and lists shown, the day a week starts on, 12 or 24 hours, the alert new events begin with, lunar dates, units, appearance, fonts, language, and whether the menu bar icon is there.
 
-Toki reads the calendars and reminders your Mac already has, so there is no account to add. It asks for both the first time, and Settings, Calendar shows what you allowed. What is in them stays on your Mac. For the weather, Toki sends the location of your time zone's city to MET Norway and NASA POWER, and nothing else.
+Toki reads the calendars and reminders your Mac already has, so there is no account to add. It asks for both the first time, and Settings, Accounts shows what you allowed. What is in them stays on your Mac. For the weather, Toki sends the location of your time zone's city to MET Norway and NASA POWER, and nothing else.
 
 ## Build it
 

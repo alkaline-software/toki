@@ -13,10 +13,14 @@
 9. **New icons,** and a file browser of Toki's own, which Settings can turn back to the system's.
 10. **Write in place.** Change an event's name, place or notes where its details show them.
 11. **Today at two corners.** The arrows and Today stand at the window's lower right as well as at its upper left.
-12. **Settings in four sections.** What the calendar shows is on one page with your calendars and lists, and every page fits its window. A list stays by its button as the window changes size.
+12. **Settings in five sections.** How the calendar looks is on one page and your calendars and lists on another, and every page fits its window. A list stays by its button as the window changes size.
+13. **12 or 24 hours.** Every time follows your Mac's clock, in the editor too, or the one you choose in Settings, Calendar.
+14. **An alert for new events.** Choose in Settings, Calendar what new events begin with, and what all-day ones do.
 
 **Fixes**
 
+- Typing an event's end never moves its start: from 9 AM, an end of 2 is 2 PM.
+- The hours 20 to 23 can be typed in a time's field.
 - ⌘Z after deleting one time of a repeating event brings back that time alone.
 - Busy time counts each event at its real length.
 - Long lists of events and reminders draw faster.

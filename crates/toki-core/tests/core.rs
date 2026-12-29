@@ -34,6 +34,18 @@ fn a_file_with_a_field_missing_still_loads() {
 }
 
 #[test]
+fn a_file_from_before_the_clock_and_the_alerts_follows_the_system_and_gives_none() {
+    let (_dir, _g) = isolated();
+    std::fs::write(paths::config_file(), r#"{"app": {"accent": "jade"}, "calendar": {"week_start": "monday", "week_numbers": true, "hidden_calendars": ["a"]}}"#).unwrap();
+    let cfg = Config::load().calendar;
+    assert_eq!((cfg.week_start.as_str(), cfg.week_numbers, cfg.hidden_calendars.len()), ("monday", true, 1));
+    assert_eq!((cfg.clock.as_str(), cfg.alert, cfg.all_day_alert), ("", None, None));
+    Config::edit(|c| (c.calendar.clock, c.calendar.alert, c.calendar.all_day_alert) = ("24".into(), Some(15), Some(-540))).unwrap();
+    let cfg = Config::load().calendar;
+    assert_eq!((cfg.week_start.as_str(), cfg.clock.as_str(), cfg.alert, cfg.all_day_alert), ("monday", "24", Some(15), Some(-540)));
+}
+
+#[test]
 fn an_override_is_never_written_back() {
     let (_dir, _g) = isolated();
     std::env::set_var("TOKI_APPEARANCE", "dark");

@@ -269,6 +269,7 @@ impl Toki {
         let ui = crate::ui_state::UiState::load();
         // The calendar in the time zone chosen for it, from its first read.
         crate::sys::set_time_zone(Config::load().calendar.time_zone.as_deref());
+        crate::sys::set_clock(&Config::load().calendar.clock);
         // For a script, made-up days in the system's place.
         let made_up = std::env::var("TOKI_GO").is_ok_and(|g| g.split(';').any(|s| s == "sample"));
         let store = (crate::sys::bundled() && !made_up).then(|| {
@@ -693,14 +694,40 @@ impl Toki {
 
     // -- the day and the month ------------------------------------------------------------
 
-    /// The system said the day or the time zone changed: today moves on,
-    /// and what the windows open show is read again in the new hours.
+    /// The alert a new event begins with, however it is made.
+    pub(crate) fn first_alerts(&self) -> toki_core::edit::FirstAlerts {
+        toki_core::edit::FirstAlerts { timed: self.cfg.calendar.alert, all_day: self.cfg.calendar.all_day_alert }
+    }
+
+    /// The clock times are on, chosen in the settings.
+    pub(crate) fn choose_clock(&mut self, clock: &str, cx: &mut Context<Self>) {
+        crate::sys::set_clock(clock);
+        self.edit(|c| c.calendar.clock = clock.to_string(), false, cx);
+        self.clock_changed(cx);
+    }
+
+    /// Times are on another clock from here on: every window draws them
+    /// again, and an editor's fields are written again on it.
+    fn clock_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = &self.detail {
+            d.show_times(cx);
+        }
+        cx.refresh_windows();
+    }
+
+    /// The system said the day, the time zone or its settings changed: today
+    /// moves on, what the windows open show is read again in the new hours, and
+    /// the times go by the clock the Mac has now.
     pub(crate) fn day_changed(&mut self, cx: &mut Context<Self>) {
         if std::env::var_os("TOKI_GO").is_some() {
             eprintln!("toki: told the day changed");
         }
         crate::sys::read_time_zone();
+        let on_24 = crate::sys::on_24();
         crate::sys::forget_dates();
+        if on_24 != crate::sys::on_24() {
+            self.clock_changed(cx);
+        }
         self.mind_the_day(cx);
         if self.is_open() || self.main.window.is_some() {
             self.read(true, cx);
@@ -1551,6 +1578,10 @@ impl Toki {
                 }
                 // Something new from the main window, as its button makes it.
                 "mainnew" => self.main_new(value == "reminder", None, cx),
+                // An event made at an hour of the day chosen, as two presses do.
+                "newat" => self.main_new_at(self.main.day, value.parse().unwrap_or(540), point(px(500.), px(400.)), cx),
+                // The clock times are on, as the settings' row sets it.
+                "clock" => self.choose_clock(if value.is_empty() { "system" } else { value }, cx),
                 "sidebar" => self.toggle_sidebar(cx),
                 // The strip's Calendar or Reminders, as a press chooses it.
                 "mode" => self.main_mode(value == "reminders", cx),
@@ -1624,7 +1655,7 @@ impl Toki {
                 }
                 // The editor's fields as a person fills them: `type=Lunch`
                 // names it, `save` writes it.
-                "type" | "save" | "cancel" | "kind" | "draft" | "allday" | "place" | "link" | "starts" | "ends" | "repeat" | "custom" | "alert" | "alertmore" | "alert1" | "alert2" | "evzone" | "zonelist" | "floating" | "days" | "focus" | "address" | "person" | "color" | "view-only" | "public" | "away" | "over" => {
+                "type" | "save" | "cancel" | "kind" | "draft" | "allday" | "place" | "link" | "starts" | "ends" | "repeat" | "custom" | "alert" | "alertmore" | "hour" | "minute" | "alert1" | "alert2" | "evzone" | "zonelist" | "floating" | "days" | "focus" | "address" | "person" | "color" | "view-only" | "public" | "away" | "over" => {
                     if let Some(d) = &self.detail {
                         d.probe(name, value, cx);
                     }

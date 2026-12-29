@@ -63,6 +63,12 @@ impl Default for FontConfig {
 pub struct CalendarConfig {
     /// `system`, `sunday` or `monday`.
     pub week_start: String,
+    /// The clock times are shown and typed on: `system`, `12` or `24`.
+    pub clock: String,
+    /// The alert a new event begins with, in minutes before it, and one all
+    /// day (`edit::FirstAlerts`); none until the person says.
+    pub alert: Option<i32>,
+    pub all_day_alert: Option<i32>,
     /// Each week's number before it, in the month and the week.
     pub week_numbers: bool,
     /// The lunar dates, solar terms and festivals. Until the person says,

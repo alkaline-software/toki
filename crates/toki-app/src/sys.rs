@@ -62,6 +62,36 @@ pub fn trash(_path: &std::path::Path) -> Result<(), String> {
     Err(crate::i18n::t("There is no trash here.").to_string())
 }
 
+/// Whether a script's copy stays out of the person's way (`TOKI_BEHIND`,
+/// `docs/probing.md`): its windows past the screen's edge, no icon in the
+/// Dock or the menu bar, and the keyboard left where it is (`sys/aside.rs`).
+pub fn behind() -> bool {
+    std::env::var_os("TOKI_BEHIND").is_some() && std::env::var_os("TOKI_GO").is_some()
+}
+
+/// Every window from here on held aside, for a copy that stays `behind`.
+#[cfg(target_os = "macos")]
+pub fn hold_aside() {
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        aside::hold(mtm);
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn hold_aside() {}
+
+/// Where a window's top left stands on the screens; one held aside, where it
+/// was asked to stand, so what opens beside it is laid out as the person sees it.
+pub fn origin(window: &gpui::Window) -> gpui::Point<gpui::Pixels> {
+    #[cfg(target_os = "macos")]
+    if behind() {
+        let asked = ns_view(window).and_then(|v| v.window()).zip(objc2::MainThreadMarker::new()).and_then(|(w, mtm)| aside::asked(&w, mtm));
+        if let Some((x, y)) = asked {
+            return gpui::point(gpui::px(x), gpui::px(y));
+        }
+    }
+    window.bounds().origin
+}
+
 /// The Dock icon, for a bare binary run from `target/`. A bundle carries
 /// the same picture as its `.icns` and is left to it: decoding the PNG
 /// took 60 ms of every launch and held 32 MB for the app's life.
@@ -178,6 +208,8 @@ mod backing;
 pub use backing::{Backing, Laid};
 
 #[cfg(target_os = "macos")]
+mod aside;
+#[cfg(target_os = "macos")]
 mod dates;
 #[cfg(target_os = "macos")]
 mod status_item;
@@ -203,6 +235,8 @@ pub enum Shape {
     ShortYear,
     /// 9:00 AM
     Time,
+    /// 09:00
+    Time24,
     /// 9 AM
     Hour,
     /// Sunday
@@ -249,14 +283,57 @@ pub fn other_day(_: &'static str, _: Day) -> Option<i64> {
     None
 }
 
-/// A time, in minutes from the day's start, on a clock of 12: 3:30 PM.
+/// The clock the person chose for Toki (`CalendarConfig::clock`): 12 or 24, or
+/// 0 for the system's.
+static CLOCK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The clock every time is shown and typed on, as the settings have it.
+pub fn set_clock(chosen: &str) {
+    CLOCK.store(chosen.parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether times are on a clock of 24: as chosen, else as the Mac has it.
+pub fn on_24() -> bool {
+    match CLOCK.load(std::sync::atomic::Ordering::Relaxed) {
+        12 => false,
+        24 => true,
+        _ => system_on_24(),
+    }
+}
+
+/// Whether the system's own times are on a clock of 24. Asked again once the
+/// system says its settings changed (`forget_dates`).
+#[cfg(target_os = "macos")]
+fn system_on_24() -> bool {
+    kept("on 24", "", dates::system_on_24)
+}
+#[cfg(not(target_os = "macos"))]
+fn system_on_24() -> bool {
+    false
+}
+
+/// Whether nine in the morning is 09 on a clock of 24.
+#[cfg(target_os = "macos")]
+pub fn hour_padded() -> bool {
+    kept("hour padded", "", dates::hour_padded)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn hour_padded() -> bool {
+    true
+}
+
+/// A time, in minutes from the day's start, on the clock in use: 3:30 PM, or
+/// 15:30.
 #[cfg(target_os = "macos")]
 pub fn time_text(minute: u16) -> String {
-    dates::time(minute)
+    dates::time(minute, on_24())
 }
 #[cfg(not(target_os = "macos"))]
 pub fn time_text(minute: u16) -> String {
     let (h, m) = (minute / 60 % 24, minute % 60);
+    if on_24() {
+        return format!("{h:02}:{m:02}");
+    }
     format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
 }
 
@@ -287,24 +364,37 @@ pub fn region() -> Option<String> {
     None
 }
 
-/// An hour alone, on a clock of 12: 6 AM.
+/// An hour alone, on the clock in use: 6 AM, or 06:00.
 #[cfg(target_os = "macos")]
 pub fn hour_text(hour: u16) -> String {
-    dates::hour(hour)
+    dates::hour(hour, on_24())
 }
 #[cfg(not(target_os = "macos"))]
 pub fn hour_text(hour: u16) -> String {
     let h = hour % 24;
+    if on_24() {
+        return format!("{h:02}:00");
+    }
     format!("{} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
+}
+
+/// The words for the half of the day a time is in, AM or 下午; none on a clock
+/// of 24, which has no halves.
+pub fn half_text(minute: u16) -> Option<String> {
+    if on_24() {
+        return None;
+    }
+    let (am, pm) = day_halves();
+    Some(if minute >= 720 { pm } else { am })
 }
 
 /// The words for the day's two halves: AM and PM, 上午 and 下午.
 #[cfg(target_os = "macos")]
-pub fn day_halves() -> (String, String) {
-    dates::halves()
+fn day_halves() -> (String, String) {
+    kept("halves", "", dates::halves)
 }
 #[cfg(not(target_os = "macos"))]
-pub fn day_halves() -> (String, String) {
+fn day_halves() -> (String, String) {
     ("AM".into(), "PM".into())
 }
 
@@ -396,7 +486,7 @@ pub fn first_weekday() -> u8 {
 }
 
 /// The dates written so far let go: the language changed, or the person
-/// may have changed the system's clock since.
+/// may have changed the system's clock or region since.
 #[cfg(target_os = "macos")]
 pub fn forget_dates() {
     dates::forget();
@@ -1465,7 +1555,7 @@ pub fn pick_color(start: [f32; 3], changed: impl Fn([f32; 3]) + 'static) {
     thread_local! {
         static HEARD: std::cell::RefCell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { std::cell::RefCell::new(None) };
     }
-    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(mtm) = MainThreadMarker::new().filter(|_| !behind()) else { return };
     let panel = NSColorPanel::sharedColorPanel(mtm);
     let center = NSNotificationCenter::defaultCenter();
     HEARD.with(|h| {

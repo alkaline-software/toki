@@ -59,6 +59,7 @@ pub const SECTIONS: &[(&str, &str, &str)] = &[
     ("general", phrase("General"), "icons/settings.svg"),
     ("fonts", phrase("Fonts"), "icons/typography.svg"),
     ("calendar", phrase("Calendar"), "icons/calendar.svg"),
+    ("accounts", phrase("Accounts"), "icons/at.svg"),
     ("about", phrase("About"), "icons/info.svg"),
 ];
 
@@ -67,7 +68,7 @@ pub const SECTIONS: &[(&str, &str, &str)] = &[
 pub fn section_named(key: &str) -> &'static str {
     let key = match key {
         "font" => "fonts",
-        "calendars" => "calendar",
+        "calendars" => "accounts",
         _ => key,
     };
     SECTIONS.iter().find(|(k, _, _)| *k == key).map_or(SECTIONS[0].0, |(k, _, _)| k)
@@ -173,6 +174,12 @@ pub fn open(toki: WeakEntity<Toki>, cx: &mut App) {
     }
 }
 
+/// The lists the settings drop, by what each is of.
+const LISTS: [&str; 4] = ["language", "second", ALERT, ALL_DAY_ALERT];
+/// The alert new events begin with, and the one all day.
+const ALERT: &str = "first-alert";
+const ALL_DAY_ALERT: &str = "first-all-day-alert";
+
 /// A calendar's pill's height on its account's card.
 const PILL_H: f32 = 28.;
 /// The account's column at the left of its row.
@@ -183,7 +190,7 @@ impl Toki {
         crate::widgets::drawing(window, cx);
         self.settings_scrollers.begin();
         self.settings_scrollers.name(&self.settings_scroll);
-        self.menus.name(&["language", "second"], &self.settings_scrollers);
+        self.menus.name(&LISTS, &self.settings_scrollers);
         if self.faces.open() {
             self.settings_scrollers.name_over(&self.faces.scroll);
         }
@@ -202,6 +209,7 @@ impl Toki {
             "about" => self.about_rows(cx),
             "fonts" => self.font_rows(cx),
             "calendar" => self.calendar_rows(cx),
+            "accounts" => self.account_rows(cx),
             _ => self.general_rows(cx),
         };
         let title = SECTIONS.iter().find(|(k, _, _)| *k == section).map(|(_, name, _)| t(name)).unwrap_or(t("General"));
@@ -212,7 +220,7 @@ impl Toki {
             // The accounts are the system's: Toki cannot add one or take one
             // away, so the way to where they are. The lists of reminders are in
             // the same accounts.
-            "calendar" => (self.events_access == Access::Given || self.reminders_access == Access::Given).then(|| {
+            "accounts" => (self.events_access == Access::Given || self.reminders_access == Access::Given).then(|| {
                 small_pill("accounts", "icons/external-link.svg", t("Add or Manage Accounts…"), Press::Quiet, false, &theme)
                     .h(CONTROL_H)
                     // A press on it is not a drag of the window's top.
@@ -227,7 +235,7 @@ impl Toki {
             this.menus.close(cx);
             cx.notify();
         });
-        let menu = if self.menus.drawn().is_some_and(|m| m.what == "language" || m.what == "second") { self.menus.render(pick, close, cx) } else { None };
+        let menu = if self.menus.drawn().is_some_and(|m| LISTS.contains(&m.what)) { self.menus.render(pick, close, cx) } else { None };
         div()
             .id("settings-window")
             .key_context(SETTINGS_CONTEXT)
@@ -298,7 +306,7 @@ impl Toki {
         let theme = cx.theme().clone();
         let current = self.settings_section;
         let waiting = |key: &str| match key {
-            "calendar" => self.events_access == Access::Unasked || self.reminders_access == Access::Unasked,
+            "accounts" => self.events_access == Access::Unasked || self.reminders_access == Access::Unasked,
             "about" => self.update.found.is_some(),
             _ => false,
         };
@@ -521,7 +529,8 @@ impl Toki {
             .into_any_element()
     }
 
-    /// How the calendar is shown: its week, and what stands beside its days.
+    /// How the calendar is shown: its week, its clock, and what stands beside
+    /// its days.
     fn shown_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let week = div().w(CONTROL_W).child(self.motion.segmented(
@@ -534,6 +543,18 @@ impl Toki {
             },
             true,
             Rc::new(|this: &mut Self, key, _, cx| this.edit(|c| c.calendar.week_start = key.to_string(), false, cx)),
+            cx,
+        ));
+        let clock = div().w(CONTROL_W).child(self.motion.segmented(
+            "clock",
+            vec![("system", "", t("System").into()), ("12", "", t("12-hour").into()), ("24", "", t("24-hour").into())],
+            match self.cfg.calendar.clock.as_str() {
+                "12" => "12",
+                "24" => "24",
+                _ => "system",
+            },
+            true,
+            Rc::new(|this: &mut Self, key, _, cx| this.choose_clock(key, cx)),
             cx,
         ));
         let numbers = self.motion.switch("week-numbers", self.cfg.calendar.week_numbers, Rc::new(|this: &mut Self, on, _, cx| this.edit(|c| c.calendar.week_numbers = on, false, cx)), cx);
@@ -573,10 +594,45 @@ impl Toki {
         let beside = |choice: AnyElement, on: bool, switch: AnyElement| h_flex().gap(px(10.)).items_center().child(crate::widgets::dimmed(choice, !on)).child(switch).into_any_element();
         vec![
             line(t("Week starts on"), None, week.into_any_element(), &theme),
+            line(t("Time format"), None, clock.into_any_element(), &theme),
             line(t("Week numbers"), None, numbers, &theme),
             line(t("Second calendar"), None, beside(second_pill.into_any_element(), second_on, lunar), &theme),
             line(t("Weather"), None, beside(units.into_any_element(), weather_on, weather), &theme),
         ]
+    }
+
+    /// How the calendar is shown, and what a new event begins with.
+    fn calendar_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let first = self.first_alerts();
+        let new = vec![
+            line(t("Alert"), None, self.alert_pill(ALERT, first.timed, cx), &theme),
+            line(t("All-day alert"), None, self.alert_pill(ALL_DAY_ALERT, first.all_day, cx), &theme),
+        ];
+        vec![group(None, None, self.shown_rows(cx), &theme), group(Some(t("New events").into()), None, new, &theme)]
+    }
+
+    /// The alert a new event begins with, on a pill that drops the choices the
+    /// editor has.
+    fn alert_pill(&self, what: &'static str, alert: Option<i32>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let all_day = what == ALL_DAY_ALERT;
+        settings_panel::pick(None, crate::edit::alert_name(alert, all_day), lit(what), &theme)
+            .id(what)
+            .w(CONTROL_W)
+            .cursor_pointer()
+            .child(crate::widgets::anchor(&self.anchors, what))
+            .child(hover_layer(what))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                let entries = crate::edit::alert_choices(alert, all_day, false);
+                match this.anchors.borrow().get(what).copied() {
+                    Some(b) => this.menus.show_under(what, b, entries),
+                    None => this.menus.show(what, ev.position(), entries),
+                }
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// Which calendars and which lists of reminders are shown, or where the
@@ -584,7 +640,7 @@ impl Toki {
     /// own, in the sidebar's order: the account's sign, its name and how many
     /// of its own are shown, then its calendars, each a pill filled with its
     /// color while it is shown.
-    fn calendar_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn account_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let (calendars, lists) = (self.calendars.clone(), self.lists.clone());
         let mut kind = |kind: Kind, name: &'static str, given: Access, all: Vec<Source>| {
@@ -628,16 +684,12 @@ impl Toki {
                     .child(h_flex().flex_1().min_w_0().flex_wrap().gap(px(8.)).children(pills))
                     .into_any_element()
             });
-            // The calendars' would only say the page's name again.
-            group((kind == Kind::Reminders).then(|| t(name).into()), None, rows.collect(), &theme)
+            group(Some(t(name).into()), None, rows.collect(), &theme)
         };
-        let shown = vec![
+        vec![
             kind(Kind::Events, phrase("Calendars"), self.events_access, calendars),
             kind(Kind::Reminders, phrase("Reminders"), self.reminders_access, lists),
-        ];
-        let mut rows = vec![group(None, None, self.shown_rows(cx), &theme)];
-        rows.extend(shown);
-        rows
+        ]
     }
 
     /// A calendar on its account's card, a pill a press shows it or hides
@@ -848,6 +900,10 @@ impl Toki {
             self.edit(|c| c.calendar.second = Some(key.clone()), false, cx);
             self.arrange();
         }
+        if what == ALERT || what == ALL_DAY_ALERT {
+            let alert: Option<i32> = id.parse().ok();
+            self.edit(move |c| *(if what == ALERT { &mut c.calendar.alert } else { &mut c.calendar.all_day_alert }) = alert, false, cx);
+        }
         if what == "language" {
             let code = id.to_string();
             self.cfg.app.language = code.clone();
@@ -906,7 +962,7 @@ mod tests {
     /// A name kept from before leads to where its rows are.
     #[test]
     fn an_old_name_leads_somewhere() {
-        for (old, now) in [("font", "fonts"), ("calendars", "calendar"), ("files", "general"), ("about", "about")] {
+        for (old, now) in [("font", "fonts"), ("calendars", "accounts"), ("files", "general"), ("about", "about")] {
             assert_eq!(section_named(old), now);
         }
     }

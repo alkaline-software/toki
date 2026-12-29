@@ -816,7 +816,7 @@ impl Toki {
         self.menus.name(&["main"], &self.main.scrollers);
         let theme = cx.theme().clone();
         let frame = theme.title_bar;
-        self.main.origin.set(window.bounds().origin);
+        self.main.origin.set(crate::sys::origin(window));
         self.main.view_h.set(f32::from(window.viewport_size().height));
         if self.main.ground.get() != Some(frame) {
             self.main.ground.set(Some(frame));
@@ -2272,7 +2272,7 @@ impl Toki {
             (crate::edit::Target::NewReminder, crate::edit::Draft::Reminder(d))
         } else {
             let now = crate::sys::moment(crate::sys::now());
-            let mut d = toki_core::edit::EventDraft::new_on(day, now, first(&self.calendars, calendar));
+            let mut d = toki_core::edit::EventDraft::new_on(day, now, first(&self.calendars, calendar), self.first_alerts());
             // In the calendar asked for, else the one chosen in the sidebar.
             if let Some(id) = source.or_else(|| self.main.calendar.clone()).filter(|id| self.calendars.iter().any(|s| s.id == *id && s.writable)) {
                 d.calendar = id;

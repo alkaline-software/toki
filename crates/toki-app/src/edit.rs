@@ -26,7 +26,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, Size,
 
 use toki_core::agenda::{Due, Event, Every, Moment, Reminder};
 use toki_core::day::{month_from, Day};
-use toki_core::edit::{parse_time, EventDraft, EventZone, ReminderDraft};
+use toki_core::edit::{EndRead, EventDraft, EventZone, FirstAlerts, ReminderDraft, parse_time};
 use toki_core::ics::Rule;
 
 use crate::card::seen;
@@ -509,7 +509,7 @@ impl Toki {
             (Target::NewReminder, Draft::Reminder(ReminderDraft::new_on(due, first(&self.lists, list))))
         } else {
             let now = crate::sys::moment(crate::sys::now());
-            (Target::NewEvent, Draft::Event(EventDraft::new_on(day, now, first(&self.calendars, calendar))))
+            (Target::NewEvent, Draft::Event(EventDraft::new_on(day, now, first(&self.calendars, calendar), self.first_alerts())))
         };
         let place = if self.tab == "calendar" { format!("day-{}", day.number()) } else { "list-top".into() };
         self.open_editor(place, target, None, draft, cx);
@@ -1026,8 +1026,8 @@ actions!(toki_clock, [ClockUp, ClockDown]);
 /// it (bound over the field's own Up and Down, `main.rs`).
 pub(crate) const CLOCK: &str = "Clock";
 
-/// A time's two fields, the hour on a clock of 12 and the minute, each
-/// taking digits alone.
+/// A time's two fields, the hour on the clock in use (`sys::on_24`) and the
+/// minute, each taking digits alone.
 #[derive(Clone)]
 pub(crate) struct Clock {
     hour: Entity<InputState>,
@@ -1043,16 +1043,14 @@ impl Clock {
 }
 
 /// A time's two fields heard: the hour goes on to the minute once it can
-/// only be whole (two digits, or one no hour of two begins with); one digit
-/// alone is read after a moment; leaving, or Return, reads it.
+/// only be whole (`hour_is_whole`); one digit alone is read after a moment;
+/// leaving, or Return, reads it.
 fn watch_clock(clock: &Clock, field: Field, window: &mut Window, cx: &mut Context<Detail>) {
-    // The hour goes on to the minute once it can only be whole: two
-    // digits, or one that no hour of two begins with.
     let minute = clock.minute.clone();
     cx.subscribe_in(&clock.hour, window, move |this: &mut Detail, input, ev: &InputEvent, window, cx| match ev {
         InputEvent::Change => {
             let text = input.read(cx).value().to_string();
-            if text.len() == 2 || text.parse::<u16>().is_ok_and(|h| h >= 2) {
+            if hour_is_whole(&text) {
                 this.take_time(field, false, window, cx);
                 let focus = minute.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
@@ -1089,29 +1087,53 @@ fn watch_clock(clock: &Clock, field: Field, window: &mut Window, cx: &mut Contex
     .detach();
 }
 
-/// A time's words in its two fields: 3 and 05; nothing, without a time.
-pub(crate) fn clock_words(minute: Option<u16>) -> (String, String) {
-    minute.map_or((String::new(), String::new()), |m| (((m / 60 % 24 + 11) % 12 + 1).to_string(), format!("{:02}", m % 60)))
+/// Whether an hour typed can only be whole: two digits, or one that no hour of
+/// two begins with. 0, 1 and 2 begin 09, 12 and 20, on either clock.
+fn hour_is_whole(text: &str) -> bool {
+    text.len() == 2 || text.parse::<u16>().is_ok_and(|h| h >= 3)
 }
 
-/// The hour typed read against the time it had: 1 to 12 in the half of
-/// the day it was in, 13 to 23 and 0 on a clock of 24.
-fn typed_hour(text: &str, was: Option<u16>) -> Option<u16> {
-    let h: u16 = text.parse().ok()?;
-    let pm = was.is_some_and(|m| m >= 720);
-    let h24 = match h {
-        0 => 0,
-        1..=12 => h % 12 + if pm { 12 } else { 0 },
-        13..=23 => h,
-        _ => return None,
+/// A time's words in its two fields: 3 and 05, on a clock of 24 15 and 05;
+/// nothing, without a time.
+pub(crate) fn clock_words(minute: Option<u16>) -> (String, String) {
+    words_on(minute, crate::sys::on_24().then(crate::sys::hour_padded))
+}
+
+/// The same on a clock of 12, or on one of 24, whose hours have a zero before
+/// one digit or not.
+fn words_on(minute: Option<u16>, on_24: Option<bool>) -> (String, String) {
+    let Some(m) = minute else { return (String::new(), String::new()) };
+    let h = m / 60 % 24;
+    let hour = match on_24 {
+        None => ((h + 11) % 12 + 1).to_string(),
+        Some(true) => format!("{h:02}"),
+        Some(false) => h.to_string(),
     };
-    Some(h24 * 60 + was.map_or(0, |m| m % 60))
+    (hour, format!("{:02}", m % 60))
+}
+
+/// The hour typed read against the time it had, and whether it may be of
+/// either half of the day. On a clock of 24 an hour is that hour; on one of 12,
+/// 1 to 12 stay in the half the time was in, and 13 to 23 and 0 are one hour
+/// there too.
+fn typed_hour(text: &str, was: Option<u16>, on_24: bool) -> Option<(u16, bool)> {
+    let h: u16 = text.parse().ok().filter(|h| *h < 24)?;
+    let either = !on_24 && (1..=12).contains(&h);
+    let pm = was.is_some_and(|m| m >= 720);
+    let h24 = if either { h % 12 + if pm { 12 } else { 0 } } else { h };
+    Some((h24 * 60 + was.map_or(0, |m| m % 60), either))
 }
 
 /// The minute typed, 0 to 59, in the hour the time had.
 fn typed_minute(text: &str, was: Option<u16>) -> Option<u16> {
     let m: u16 = text.parse().ok().filter(|m| *m < 60)?;
     Some(was.map_or(toki_core::edit::FIRST_HOUR / 60 * 60, |w| w / 60 * 60) + m)
+}
+
+/// Whether what is in a time's field is the number shown there, a zero before
+/// it or none.
+fn same_number(typed: &str, shown: &str) -> bool {
+    typed == shown || typed.parse::<u16>().is_ok_and(|n| shown.parse() == Ok(n))
 }
 
 /// The units an alert of its own is counted in.
@@ -1194,6 +1216,10 @@ pub(crate) struct Editor {
     link: Entity<InputState>,
     from_time: Clock,
     to_time: Clock,
+    /// The end as it was last given by its clock, where that was before the
+    /// start and it went on past it: what is given next is read against this,
+    /// so 9 and then 50 is ten to ten, whatever 9 alone was.
+    end_read: Option<EndRead>,
     /// A repeating event's change for every time after this one too.
     pub future: bool,
     /// Something new as the other kind, as it was before the last switch
@@ -1266,7 +1292,7 @@ impl Editor {
         for (clock, field) in [(&from_time, Field::From), (&to_time, Field::To)] {
             watch_clock(clock, field, window, cx);
         }
-        Self { target, was, first: draft.clone(), draft, title, place, notes, link, from_time, to_time, future: false, other: None, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false, adding_alert: false, place_open: false, link_open: false, custom: None, custom_gone: None, repeating: None, repeating_gone: None }
+        Self { target, was, first: draft.clone(), draft, title, place, notes, link, from_time, to_time, end_read: None, future: false, other: None, picking: None, picking_gone: None, menus: Menus::default(), anchors: Anchors::default(), done: false, adding_alert: false, place_open: false, link_open: false, custom: None, custom_gone: None, repeating: None, repeating_gone: None }
     }
 
     /// Whether anything in it was changed and is not saved: what is typed in
@@ -1348,16 +1374,18 @@ impl Detail {
         let (calendar, list, day) = {
             let m = toki.read(cx);
             let first = |sources: &[toki_core::agenda::Source], default: Option<String>| default.filter(|d| sources.iter().any(|s| s.id == *d && s.writable)).or_else(|| sources.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
-            (first(&m.calendars, m.defaults.0.clone()), first(&m.lists, m.defaults.1.clone()), m.chosen)
+            (first(&m.calendars, m.defaults.0.clone()), first(&m.lists, m.defaults.1.clone()), m.day_beside())
         };
+        let alerts = toki.read(cx).first_alerts();
         self.shut_days(cx);
         let Some(e) = self.editor.as_mut() else { return };
         e.menus.close(cx);
         let other = e.other.take();
         let next = match (&e.draft, &other) {
             (Draft::Event(d), other) => Draft::Reminder(toki_core::edit::as_reminder(d, list, other.as_ref().and_then(|o| if let Draft::Reminder(r) = o { Some(r) } else { None }))),
-            (Draft::Reminder(d), other) => Draft::Event(toki_core::edit::as_event(d, calendar, other.as_ref().and_then(|o| if let Draft::Event(e) = o { Some(e) } else { None }), day, crate::sys::moment(crate::sys::now()))),
+            (Draft::Reminder(d), other) => Draft::Event(toki_core::edit::as_event(d, calendar, other.as_ref().and_then(|o| if let Draft::Event(e) = o { Some(e) } else { None }), day, crate::sys::moment(crate::sys::now()), alerts)),
         };
+        e.end_read = None;
         e.other = Some(std::mem::replace(&mut e.draft, next));
         e.target = if reminder { Target::NewReminder } else { Target::NewEvent };
         let place = match &e.draft {
@@ -1527,7 +1555,8 @@ impl Detail {
 
     /// A time field read as it is left: an hour or a minute it understands
     /// is taken, and the fields are written again from the draft, so
-    /// anything else goes back to what it had. A reminder's two fields
+    /// anything else goes back to what it had. One that says what the time is
+    /// already was not typed in, and changes nothing. A reminder's two fields
     /// left empty take its time away.
     fn take_time(&mut self, field: Field, minute: bool, window: &mut Window, cx: &mut Context<Self>) {
         let was = self.time_of(field);
@@ -1536,10 +1565,29 @@ impl Detail {
         let (h, m) = (clock.hour.read(cx).value().to_string(), clock.minute.read(cx).value().to_string());
         if field != Field::Alert && matches!(e.draft, Draft::Reminder(_)) && h.is_empty() && m.is_empty() {
             self.edit(|d| if let Draft::Reminder(d) = d { if d.due.is_some() { d.set_time(None) } }, cx);
-        } else if let Some(to) = if minute { typed_minute(&m, was) } else { typed_hour(&h, was) } {
-            self.set_time(field, to, cx);
+        } else if !same_number(if minute { &m } else { &h }, &if minute { clock_words(was).1 } else { clock_words(was).0 }) {
+            let was = e.end_read.filter(|_| field == Field::To).map(|r| r.at.minute).or(was);
+            let typed = if minute { typed_minute(&m, was).map(|to| (to, None)) } else { typed_hour(&h, was, crate::sys::on_24()).map(|(to, either)| (to, Some(either))) };
+            match typed {
+                Some((to, either)) if field == Field::To => self.set_end(to, either, cx),
+                Some((to, _)) => self.set_time(field, to, cx),
+                None => {}
+            }
         }
         self.show_times(window, cx);
+    }
+
+    /// An event's end set by its clock, its start left where it is
+    /// (`EventDraft::end_by_clock`). `either` says whether its hour may be of
+    /// either half of the day; a minute alone is of the hour given before it.
+    fn set_end(&mut self, minute: u16, either: Option<bool>, cx: &mut Context<Self>) {
+        let Some(e) = self.editor.as_mut() else { return };
+        let Draft::Event(d) = &mut e.draft else { return };
+        let was = e.end_read.take();
+        let read = EndRead { at: Moment { day: was.map_or(d.to.day, |r| r.at.day), minute: minute % 1440 }, either: either.or(was.map(|r| r.either)).unwrap_or_else(|| !crate::sys::on_24()) };
+        d.end_by_clock(read);
+        e.end_read = (d.to != read.at).then_some(read);
+        cx.notify();
     }
 
     /// A time set: an event's start moving its end with it, its end alone,
@@ -1553,9 +1601,13 @@ impl Detail {
             cx.notify();
             return;
         }
+        if field == Field::To {
+            self.set_end(minute, Some(false), cx);
+            return;
+        }
+        self.end_unread();
         self.edit(
             |draft| match draft {
-                Draft::Event(d) if field == Field::To => d.move_end(Moment { day: d.to.day, minute }),
                 Draft::Event(d) => d.move_start(Moment { day: d.from.day, minute }),
                 Draft::Reminder(d) => {
                     if d.due.is_some() {
@@ -1567,8 +1619,15 @@ impl Detail {
         );
     }
 
+    /// The end is where it is now: its start or its day was set.
+    fn end_unread(&mut self) {
+        if let Some(e) = self.editor.as_mut() {
+            e.end_read = None;
+        }
+    }
+
     /// The time fields written again from the draft.
-    fn show_times(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_times(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(e) = self.editor.as_ref() else { return };
         let (from, to) = match &e.draft {
             Draft::Event(d) => (Some(d.from.minute), Some(d.to.minute)),
@@ -1666,6 +1725,7 @@ impl Detail {
             (Draft::Event(d), "alert0" | "alert1" | "alert2") => {
                 let at = usize::from(what.as_bytes()[5] - b'0');
                 let chosen: Option<i32> = id.parse().ok();
+                d.alerts_given = false;
                 match chosen {
                     None if at < d.alerts.len() => {
                         d.alerts.remove(at);
@@ -1848,7 +1908,19 @@ impl Detail {
                 }
                 self.show_times(window, cx);
             }
-            "allday" => self.edit(|d| if let Draft::Event(d) = d { d.all_day = !d.all_day }, cx),
+            "allday" => {
+                let first = self.first_alerts(cx);
+                self.edit(|d| if let Draft::Event(d) = d { d.set_all_day(!d.all_day, first) }, cx)
+            }
+            // The keyboard in a time's field, all of it chosen, for keys to be
+            // struck in (`keyeditor=2`): `hour=to`, `minute=from`.
+            "hour" | "minute" => {
+                let Some(clock) = self.clock_of(if value == "to" { Field::To } else { Field::From }) else { return };
+                let input = if name == "hour" { clock.hour } else { clock.minute };
+                let focus = input.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+                input.update(cx, |s, cx| s.select_all(window, cx));
+            }
             "repeat" => self.editor_pick("repeat", value.to_string().into(), cx),
             "alert" => self.editor_pick(if matches!(e.draft, Draft::Event(_)) { "alert0" } else { "alert" }, value.to_string().into(), cx),
             // One more alert's line, from its plus.
@@ -1914,6 +1986,11 @@ impl Detail {
         self.fields().iter().position(|f| f.handle(cx).is_focused(window))
     }
 
+    /// The alert the settings give a new event.
+    fn first_alerts(&self, cx: &App) -> FirstAlerts {
+        self.toki.upgrade().map(|m| m.read(cx).first_alerts()).unwrap_or_default()
+    }
+
     fn today(&self, cx: &App) -> Day {
         self.toki.upgrade().map_or_else(|| crate::sys::moment(crate::sys::now()).day, |m| m.read(cx).today)
     }
@@ -1928,6 +2005,7 @@ impl Detail {
             cx.notify();
             return;
         }
+        self.end_unread();
         self.edit(
             |draft| match (draft, field) {
                 (Draft::Event(d), Field::To) => d.move_end(Moment { day, minute: d.to.minute }),
@@ -2007,8 +2085,8 @@ impl Detail {
         };
         // A time typed large on a tile of its own, its hour and its minute
         // apart, each stepped by Up and Down, its half of the day under
-        // them, pressed for the other.
-        let (am, pm) = crate::sys::day_halves();
+        // them, pressed for the other; on a clock of 24 the digits alone.
+        let halves = !crate::sys::on_24();
         let hour = |clock: &Clock, field: Field, time: Option<u16>, off: bool, cx: &mut Context<Self>| -> AnyElement {
             let id = if field == Field::To { "to-time" } else { "from-time" };
             // Each as wide as its digits, whatever they are, so the time
@@ -2025,7 +2103,7 @@ impl Detail {
                     .child(div().absolute().top_0().left_0().right(px(-2.)).child(Input::new(input).in_place().disabled(off)))
             };
             let half_key = format!("detail-{id}-half");
-            let half = time.map(|m| if m >= 720 { pm.clone() } else { am.clone() });
+            let half = time.and_then(crate::sys::half_text);
             v_flex()
                 .id(id)
                 .w(px(76.))
@@ -2034,7 +2112,7 @@ impl Detail {
                 .items_center()
                 .justify_center()
                 // The same room over its digits as under the words.
-                .pb(px(4.))
+                .when(halves, |d| d.pb(px(4.)))
                 .rounded(px(9.))
                 .bg(tile_bg)
                 .border_1()
@@ -2042,7 +2120,7 @@ impl Detail {
                 .child(anchor(&anchors, id))
                 .when(off, |d| d.opacity(0.4))
                 .child(h_flex().h(px(28.)).items_center().text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(digits(&clock.hour, false, cx)).child(div().pb(px(2.)).child(":")).child(digits(&clock.minute, true, cx)))
-                .child(
+                .children(halves.then(|| {
                     div()
                         .id(SharedString::from(format!("{id}-half")))
                         .relative()
@@ -2057,8 +2135,8 @@ impl Detail {
                             swallow_click(window, cx);
                             this.turn_half(field, window, cx);
                         })))
-                        .child(words(half.unwrap_or_default())),
-                )
+                        .child(words(half.unwrap_or_default()))
+                }))
                 .into_any_element()
         };
         // On, a mark and its value on the accent's wash; off, its mark
@@ -2099,8 +2177,9 @@ impl Detail {
                 let ends = pressed("to-day", false).px(px(5.)).h(px(22.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(words(crate::i18n::tf("until {day}", &[("day", &to_day)]))).on_click(cx.listener(|this, _, _, cx| this.drop_days(Field::To, cx)));
                 let current = if all_day { "all-day" } else if floating { "floating" } else { "timed" };
                 let kept = self.motion.segmented("timing", vec![("timed", "", t("Timed").into()), ("all-day", "", t("All day").into()), ("floating", "", t("Floating").into())], current, true, Rc::new(|this: &mut Detail, key, _, cx| {
+                    let first = this.first_alerts(cx);
                     this.edit(|d| if let Draft::Event(d) = d {
-                        d.all_day = key == "all-day";
+                        d.set_all_day(key == "all-day", first);
                         if key == "floating" {
                             d.zone = EventZone::Floating;
                         } else if d.zone == EventZone::Floating {
@@ -2369,7 +2448,6 @@ impl Detail {
         }), cx);
         let field = |input: &Entity<InputState>, w: f32, align: TextAlign| div().w(px(w)).h(px(30.)).flex().items_center().justify_center().rounded(px(8.)).bg(gpui_component::input::ground(&theme)).child(Input::new(input).appearance(false).bordered(false).px_0().w(px(w - 8.)).h(px(28.)).text_size(px(15.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_align(align));
         let amount = h_flex().gap(px(8.)).items_center().child(field(&c.amount, 52., TextAlign::Center)).child(div().flex_1().min_w_0().child(segments)).child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(words(t("before"))));
-        let (am, pm) = crate::sys::day_halves();
         let at = c.all_day.then(|| {
             let clock = c.clock.clone();
             // Both fields centered: a field leaves room for its caret past
@@ -2389,7 +2467,7 @@ impl Detail {
                 .child(step(&clock.hour, false, 40., cx))
                 .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(":"))
                 .child(step(&clock.minute, true, 40., cx))
-                .child(
+                .children(crate::sys::half_text(c.at).map(|half| {
                     div()
                         .id("custom-half")
                         .relative()
@@ -2402,12 +2480,12 @@ impl Detail {
                         .text_size(px(13.))
                         .bg(theme.foreground.opacity(0.06 + 0.05 * lit(key)))
                         .child(hover_layer(key))
-                        .child(words(if c.at >= 720 { pm.clone() } else { am.clone() }))
+                        .child(words(half))
                         .when(live, |d| d.on_click(cx.listener(|this, _, window, cx| {
                             swallow_click(window, cx);
                             this.turn_half(Field::Alert, window, cx);
-                        }))),
-                )
+                        })))
+                }))
         });
         let foot = h_flex()
             .justify_end()
@@ -2461,15 +2539,21 @@ const ALERTS: [i32; 10] = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
 const ALL_DAY_ALERTS: [i32; 4] = [-540, 900, 2340, 9540];
 
 fn alert_entries(current: Option<i32>, all_day: bool, due: bool) -> Vec<Entry> {
+    let mut entries = alert_choices(current, all_day, due);
+    entries.push(Entry::Rule);
+    entries.push(Entry::Choice { id: "custom".into(), icon: "icons/settings.svg", label: t("Custom…").into(), picture: false, chosen: false });
+    entries
+}
+
+/// The alerts there are to choose, None first, and the one in use where it is
+/// another: the editor's list, and the settings' for new events.
+pub(crate) fn alert_choices(current: Option<i32>, all_day: bool, due: bool) -> Vec<Entry> {
     let mut all: Vec<Option<i32>> = vec![None];
     all.extend(if all_day { ALL_DAY_ALERTS.to_vec() } else { ALERTS.to_vec() }.into_iter().map(Some));
     if current.is_some() && !all.contains(&current) {
         all.push(current);
     }
-    let mut entries: Vec<Entry> = all.into_iter().map(|a| Entry::Choice { id: a.map_or("none".into(), |m| m.to_string()).into(), icon: "icons/bell.svg", label: if due { due_alert_name(a) } else { alert_name(a, all_day) }.into(), picture: false, chosen: a == current }).collect();
-    entries.push(Entry::Rule);
-    entries.push(Entry::Choice { id: "custom".into(), icon: "icons/settings.svg", label: t("Custom…").into(), picture: false, chosen: false });
-    entries
+    all.into_iter().map(|a| Entry::Choice { id: a.map_or("none".into(), |m| m.to_string()).into(), icon: "icons/bell.svg", label: if due { due_alert_name(a) } else { alert_name(a, all_day) }.into(), picture: false, chosen: a == current }).collect()
 }
 
 /// A reminder's alert in words: at its time is when it is due.
@@ -2551,21 +2635,44 @@ const LEAF_R: f32 = 12.;
 
 #[cfg(test)]
 mod tests {
-    use super::{clock_words, custom_alert, custom_parts, typed_hour, typed_minute, Unit};
+    use super::{custom_alert, custom_parts, hour_is_whole, same_number, typed_hour, typed_minute, words_on, Unit};
 
     #[test]
     fn a_typed_hour_keeps_its_half_of_the_day() {
         // 10:30 AM and 10:30 PM, an hour of 1 to 12 typed over each.
-        assert_eq!(typed_hour("3", Some(630)), Some(3 * 60 + 30));
-        assert_eq!(typed_hour("3", Some(1350)), Some(15 * 60 + 30));
-        assert_eq!(typed_hour("12", Some(630)), Some(30));
-        assert_eq!(typed_hour("12", Some(1350)), Some(12 * 60 + 30));
-        // On a clock of 24, the half follows.
-        assert_eq!(typed_hour("15", Some(630)), Some(15 * 60 + 30));
-        assert_eq!(typed_hour("0", Some(1350)), Some(30));
-        assert_eq!(typed_hour("24", Some(630)), None);
-        assert_eq!(typed_hour("", Some(630)), None);
-        assert_eq!(typed_hour("9", None), Some(9 * 60));
+        let typed = |text, was| typed_hour(text, was, false);
+        assert_eq!(typed("3", Some(630)), Some((3 * 60 + 30, true)));
+        assert_eq!(typed("3", Some(1350)), Some((15 * 60 + 30, true)));
+        assert_eq!(typed("12", Some(630)), Some((30, true)));
+        assert_eq!(typed("12", Some(1350)), Some((12 * 60 + 30, true)));
+        // An hour only a clock of 24 has is that hour.
+        assert_eq!(typed("15", Some(630)), Some((15 * 60 + 30, false)));
+        assert_eq!(typed("22", Some(630)), Some((22 * 60 + 30, false)));
+        assert_eq!(typed("0", Some(1350)), Some((30, false)));
+        assert_eq!(typed("24", Some(630)), None);
+        assert_eq!(typed("", Some(630)), None);
+        assert_eq!(typed("9", None), Some((9 * 60, true)));
+    }
+
+    #[test]
+    fn on_a_clock_of_24_a_typed_hour_is_that_hour() {
+        for h in 0..24u16 {
+            for was in [None, Some(630), Some(1350)] {
+                let minutes = was.map_or(0, |m| m % 60);
+                assert_eq!(typed_hour(&h.to_string(), was, true), Some((h * 60 + minutes, false)));
+                assert_eq!(typed_hour(&format!("{h:02}"), was, true), Some((h * 60 + minutes, false)));
+            }
+        }
+        assert_eq!(typed_hour("24", Some(630), true), None);
+    }
+
+    #[test]
+    fn an_hour_goes_on_once_no_other_begins_with_it() {
+        for (text, whole) in [("0", false), ("1", false), ("2", false), ("3", true), ("9", true), ("20", true), ("09", true), ("", false)] {
+            assert_eq!(hour_is_whole(text), whole, "{text}");
+        }
+        // Left as it was shown, nothing was typed.
+        assert!(same_number("9", "09") && same_number("", "") && !same_number("", "09") && !same_number("14", "2"));
     }
 
     #[test]
@@ -2577,12 +2684,15 @@ mod tests {
     }
 
     #[test]
-    fn a_time_is_written_on_a_clock_of_12() {
-        assert_eq!(clock_words(Some(0)), ("12".into(), "00".into()));
-        assert_eq!(clock_words(Some(9 * 60 + 5)), ("9".into(), "05".into()));
-        assert_eq!(clock_words(Some(12 * 60 + 30)), ("12".into(), "30".into()));
-        assert_eq!(clock_words(Some(23 * 60 + 59)), ("11".into(), "59".into()));
-        assert_eq!(clock_words(None), (String::new(), String::new()));
+    fn a_time_is_written_on_the_clock_in_use() {
+        let two = |a: &str, b: &str| (a.to_string(), b.to_string());
+        for (m, twelve, padded, plain) in [(0, "12", "00", "0"), (9 * 60, "9", "09", "9"), (12 * 60, "12", "12", "12"), (23 * 60, "11", "23", "23")] {
+            assert_eq!(words_on(Some(m + 5), None), two(twelve, "05"));
+            assert_eq!(words_on(Some(m + 59), Some(true)), two(padded, "59"));
+            assert_eq!(words_on(Some(m), Some(false)), two(plain, "00"));
+        }
+        assert_eq!(words_on(None, None), two("", ""));
+        assert_eq!(words_on(None, Some(true)), two("", ""));
     }
 
     #[test]

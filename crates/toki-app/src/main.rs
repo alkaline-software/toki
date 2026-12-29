@@ -339,6 +339,11 @@ fn main() {
         let _ = hand.unbounded_send(urls);
     });
     app.run(move |cx: &mut App| {
+        // Before anything opens.
+        if sys::behind() {
+            cx.set_activation_policy(ActivationPolicy::Accessory);
+            sys::hold_aside();
+        }
         gpui_component::init(cx);
         gpui_component::tooltip::set_label(|text, window, cx| widgets::tip(text, window, cx));
         sys::install_dock_icon();
@@ -409,7 +414,7 @@ fn main() {
         .detach();
 
         if probe {
-            let clicks = go.as_deref().map_or(0, |g| g.split(';').filter(|s| *s == "click").count());
+            let clicks = go.as_deref().map_or(0, |g| g.split(';').filter(|s| *s == "click" && !sys::behind()).count());
             model.update(cx, |m, cx| {
                 if let Some(steps) = go.as_deref() {
                     // What follows a `later` is done with the window open, a

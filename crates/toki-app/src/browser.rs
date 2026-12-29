@@ -25,7 +25,8 @@ pub const SYSTEM: &str = "system";
 static IS_SYSTEM: AtomicBool = AtomicBool::new(false);
 
 pub fn take(kind: &str) {
-    IS_SYSTEM.store(kind == SYSTEM, Ordering::Relaxed);
+    // The system's panel is a window of the system's, which nothing holds aside.
+    IS_SYSTEM.store(kind == SYSTEM && !sys::behind(), Ordering::Relaxed);
 }
 
 pub fn install(cx: &mut App) {

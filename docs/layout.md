@@ -53,6 +53,7 @@ crates/toki-app/        the window
   src/sys/backing.rs         the blur, the ground and the shadow under a window
   src/sys/no_backing.rs      the same names where the system has none
   src/sys/paper.rs           a sheet made a PDF, and the system's printing panel
+  src/sys/aside.rs           a script's copy out of the person's way (TOKI_BEHIND)
   src/sys/dates.rs           dates and times written as the system writes them
   src/sys/status_item.rs     the item in the menu bar and its menu
   src/csd.rs                 the window's own buttons where the system draws none

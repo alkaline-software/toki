@@ -44,6 +44,24 @@
     "de": "10-Jahres-Mittel",
     "es": "Media de 10 años"
   },
+  "12-hour": {
+    "zh-Hans": "12 小时制",
+    "zh-Hant": "12 小時制",
+    "ja": "12時間制",
+    "ko": "12시간제",
+    "fr": "12 heures",
+    "de": "12 Stunden",
+    "es": "12 horas"
+  },
+  "24-hour": {
+    "zh-Hans": "24 小时制",
+    "zh-Hant": "24 小時制",
+    "ja": "24時間制",
+    "ko": "24시간제",
+    "fr": "24 heures",
+    "de": "24 Stunden",
+    "es": "24 horas"
+  },
   "About": {
     "zh-Hans": "关于",
     "zh-Hant": "關於",
@@ -89,6 +107,15 @@
     "de": "Account",
     "es": "Cuenta"
   },
+  "Accounts": {
+    "zh-Hans": "账户",
+    "zh-Hant": "帳號",
+    "ja": "アカウント",
+    "ko": "계정",
+    "fr": "Comptes",
+    "de": "Accounts",
+    "es": "Cuentas"
+  },
   "Add a link": {
     "zh-Hans": "添加链接",
     "zh-Hant": "加入連結",
@@ -123,7 +150,7 @@
     "ko": "알림 추가",
     "fr": "Ajouter une alerte",
     "de": "Hinweis hinzufügen",
-    "es": "Añadir aviso"
+    "es": "Añadir alerta"
   },
   "Add notes": {
     "zh-Hans": "添加备注",
@@ -168,7 +195,7 @@
     "ko": "알림",
     "fr": "Alerte",
     "de": "Hinweis",
-    "es": "Aviso"
+    "es": "Alerta"
   },
   "All": {
     "zh-Hans": "全部",
@@ -196,6 +223,15 @@
     "fr": "Tous les suivants",
     "de": "Alle zukünftigen",
     "es": "Todos los futuros"
+  },
+  "All-day alert": {
+    "zh-Hans": "全天日程的提醒",
+    "zh-Hant": "整日行程的提醒",
+    "ja": "終日の予定の通知",
+    "ko": "하루 종일 일정 알림",
+    "fr": "Alerte (jour entier)",
+    "de": "Hinweis (ganztägig)",
+    "es": "Alerta (todo el día)"
   },
   "Allow": {
     "zh-Hans": "允许",
@@ -421,6 +457,15 @@
     "fr": "mois",
     "de": "Monate",
     "es": "meses"
+  },
+  "New events": {
+    "zh-Hans": "新日程",
+    "zh-Hant": "新行程",
+    "ja": "新しい予定",
+    "ko": "새 일정",
+    "fr": "Nouveaux événements",
+    "de": "Neue Ereignisse",
+    "es": "Eventos nuevos"
   },
   "No app on this computer opens {what}": {
     "zh-Hans": "这台电脑上没有可打开 {what} 的 App",
@@ -2473,6 +2518,15 @@
     "fr": "Orages",
     "de": "Gewitter",
     "es": "Tormentas"
+  },
+  "Time format": {
+    "zh-Hans": "时间格式",
+    "zh-Hant": "時間格式",
+    "ja": "時刻の表示",
+    "ko": "시간 표시",
+    "fr": "Format de l’heure",
+    "de": "Uhrzeitformat",
+    "es": "Formato de hora"
   },
   "Timed": {
     "zh-Hans": "定时",

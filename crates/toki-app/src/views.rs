@@ -729,8 +729,7 @@ impl Toki {
         self.main.places.borrow_mut().insert("main:at".into(), Bounds::new(at - point(px(2.), px(2.)), size(px(4.), px(4.))));
         let (calendar, _) = self.defaults.clone();
         let calendar = calendar.filter(|d| self.calendars.iter().any(|s| s.id == *d && s.writable)).or_else(|| self.calendars.iter().find(|s| s.writable).map(|s| s.id.clone())).unwrap_or_default();
-        let from = toki_core::agenda::Moment { day, minute };
-        let draft = toki_core::edit::EventDraft { calendar, title: String::new(), all_day: false, from, to: toki_core::edit::later(from, toki_core::edit::NEW_LENGTH), location: String::new(), notes: String::new(), url: String::new(), repeat: None, skips: Vec::new(), alerts: Vec::new(), zone: toki_core::edit::EventZone::Shown };
+        let draft = toki_core::edit::EventDraft::new_at(toki_core::agenda::Moment { day, minute }, calendar, self.first_alerts());
         self.open_editor("main:at".into(), crate::edit::Target::NewEvent, None, crate::edit::Draft::Event(draft), cx);
     }
 }

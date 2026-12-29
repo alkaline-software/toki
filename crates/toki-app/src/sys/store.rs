@@ -1153,7 +1153,7 @@ fn zone_writes(store: &Store, say: &mut impl FnMut(String)) {
     let span = (super::begins(day) - 86400., super::begins(day.plus(1)) + 86400.);
     let tokyo = Moment { day, minute: 10 * 60 };
     let nine = Moment { day, minute: 9 * 60 };
-    let base = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: tokyo, to: later(tokyo, 60), location: String::new(), notes: String::new(), url: String::new(), repeat: None, skips: Vec::new(), alerts: Vec::new(), zone: EventZone::In("Asia/Tokyo".into()) };
+    let base = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: tokyo, to: later(tokyo, 60), location: String::new(), notes: String::new(), url: String::new(), repeat: None, skips: Vec::new(), alerts: Vec::new(), alerts_given: false, zone: EventZone::In("Asia/Tokyo".into()) };
     // In Tokyo's zone, at ten there.
     let (d, m) = (base.clone(), made.clone());
     let r = ask(Box::new(move |h| {
@@ -1237,7 +1237,7 @@ fn writes(store: &Store, say: &mut impl FnMut(String)) {
     let made_r = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let span = |from: Moment, days: i32| (super::begins(from.day) - 3600., super::begins(from.day.plus(days)) + 86400.);
     if let Some(calendar) = calendar {
-        let draft = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: at, to: later(at, 30), location: "Test place".into(), notes: String::new(), url: String::new(), repeat: None, skips: Vec::new(), alerts: Vec::new(), zone: EventZone::Shown };
+        let draft = EventDraft { calendar, title: "Toki test".into(), all_day: false, from: at, to: later(at, 30), location: "Test place".into(), notes: String::new(), url: String::new(), repeat: None, skips: Vec::new(), alerts: Vec::new(), alerts_given: false, zone: EventZone::Shown };
         // Made.
         let (d, m) = (draft.clone(), made.clone());
         let r = ask(Box::new(move |h| {

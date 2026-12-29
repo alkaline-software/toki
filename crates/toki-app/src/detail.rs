@@ -68,6 +68,14 @@ impl Opened {
         self.view.read(cx).sources_window.map(Into::into)
     }
 
+    /// The editor's times written again: the clock they are on is another.
+    pub(crate) fn show_times(&self, cx: &mut App) {
+        let (Some(window), view) = (self.window, self.view.clone()) else { return };
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| view.update(cx, |d, cx| d.show_times(window, cx)));
+        });
+    }
+
     /// For a script: scrolled that far down.
     pub fn scroll_to(&self, y: f32, cx: &mut App) {
         self.view.update(cx, |d, cx| {
@@ -576,6 +584,12 @@ impl Toki {
         }
     }
 
+    /// The day chosen where the details stand: the main window's own, or the
+    /// card's.
+    pub(crate) fn day_beside(&self) -> toki_core::day::Day {
+        if self.detail.as_ref().is_some_and(|d| d.beside.main.is_some()) { self.main.day } else { self.chosen }
+    }
+
     pub(crate) fn end_detail(&mut self, cx: &mut Context<Self>) {
         // What was asked of an event let go elsewhere is let be.
         self.answer_carried(None, cx);
@@ -741,12 +755,11 @@ impl Detail {
         let light = !theme.mode.is_dark();
         let tile: Hsla = if light { gpui::white().into() } else { theme.foreground.opacity(0.09) };
         let big = |w: String| div().text_size(px(22.)).line_height(px(28.)).font_weight(FontWeight::BOLD).child(words(w)).into_any_element();
-        // A time large, its half of the day small under it, as the
-        // editor's tiles have it.
-        let (am, pm) = crate::sys::day_halves();
+        // A time large, its half of the day small under it where the clock
+        // has halves, as the editor's tiles have it.
         let clock = |m: u16| {
             let (h, mm) = crate::edit::clock_words(Some(m));
-            v_flex().items_center().child(big(format!("{h}:{mm}"))).child(div().text_size(px(11.)).line_height(px(14.)).text_color(theme.muted_foreground).child(words(if m >= 720 { pm.clone() } else { am.clone() }))).into_any_element()
+            v_flex().items_center().child(big(format!("{h}:{mm}"))).children(crate::sys::half_text(m).map(|half| div().text_size(px(11.)).line_height(px(14.)).text_color(theme.muted_foreground).child(words(half)))).into_any_element()
         };
         let mut when: Vec<AnyElement> = Vec::new();
         match &thing {
