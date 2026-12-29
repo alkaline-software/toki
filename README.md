@@ -27,8 +27,16 @@ Toki is for the Mac, macOS 14 or later. Building it needs Rust and Xcode's comma
 cargo build -p toki-app && scripts/dev-app.sh
 ```
 
-## Thanks
+## Acknowledgments
 
-Toki began as MiniCalendar, a Swift app forked from [MacCalendar](https://github.com/bylinxx/MacCalendar) by [bylinxx](https://github.com/bylinxx). Toki is written anew in Rust, and its history here still starts with their work. Thank you, bylinxx.
+Toki is built on the work of others. Our thanks to the people behind:
+
+- **[MacCalendar](https://github.com/bylinxx/MacCalendar)** by [bylinxx](https://github.com/bylinxx). Toki began as MiniCalendar, a Swift app forked from it. Toki is written anew in Rust, and its history here still starts with their work. Thank you, bylinxx.
+- **[GPUI](https://github.com/zed-industries/gpui)** by Zed Industries, which draws every window, and **[GPUI Kit](https://github.com/longbridge/gpui-kit)** by Longbridge, the controls in it. Toki carries copies of both with changes of its own.
+- **[ICU4X](https://github.com/unicode-org/icu4x)** by the Unicode Consortium, for the calendars, and **[objc2](https://github.com/madsmtm/objc2)** by Mads Marquart and Steven Sheldon, for the calls to macOS.
+- **[MET Norway](https://api.met.no)** and **[NASA POWER](https://power.larc.nasa.gov)**, for the weather.
+- **[Kubai Icons](https://icons.kubai.design)**, the icons, with ours drawn in their hand, and **[Catppuccin's icons for VS Code](https://github.com/catppuccin/vscode-icons)**, for which file wears which.
+
+Where each is used, with its license, is in [the attribution](docs/attribution.md) and [the notices](crates/toki-app/assets/licenses.txt).
 
 MIT licensed.
