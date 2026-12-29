@@ -524,6 +524,9 @@ mod tests {
     use super::{card, detail, key_bindings, shell};
     use gpui::Action;
 
+    /// The Mac's Command, and what stands for it off one.
+    const HELD: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+
     /// The keys an action has in a window, in the order they are bound.
     fn keys(action: &dyn Action, window: &str) -> Vec<String> {
         let mine = |b: &gpui::KeyBinding| b.action().partial_eq(action) && b.predicate().is_some_and(|p| p.to_string() == window);
@@ -535,8 +538,8 @@ mod tests {
     #[test]
     fn a_hand_from_apples_calendar_finds_its_keys() {
         let main = |a: &dyn Action| keys(a, shell::CONTEXT);
-        assert_eq!([main(&shell::ShowDay), main(&shell::ShowWeek), main(&shell::ShowMonth), main(&shell::ShowYear)], [["cmd-1"], ["cmd-2"], ["cmd-3"], ["cmd-4"]]);
-        assert_eq!((main(&shell::PageBefore), main(&shell::PageAfter)), (vec!["cmd-left".to_string(), "cmd-[".into()], vec!["cmd-right".to_string(), "cmd-]".into()]));
+        assert_eq!([main(&shell::ShowDay), main(&shell::ShowWeek), main(&shell::ShowMonth), main(&shell::ShowYear)], ["1", "2", "3", "4"].map(|n| vec![format!("{HELD}-{n}")]));
+        assert_eq!((main(&shell::PageBefore), main(&shell::PageAfter)), (["left", "["].map(|k| format!("{HELD}-{k}")).to_vec(), ["right", "]"].map(|k| format!("{HELD}-{k}")).to_vec()));
         let all = key_bindings();
         for (n, a) in all.iter().enumerate() {
             for b in &all[n + 1..] {
@@ -551,7 +554,7 @@ mod tests {
     #[test]
     fn a_plain_delete_key_is_never_the_menus() {
         for keys in [keys(&shell::DeleteOpen, shell::CONTEXT), keys(&shell::DeleteOpen, card::CONTEXT), keys(&detail::DeleteThing, detail::CONTEXT)] {
-            assert_eq!(keys, ["cmd-backspace", "backspace", "delete"]);
+            assert_eq!(keys, [format!("{HELD}-backspace"), "backspace".into(), "delete".into()]);
         }
     }
 }

@@ -422,6 +422,8 @@ mod tests {
         assert_eq!(rule_name(Some(&Rule::plain(Every::Week, 1))), "Weekly");
         let r = Rule { days: (1..=5).map(|d| (0, d)).collect(), end: Some(End::After(6)), ..Rule::plain(Every::Week, 2) };
         assert_eq!(rule_name(Some(&r)), "Every 2 weeks · Weekdays · 6 times");
+        // A weekday's name is the system's, which is asked on a Mac alone.
+        #[cfg(target_os = "macos")]
         assert_eq!(rule_name(Some(&Rule { days: vec![(-1, 5)], ..Rule::plain(Every::Month, 1) })), "Monthly · Last Friday");
     }
 }
