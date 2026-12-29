@@ -1,46 +1,31 @@
 # Changelog
 
-## v2.0.1
+## v2.1.0
 
-1. **Move events by hand.** Drag an event to another day or time, pull either end to make it longer, and hold ⌥ to leave a copy.
+1. **Move events by hand.** Drag an event to another day or time, pull either end to make it longer, and hold ⌥ to leave a copy. ⌘C, ⌘V and ⌘D copy, paste and duplicate.
 2. **Repeats.** Repeat every few days, weeks, months or years, on the weekdays you choose, and end on a day or after a number of times.
-3. **Calendar files.** Import `.ics` files, and export an event or a whole calendar.
-4. **Copy, paste and duplicate** events with ⌘C, ⌘V and ⌘D.
-5. **Print** the day, the week, the month, the year or your reminders with ⌘P.
-6. **Go to a date** by pressing the page's title, or with ⌘⇧T.
-7. **Week numbers,** in Settings, Calendar.
-8. **Invitations.** A button opens the event in Calendar, where it can be answered.
-9. **New icons,** and a file browser of Toki's own, which Settings can turn back to the system's.
-10. **Write in place.** Change an event's name, place or notes where its details show them.
-11. **Today at two corners.** The arrows and Today stand at the window's lower right as well as at its upper left.
-12. **Settings in five sections.** How the calendar looks is on one page and your calendars and lists on another, and every page fits its window. A list stays by its button as the window changes size.
-13. **12 or 24 hours.** Every time follows your Mac's clock, in the editor too, or the one you choose in Settings, Calendar.
-14. **An alert for new events.** Choose in Settings, Calendar what new events begin with, and what all-day ones do.
-15. **Drafts.** An event or a reminder half written stays when you go elsewhere, and is there when Toki opens again, after a quit too.
-16. **The weather's city** is named on its card, and Settings, Calendar can set any city.
-17. **Search from the keyboard.** ↑, ↓ and Return choose a result, which opens where it is.
-18. **Completed reminders** are at the foot of their list, where they can be unticked.
-19. **Apple Calendar's keys.** ⌘1 to ⌘4 are the day, week, month and year, ⌘← and ⌘→ turn the page, and ⌫ deletes the open event. Calendar and Reminders are ⌥⌘1 and ⌥⌘2.
+3. **Calendar files and paper.** Import `.ics` files, export an event or a whole calendar, and print the day, the week, the month, the year or your reminders.
+4. **Drafts, and writing in place.** An event or a reminder half written is there when you come back, after a quit too, and an event's name, place or notes change where its details show them.
+5. **All from the keyboard.** ⌘1 to ⌘4 are the day, week, month and year, ⌘← and ⌘→ turn the page, ⌫ deletes the open event, and the arrows and Return choose in the search. Calendar and Reminders are ⌥⌘1 and ⌥⌘2.
+6. **The weather's city** is named on its card, and Settings, Calendar can set any city.
+7. **Your clock and your alerts.** Times follow your Mac's 12 or 24 hours, or the one you choose, and new events begin with the alert you set.
+8. **Getting about.** Go to a date by pressing the page's title, use the arrows and Today at either corner of the window, and turn on week numbers.
+9. **Reminders and invitations.** Completed reminders are at the foot of their list, where they can be unticked, and an invitation has a button that opens it in Calendar, where it can be answered.
+10. **A new look.** A new icon and color, icons of the studio's own, a file browser of Toki's own, and settings in five sections that open on General.
 
 **Fixes**
 
 - What you save or undo is shown: the calendar goes to its day and marks it. Undoing an import takes one ⌘Z.
-- The window opens on today.
+- The window opens on today, and one scroll turns one month, week or day, however far it goes.
 - The menu bar's month names another time zone while the calendar is on one, and a press goes back to your Mac's.
-- New events go to the calendar chosen in the sidebar, and never to a hidden one by default.
-- A new event made after 11 PM is on the next day, and "5 Jan" in Go to Date is the nearest one.
+- New events go to the calendar chosen in the sidebar, and never to a hidden one by default. One made after 11 PM is on the next day.
+- "5 Jan" in Go to Date is the nearest one.
 - Show Only This Calendar, chosen again, brings back the calendars shown before.
-- Settings open at General.
-- Typing an event's end never moves its start: from 9 AM, an end of 2 is 2 PM.
-- The hours 20 to 23 can be typed in a time's field.
+- Typing an event's end never moves its start, and the hours 20 to 23 can be typed.
 - ⌘Z after deleting one time of a repeating event brings back that time alone.
 - Busy time counts each event at its real length.
-- Long lists of events and reminders draw faster.
-- One scroll turns one month, week or day, however far it goes.
-- A long day's list goes under a line above New Event and New Reminder, which are the whole of the card's foot.
-- Every list that goes on shows its scroll bar, and a long list of calendars no longer runs past the window.
-- Scroll bars keep clear of round corners and of names, and what fades in or out stays where it is.
-- One highlight at a time: a button on a lit row or tab brightens, with no second highlight behind it.
+- Long lists and crowded days draw faster, and a search through thousands of events answers at once.
+- Every list that goes on shows its scroll bar, clear of round corners and of names.
 
 ## v2.0.0
 
