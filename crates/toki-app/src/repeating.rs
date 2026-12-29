@@ -56,8 +56,7 @@ pub(crate) struct Repeating {
     times: Entity<InputState>,
     /// The day it begins on.
     start: Day,
-    pub(crate) place: Point<Pixels>,
-    pub(crate) above: bool,
+    pub(crate) stand: crate::menu::Stand,
     pub(crate) born: Rc<Cell<Option<Instant>>>,
 }
 
@@ -198,8 +197,7 @@ impl Detail {
             until: match &rule.end { Some(End::Until(w)) => w.at.day.max(start), _ => start.plus_months(3) },
             times,
             start,
-            place: if above { point(left, b.top() - px(4.)) } else { point(left, b.bottom() + px(4.)) },
-            above,
+            stand: crate::menu::Stand::by(b, left, above).staying(),
             born: Rc::default(),
         };
         let focus = amount.read(cx).focus_handle(cx);

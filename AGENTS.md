@@ -8,6 +8,7 @@ This file is the map: what the product is, the rules in a line each, and which d
 
 ## Rules that hold everywhere
 
+- **The person first.** Someone opens, presses, scrolls or closes a thing expecting something, and the product does that. Before building, write the expectation in one sentence; what was done for a moment (a zoom, a find) is not remembered; a fault reported is an expectation broken, looked for everywhere. (`docs/principles.md`, The person first)
 - Nothing jumps, a hover and a press included: `widgets::hover_layer` and `lit`, never gpui's `hover` style.
 - A card that floats is solid before its shadow comes (`widgets::lift`).
 - Only what is on top answers the pointer.

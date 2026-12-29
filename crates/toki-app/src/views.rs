@@ -190,7 +190,7 @@ impl Toki {
             .bg(ground)
             .when_some(weekend(day, &theme), |d, w| d.child(div().absolute().inset_0().bg(w)))
             .child(hover_layer(key))
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, place))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 if this.let_go() {
@@ -276,7 +276,7 @@ impl Toki {
                             .when(ends && e.all_day, |d| d.child(side_end(&place, &thing, Hold::End, first, cx)))
                     })
                     .child(hover_layer(hover))
-                    .child(canvas(move |b, _, _| { places.borrow_mut().insert(at, b); }, |_, _, _, _| ()).absolute().inset_0())
+                    .child(crate::widgets::placed(&places, at))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         swallow_click(window, cx);
                         if this.let_go() {
@@ -349,7 +349,7 @@ impl Toki {
                     .when(pulls, |d| d.child(side_end(&place, &thing, Hold::Start, day, cx)).child(side_end(&place, &thing, Hold::End, day, cx)))
             })
             .child(hover_layer(hover))
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(at, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, at))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 if this.let_go() {
@@ -566,17 +566,21 @@ impl Toki {
             .h_full()
             .relative()
             .when(day == self.today, |d| d.bg(theme.primary.opacity(0.03)))
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(key, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, key))
             .children(lines)
             .children(gaps)
+            // Where an event being made was asked for: its editor stands by it as the page is laid out anew.
+            .children(self.main.asked_at.filter(|(d, _, _)| *d == day).map(|(_, x, hours)| div().absolute().left(relative(x)).top(px(hours * hour_h)).size(px(4.)).mt(px(-2.)).ml(px(-2.)).child(crate::widgets::placed(&self.main.places, "main:at"))))
             // A press on the room chooses the day; two make an event at
             // the half hour pressed.
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 swallow_click(window, cx);
                 this.main_choose(day, cx);
                 if e.click_count == 2 && this.writable(false) {
-                    let top = this.main.places.borrow().get(&format!("main:col-{}", day.number())).map(|b| b.top());
-                    if let Some(top) = top {
+                    let column = this.main.places.borrow().get(&format!("main:col-{}", day.number())).copied();
+                    if let Some(column) = column {
+                        let top = column.top();
+                        this.main.asked_at = Some((day, (e.position.x - column.left()) / column.size.width, f32::from(e.position.y - top) / hour_h));
                         let minute = (f32::from(h0) * 60. + (f32::from(e.position.y - top) / hour_h * 2.).floor() * 30.).clamp(0., 23. * 60. + 30.) as u16;
                         this.main_new_at(day, minute, e.position, cx);
                     }
@@ -664,7 +668,7 @@ impl Toki {
                             .items_start()
                             .cursor_pointer()
                             .child(hover_layer(hover))
-                            .child(canvas(move |b, _, _| { places.borrow_mut().insert(at, b); }, |_, _, _, _| ()).absolute().inset_0())
+                            .child(crate::widgets::placed(&places, at))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.take_hold(&own, Hold::All, day, e);

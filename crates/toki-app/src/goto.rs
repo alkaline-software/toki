@@ -25,7 +25,7 @@ pub(crate) struct GoTo {
     /// The day it would go to, and the month shown.
     on: Day,
     month: Day,
-    place: Point<Pixels>,
+    stand: crate::menu::Stand,
     born: Rc<Cell<Option<Instant>>>,
     _keys: Rc<Subscription>,
 }
@@ -94,7 +94,7 @@ impl Toki {
         });
         let focus = input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        self.main.goto = Some(GoTo { input, on: day, month: month_from(day, 0), place: point(under.left(), under.bottom() + px(4.)), born: Rc::default(), _keys: Rc::new(keys) });
+        self.main.goto = Some(GoTo { input, on: day, month: month_from(day, 0), stand: crate::menu::Stand::by(under, under.left(), false).staying(), born: Rc::default(), _keys: Rc::new(keys) });
         cx.notify();
     }
 
@@ -167,7 +167,7 @@ impl Toki {
                 });
             }
         });
-        Some(crate::menu::float(body, g.place, false, &g.born, going, close, cx))
+        Some(crate::menu::float(body, &g.stand, &g.born, going, close, cx))
     }
 
     /// For a script: a date typed in the card.

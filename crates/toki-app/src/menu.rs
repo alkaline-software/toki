@@ -109,16 +109,42 @@ fn by_key(words: &[SharedString], lit: Option<usize>, key: &Keystroke) -> Struck
     }
 }
 
+/// Where a card over the window stands: the place it opened at, whether it rises from there, and what keeps it by the control it dropped from, wherever that goes.
+#[derive(Clone)]
+pub struct Stand {
+    pub at: Point<Pixels>,
+    pub above: bool,
+    /// The control, where it stood as the card opened, or none for one at the pointer.
+    pub under: Option<Bounds<Pixels>>,
+    /// It stays where its control is gone: it has a person's words in it.
+    stays: bool,
+    hung: Hung,
+}
+
+impl Stand {
+    pub fn at(at: Point<Pixels>) -> Self {
+        Self { at, above: false, under: None, stays: false, hung: Hung::default() }
+    }
+
+    /// Under the control at `under`, or over it, its left at `left`.
+    pub fn by(under: Bounds<Pixels>, left: Pixels, above: bool) -> Self {
+        let y = if above { under.top() - px(4.) } else { under.bottom() + px(4.) };
+        Self { above, under: Some(under), ..Self::at(point(left, y)) }
+    }
+
+    pub fn staying(self) -> Self {
+        Self { stays: true, ..self }
+    }
+}
+
 #[derive(Clone)]
 pub struct Menu {
     /// Which menu it is, for the view that answers its choices.
     pub what: &'static str,
-    pub at: Point<Pixels>,
+    pub stand: Stand,
     /// Its least width, where it drops from a control: as wide as the
     /// control, or its rows' where they are wider.
     pub least: Option<Pixels>,
-    /// Its foot at `at`, rising from what opened it at the sidebar's foot.
-    pub above: bool,
     pub entries: Vec<Entry>,
     /// When it was first drawn: its coming is drawn off this, from the
     /// frame it first shows, as an animation's would be.
@@ -180,7 +206,7 @@ pub struct Menus {
 
 impl Menus {
     pub fn show(&mut self, what: &'static str, at: Point<Pixels>, entries: Vec<Entry>) {
-        self.open = Some(Menu { what, at, least: None, above: false, entries, born: Default::default(), most: None, pinned: false, scroll: ScrollHandle::new(), lit: Default::default(), keys: Default::default() });
+        self.open = Some(Menu { what, stand: Stand::at(at), least: None, entries, born: Default::default(), most: None, pinned: false, scroll: ScrollHandle::new(), lit: Default::default(), keys: Default::default() });
     }
 
     /// The same, dropped from under a control that stands at `under`
@@ -191,6 +217,7 @@ impl Menus {
         self.show(what, point(under.origin.x, under.bottom() + px(4.)), entries);
         if let Some(m) = self.open.as_mut() {
             m.least = Some(under.size.width);
+            m.stand.under = Some(under);
         }
     }
 
@@ -206,8 +233,7 @@ impl Menus {
         }
         let up = tall <= above || above > below;
         if up {
-            m.at = point(under.origin.x, under.top() - px(4.));
-            m.above = true;
+            m.stand = Stand::by(under, under.origin.x, true);
             m.least = None;
         }
         let room = if up { above } else { below };
@@ -222,7 +248,7 @@ impl Menus {
         self.show(what, point(over.origin.x, over.origin.y - px(6.)), entries);
         if let Some(m) = self.open.as_mut() {
             m.least = Some(over.size.width);
-            m.above = true;
+            (m.stand.under, m.stand.above) = (Some(over), true);
         }
     }
 
@@ -392,7 +418,8 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Rc<dyn Fn(&mut V, &
         }
     });
     // As wide as the control it rises from, or a menu's least.
-    let body = v_flex().map(|d| match (m.above, m.least) {
+    let least = m.least.map(|w| m.stand.under.map_or(w, |under| w + m.stand.hung.bounds(under).size.width - under.size.width));
+    let body = v_flex().map(|d| match (m.stand.above, least) {
         (true, Some(w)) => d.w(w),
         (_, least) => d.min_w(least.unwrap_or(px(160.)).max(px(160.))),
     });
@@ -408,15 +435,18 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Rc<dyn Fn(&mut V, &
         }
         None => body.p(px(5.)).children(rows),
     };
-    float(body, m.at, m.above, &m.born, going, close, cx)
+    // The card under the menu bar is as tall as the day chosen has things, and
+    // a right press chooses the day: its menu stays as the card grows under it.
+    let stand = if what == "card" { m.stand.clone().staying() } else { m.stand.clone() };
+    float(body, &stand, &m.born, going, close, cx)
 }
 
-/// A small card over the window at `at`, kept inside it, on a clear sheet
+/// A small card over the window where `stand` says, kept inside it, on a clear sheet
 /// any press off the card puts away: a menu's, or another list's (the
 /// editor's days). It comes in from its first draw (`born`) and goes over
 /// `going`, taking no press then.
 #[allow(clippy::type_complexity)]
-pub fn float<V: 'static>(body: Div, at: Point<Pixels>, above: bool, born: &std::cell::Cell<Option<Instant>>, going: Option<Duration>, close: Rc<dyn Fn(&mut V, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
+pub fn float<V: 'static>(body: Div, stand: &Stand, born: &std::cell::Cell<Option<Instant>>, going: Option<Duration>, close: Rc<dyn Fn(&mut V, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
     let theme = cx.theme().clone();
     // Both ways drawn off the menu's own clock on the card, never in an
     // animation's box with an id, which would give every row a new id as
@@ -448,6 +478,7 @@ pub fn float<V: 'static>(body: Div, at: Point<Pixels>, above: bool, born: &std::
         .opacity(solid)
         .when(moving, |d| d.child(crate::widgets::next_frame()))
         .into_any_element();
+    let loose = close.clone();
     let sheet = div().absolute().inset_0();
     let sheet = match going {
         // A press anywhere off the card puts it away; the pointer's hover
@@ -464,7 +495,10 @@ pub fn float<V: 'static>(body: Div, at: Point<Pixels>, above: bool, born: &std::
         .inset_0()
         .child(sheet)
         // Kept inside the window, so the room at its right is the room at its left.
-        .child(anchored().position(at).when(above, |a| a.anchor(gpui::Anchor::BottomLeft)).snap_to_window_with_margin(px(8.)).child(body))
+        .child(anchored().position(stand.hung.moved(stand.at)).map(|a| {
+            let hook = stand.under.map_or(Hook::Point(stand.at), Hook::Control);
+            if stand.stays || going.is_some() { a.hangs_on(&stand.hung, hook) } else { a.hangs(&stand.hung, hook, crate::widgets::told(cx, move |this, _, cx| loose(this, cx))) }
+        }).when(stand.above, |a| a.anchor(gpui::Anchor::BottomLeft)).snap_to_window_with_margin(px(8.)).child(body))
         .into_any_element()
 }
 

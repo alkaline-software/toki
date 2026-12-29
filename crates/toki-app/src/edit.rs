@@ -1014,7 +1014,7 @@ pub(crate) struct Picking {
     month: Day,
     /// The day the keys are on, once one has been pressed.
     on: Option<Day>,
-    at: Point<Pixels>,
+    stand: crate::menu::Stand,
     born: Rc<Cell<Option<Instant>>>,
     /// What takes the keys while it is open.
     _keys: Rc<Subscription>,
@@ -1154,8 +1154,7 @@ pub(crate) struct Custom {
     all_day: bool,
     at: u16,
     clock: Clock,
-    place: Point<Pixels>,
-    above: bool,
+    stand: crate::menu::Stand,
     born: Rc<Cell<Option<Instant>>>,
 }
 
@@ -1465,11 +1464,11 @@ impl Detail {
         // calendar's chip ends.
         let right = e.anchors.borrow().get("calendar").map_or(b.right() + px(CUSTOM_W), |c| c.right());
         let left = b.origin.x.min(right - px(CUSTOM_W)).max(px(crate::bubble::SHADE + 8.));
-        let place = if above { point(left, b.top() - px(4.)) } else { point(left, b.bottom() + px(4.)) };
+        let stand = crate::menu::Stand::by(b, left, above).staying();
         let focus = amount.read(cx).focus_handle(cx);
         if let Some(e) = self.editor.as_mut() {
             e.menus.close(cx);
-            e.custom = Some(Custom { slot, amount: amount.clone(), unit, all_day, at, clock, place, above, born: Rc::default() });
+            e.custom = Some(Custom { slot, amount: amount.clone(), unit, all_day, at, clock, stand, born: Rc::default() });
         }
         window.focus(&focus, cx);
         amount.update(cx, |s, cx| s.select_all(window, cx));
@@ -1802,7 +1801,7 @@ impl Detail {
                     cx.notify();
                 });
             });
-            e.picking = Some(Picking { field, month: month_from(day, 0), on: None, at: point(left, b.bottom() + px(4.)), born: Rc::default(), _keys: Rc::new(keys) });
+            e.picking = Some(Picking { field, month: month_from(day, 0), on: None, stand: crate::menu::Stand::by(b, left, false), born: Rc::default(), _keys: Rc::new(keys) });
         }
         cx.notify();
     }
@@ -2304,7 +2303,7 @@ impl Detail {
         if let Some((c, going)) = drawn {
             let body = self.custom_card(&c, going.is_none(), cx);
             let close = Rc::new(|this: &mut Detail, cx: &mut Context<Detail>| this.shut_custom(cx));
-            out.push(crate::menu::float(body, c.place, c.above, &c.born, going, close, cx));
+            out.push(crate::menu::float(body, &c.stand, &c.born, going, close, cx));
         }
         let Some(e) = self.editor.as_ref() else { return out };
         let drawn = match (e.repeating.clone(), e.repeating_gone.clone()) {
@@ -2315,7 +2314,7 @@ impl Detail {
         if let Some((r, going)) = drawn {
             let body = self.repeating_card(&r, going.is_none(), week_start, cx);
             let close = Rc::new(|this: &mut Detail, cx: &mut Context<Detail>| this.shut_repeating(cx));
-            out.push(crate::menu::float(body, r.place, r.above, &r.born, going, close, cx));
+            out.push(crate::menu::float(body, &r.stand, &r.born, going, close, cx));
         }
         // The days last: they may be asked for by the card over which they
         // hang.
@@ -2346,7 +2345,7 @@ impl Detail {
                 this.shut_days(cx);
                 cx.notify();
             });
-            out.push(crate::menu::float(body, p.at, false, &p.born, going, close, cx));
+            out.push(crate::menu::float(body, &p.stand, &p.born, going, close, cx));
         }
         out
     }

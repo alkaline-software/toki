@@ -118,7 +118,7 @@ pub struct Toki {
     /// each row was last drawn, and the row whose details a press under way
     /// has just put away.
     pub(crate) detail: Option<Opened>,
-    pub(crate) places: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    pub(crate) places: crate::widgets::Places,
     pub(crate) pressed: Option<String>,
     /// What a press ticked or unticked, until the system has it.
     pub(crate) flips: HashMap<String, bool>,
@@ -1148,7 +1148,7 @@ impl Toki {
     // -- probes ------------------------------------------------------------------
 
     fn press(&mut self, at: &str, detail: bool, cx: &mut Context<Self>) {
-        self.press_with(at, detail, MouseButton::Left, cx);
+        self.press_with(at, detail, MouseButton::Left, 1, cx);
     }
 
     /// The pointer brought to a place in the calendar and left there, in
@@ -1191,7 +1191,7 @@ impl Toki {
         .detach();
     }
 
-    fn press_with(&mut self, at: &str, detail: bool, button: MouseButton, cx: &mut Context<Self>) {
+    fn press_with(&mut self, at: &str, detail: bool, button: MouseButton, click_count: usize, cx: &mut Context<Self>) {
         use crate::bubble::{ARROW_H, SHADE};
         let n: Vec<f32> = at.split(',').filter_map(|p| p.trim().parse().ok()).collect();
         let beside = self.detail.as_ref().and_then(|d| d.window).filter(|_| detail).map(Into::into);
@@ -1200,7 +1200,7 @@ impl Toki {
         let (dx, dy) = if detail { (SHADE, SHADE) } else if self.settings.is_some() || main.is_some() { (0., 0.) } else { (SHADE, ARROW_H) };
         let place = |x: f32, y: f32| point(px(x + dx), px(y + dy));
         let (from, to) = (place(*x, *y), if let [x, y] = rest { place(*x, *y) } else { place(*x, *y) });
-        let (modifiers, click_count) = (Modifiers::default(), 1);
+        let modifiers = Modifiers::default();
         cx.spawn(async move |_, cx| {
             let events = [
                 PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }),
@@ -1319,6 +1319,7 @@ impl Toki {
                 // events: `press=300,470`. With a third and a fourth number
                 // it is dragged there first.
                 "press" => self.press(value, false, cx),
+                "press2" => self.press_with(value, false, MouseButton::Left, 2, cx),
                 // The same in a row's details, from that card's top left.
                 "pressdetail" => self.press(value, true, cx),
                 // The open details scrolled that far down.
@@ -1350,8 +1351,8 @@ impl Toki {
                 // A press dragged there and held, for a picture of the drag.
                 "hold" => self.press_held(value, cx),
                 // The same with the right button: `rightpress=300,470`.
-                "rightpress" => self.press_with(value, false, MouseButton::Right, cx),
-                "rightpressdetail" => self.press_with(value, true, MouseButton::Right, cx),
+                "rightpress" => self.press_with(value, false, MouseButton::Right, 1, cx),
+                "rightpressdetail" => self.press_with(value, true, MouseButton::Right, 1, cx),
                 // The pointer brought there and left: `hover=346,28`.
                 "hover" => self.hover(value, cx),
                 // The details take the keyboard, as a press in them does.
@@ -1398,6 +1399,12 @@ impl Toki {
                 "sweepdetail" => self.sweep(value.parse().unwrap_or(120), true, cx),
                 // Where things stand, a line of it.
                 "say" => eprintln!("toki: tab {} month {:?} day {:?} detail {} at {:?} pinned {} open {} weeks {} menu {} list {} latin {}", self.tab, self.month, self.chosen, self.detail.is_some(), self.detail.as_ref().and_then(|d| d.top(cx)), self.pinned, self.is_open(), self.squares.len() / 7, self.menus.open.is_some(), self.faces.open(), self.cfg.font.latin),
+                // Where the open details are on the screens, and what of the main window they stand beside.
+                "beside" => {
+                    if let Some(d) = &self.detail {
+                        d.say_beside(cx);
+                    }
+                }
                 "reopen" => self.open(cx),
                 "shutdetail" => self.close_detail(cx),
                 "tab" => self.show_tab(if value == "reminders" { "reminders" } else { "calendar" }, cx),
@@ -1444,13 +1451,18 @@ impl Toki {
                 // The main window this wide, in points: `width=900`.
                 "width" => {
                     // `width=<w>` or `width=<w>,<h>`: the window that size, the
-                    // settings' where they are open.
+                    // settings' where they are open; two more numbers put its top
+                    // left there on the screens, as its left edge or its top pulled.
                     let mut n = value.split(',').filter_map(|v| v.trim().parse::<f32>().ok());
                     if let (Some(h), Some(w)) = (self.settings.or(self.main.window.map(Into::into)), n.next()) {
-                        let tall = n.next();
-                        let _ = h.update(cx, |_, window, _| {
+                        let (tall, at) = (n.next(), n.next().zip(n.next()));
+                        let _ = h.update(cx, |_, window, cx| {
                             let now = window.bounds().size;
-                            window.resize(size(px(w), tall.map_or(now.height, px)));
+                            let to = size(px(w), tall.map_or(now.height, px));
+                            match at {
+                                Some((x, y)) => crate::sys::set_window_frame(window, Bounds::new(point(px(x), px(y)), to), cx),
+                                None => window.resize(to),
+                            }
                         });
                     }
                 }

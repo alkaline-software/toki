@@ -10,6 +10,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -52,6 +53,13 @@ pub struct Opened {
     pub window: Option<WindowHandle<Root>>,
     /// Where they stand, for the editor to open in their place.
     beside: Beside,
+    /// What keeps them by it in the main window, that window's size at its
+    /// last draw, and when that last changed.
+    hung: Hung,
+    seen: Option<Size<Pixels>>,
+    resized: Option<Instant>,
+    /// How many draws that change is still owed.
+    owed: u8,
 }
 
 impl Opened {
@@ -88,6 +96,18 @@ impl Opened {
         self.view.read(cx).placed.map(|(_, top)| top)
     }
 
+    /// For a script: what of the main window they stand beside, and their
+    /// card, on the screens.
+    pub fn say_beside(&self, cx: &mut App) {
+        let (Some(h), Beside { left, right, row, .. }, view) = (self.window, self.beside, self.view.clone()) else { return };
+        cx.defer(move |cx| {
+            let frame = h.update(cx, |_, window, _| window.bounds()).ok();
+            let d = view.read(cx);
+            let arrow = if d.side == Side::Left { "left" } else { "right" };
+            eprintln!("toki: beside {left}..{right} at {row}, the card's arrow at its {arrow}, top {:?}, its window {frame:?}", d.placed.map(|(_, top)| top));
+        });
+    }
+
     /// For a script: the links in them and what each opens.
     pub fn say_links(&self, cx: &App) {
         let said = &self.view.read(cx).said;
@@ -109,8 +129,29 @@ pub(crate) struct Beside {
     pub row: f32,
     pub middle: Point<Pixels>,
     pub leftward: bool,
-    /// Beside a place in the main window: the details are a part of it.
-    pub main: bool,
+    /// Beside a place in the main window, there in it: the details are a part of it.
+    pub main: Option<Bounds<Pixels>>,
+}
+
+impl Beside {
+    /// A place in the main window, whose top left is at `origin` on the screens.
+    pub(crate) fn main(origin: Point<Pixels>, at: Bounds<Pixels>, leftward: bool) -> Self {
+        let middle = origin + at.center();
+        Self { left: f32::from(origin.x + at.left()), right: f32::from(origin.x + at.right()), row: f32::from(middle.y), middle, leftward, main: Some(at) }
+    }
+
+    /// The display they are on, the first y and the last a card may take
+    /// there, and the side of the card its arrow is on: the card on the side
+    /// it would rather, where the screen has the room.
+    fn room(&self, cx: &App) -> Option<(Rc<dyn PlatformDisplay>, (f32, f32), Side)> {
+        let displays = cx.displays();
+        let display = displays.iter().find(|d| d.bounds().contains(&self.middle)).or(displays.first()).cloned()?;
+        let (b, seen) = (display.bounds(), display.visible_bounds());
+        let left = self.left - ARROW_H - WIDE - SIDE >= f32::from(b.left());
+        let right = self.right + ARROW_H + WIDE + SIDE <= f32::from(b.right());
+        let side = if left && (self.leftward || !right) { Side::Right } else { Side::Left };
+        Some((display, (f32::from(seen.top()) + SIDE, f32::from(seen.bottom()) - SIDE), side))
+    }
 }
 
 /// What the details ask of a repeating event.
@@ -229,6 +270,8 @@ pub struct Detail {
     /// the window was given for it.
     holds: Rc<Cell<f32>>,
     placed: Option<(f32, f32)>,
+    /// What they stand beside went elsewhere since, and the window is to go too.
+    went: bool,
     /// Its top on the screens once it is seen, where it stays: what it holds
     /// grows and shrinks at its foot, and the editor opens on the details'
     /// own top.
@@ -331,7 +374,7 @@ impl Toki {
         // The row's middle, kept to what of it the card shows.
         let top = card_y - ARROW_H;
         let row = (top + f32::from(at.center().y)).clamp(card_y + RADIUS, card_y + self.tall.to - RADIUS);
-        let beside = Beside { left: card_x + REACH, right: card_x + CARD_W - REACH, row, middle: point(px(card_x + CARD_W / 2.), px(card_y)), leftward: true, main: false };
+        let beside = Beside { left: card_x + REACH, right: card_x + CARD_W - REACH, row, middle: point(px(card_x + CARD_W / 2.), px(card_y)), leftward: true, main: None };
         self.open_beside(key, beside, edit, asking, cx);
     }
 
@@ -355,24 +398,18 @@ impl Toki {
         let focus_on = self.edit_focus.take();
         let stays = self.edit_top.take();
         self.detail_editing = editing;
-        let Beside { left, right, row, middle, leftward, main } = beside;
-        let main_window = if main { self.main.window } else { None };
-        let displays = cx.displays();
-        let Some(display) = displays.iter().find(|d| d.bounds().contains(&middle)).or(displays.first()).cloned() else { return };
-        let (b, seen) = (display.bounds(), display.visible_bounds());
-        let screen = (f32::from(seen.top()) + SIDE, f32::from(seen.bottom()) - SIDE);
-        // On the side it would rather, where the screen has the room.
-        let room_left = left - ARROW_H - WIDE - SIDE >= f32::from(b.left());
-        let room_right = right + ARROW_H + WIDE + SIDE <= f32::from(b.right());
-        let side = if (leftward && room_left) || (!leftward && !room_right && room_left) { Side::Right } else { Side::Left };
+        let Beside { left, right, row, main, .. } = beside;
+        let main_window = main.and(self.main.window);
+        let Some((display, screen, side)) = beside.room(cx) else { return };
+        let b = display.bounds();
         let weak = cx.entity().downgrade();
         let wrote = thing.clone();
         let said = cx.background_spawn(async move { wrote.as_ref().map(Said::of).unwrap_or_default() });
-        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, editor: None, pending_info: info, info: None, arrival, asking, over: None, kept: None, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, stays, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), scrollers: Rc::default(), anchors: Default::default(), sources_window: None, shut_by_press: false });
+        let view = cx.new(|cx| Detail { toki: weak.clone(), thing, pending: edit, editor: None, pending_info: info, info: None, arrival, asking, over: None, kept: None, motion: Motion::default(), said: Said::default(), row, left, right, screen, side, holds: Rc::default(), placed: None, went: false, stays, fade: Fade::coming(), alpha_set: Cell::new(None), backing: None, focus: cx.focus_handle(), scroll: ScrollHandle::new(), scrollers: Rc::default(), anchors: Default::default(), sources_window: None, shut_by_press: false });
         let most = MOST_H.min(screen.1 - screen.0);
         let place = view.read(cx).frame(most, screen.0);
         let bounds = Bounds::new(place.origin - b.origin, place.size);
-        self.detail = Some(Opened { key: key.clone(), view: view.clone(), window: None, beside });
+        self.detail = Some(Opened { key: key.clone(), view: view.clone(), window: None, beside, hung: Hung::default(), seen: None, resized: None, owed: 0 });
         let display = display.id();
         // After this update: opening draws the window, which reads `Toki`.
         cx.spawn(async move |this, cx| {
@@ -461,6 +498,58 @@ impl Toki {
         cx.notify();
     }
 
+    /// Laid last in the main window while details stand beside a place in it
+    /// (an event, a row, a day): where the place goes, by the window made
+    /// another size or its page laid out anew, they go.
+    pub(crate) fn detail_tie(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.detail.as_ref()?;
+        let at = open.beside.main?;
+        let (hung, view, this) = (open.hung.clone(), open.view.clone(), cx.weak_entity());
+        let follow = canvas(move |_, window, cx| drop(this.update(cx, |m, cx| m.detail_follows(&view, hung.bounds(at), window, cx))), |_, _, _, _| ()).absolute().size_0();
+        Some(hanging(&open.hung, at, crate::widgets::told(cx, |this, _, cx| this.detail_loose(cx)), follow).into_any_element())
+    }
+
+    fn detail_follows(&mut self, view: &Entity<Detail>, at: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let origin = self.main.origin.get();
+        let Some(open) = self.detail.as_mut().filter(|d| d.view == *view) else { return };
+        let size = window.viewport_size();
+        let resized = open.seen.replace(size).is_some_and(|was| was != size);
+        if resized {
+            (open.resized, open.owed) = (Some(Instant::now()), 3);
+        }
+        // A month finds out how many things a day has room for a draw after its
+        // new size, and one left out is known to be gone a draw after that.
+        if open.owed > 0 {
+            open.owed -= 1;
+            window.on_next_frame(|window, _| window.refresh());
+        }
+        let was = open.beside;
+        let mut now = Beside::main(origin, at, was.leftward);
+        // A row scrolled out of sight is pointed at where it went.
+        now.row = now.row.clamp(f32::from(origin.y), f32::from(origin.y + size.height));
+        if (now.left, now.right, now.row) == (was.left, was.right, was.row) {
+            return;
+        }
+        // The window moved as it is: the system took the details with it.
+        let carried = !resized && was.main == now.main;
+        open.beside = now;
+        view.update(cx, |d, cx| d.goes_to(now, carried, cx));
+    }
+
+    /// What they stood beside is drawn no more. The window has no room for it
+    /// at its new size (a panel it folds takes a moment to go): details go,
+    /// and an editor stays. Else (another page, the thing at another time)
+    /// they stay, by what is there now.
+    fn detail_loose(&mut self, cx: &mut Context<Self>) {
+        if self.detail.as_ref().is_some_and(|d| d.resized.is_some_and(|at| at.elapsed() < Duration::from_secs(1))) {
+            self.close_detail(cx);
+        }
+        if let Some(open) = self.detail.as_mut() {
+            open.hung = Hung::default();
+            cx.notify();
+        }
+    }
+
     /// The open details, if any, fading away; the editor stays, but for
     /// its own buttons and keys (`end_detail`). The keyboard goes back to
     /// the calendar if they had it.
@@ -530,6 +619,26 @@ impl Detail {
             _ => return false,
         };
         at.is_new() == target.is_new() && std::mem::discriminant(held) == std::mem::discriminant(draft)
+    }
+
+    /// Beside where its place is now; `carried`, the system moved its window
+    /// there already.
+    fn goes_to(&mut self, now: Beside, carried: bool, cx: &mut Context<Self>) {
+        let down = now.row - self.row;
+        (self.left, self.right, self.row) = (now.left, now.right, now.row);
+        self.stays = self.stays.map(|top| top + down);
+        // On the side it is on, while the screen has the room there.
+        if let Some((_, screen, side)) = (Beside { leftward: self.side == Side::Right, ..now }).room(cx) {
+            self.went |= side != self.side;
+            (self.screen, self.side) = (screen, side);
+        }
+        if carried {
+            self.placed = self.placed.map(|(h, top)| (h, top + down));
+        } else {
+            self.went = true;
+            self.shut_sources(cx);
+        }
+        cx.notify();
     }
 
     /// The window's place on the screens for a card this tall with its top
@@ -836,7 +945,8 @@ impl Render for Detail {
             // it is seen its top stays.
             let h = holds.ceil().min(most);
             let top = self.stays.unwrap_or(self.row - h / 2.).clamp(self.screen.0, (self.screen.1 - h).max(self.screen.0)).round();
-            if self.placed != Some((h, top)) {
+            let went = std::mem::take(&mut self.went);
+            if went || self.placed != Some((h, top)) {
                 self.placed = Some((h, top));
                 crate::sys::set_window_frame(window, self.frame(h, top), cx);
             }

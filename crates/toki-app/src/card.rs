@@ -896,7 +896,7 @@ impl Toki {
                 }))
                 .child({
                     let (places, name) = (self.places.clone(), format!("day-{}", day.number()));
-                    canvas(move |b, _, _| { places.borrow_mut().insert(name, b); }, |_, _, _, _| ()).absolute().inset_0()
+                    crate::widgets::placed(&places, name)
                 })
                 .child(hover_layer(hover))
                 .when(ground > 0., |d| d.child(div().absolute().size(px(CHOSEN)).rounded_full().bg(theme.foreground.opacity(0.06 * ground))))
@@ -1224,7 +1224,7 @@ impl Toki {
         self.scrollers.name(&self.list_scroll);
         let top = {
             let places = self.places.clone();
-            canvas(move |b, _, _| { places.borrow_mut().insert("list-top".into(), Bounds::new(b.origin, size(b.size.width, px(40.)))); }, |_, _, _, _| ()).absolute().inset_0()
+            crate::widgets::placed(&places, "list-top").bottom_auto().h(px(40.))
         };
         let list = v_flex()
             .id("reminder-list")
@@ -1344,7 +1344,7 @@ impl Toki {
                 this.row_menu(menu_key.clone(), e.position, cx);
             }))
             // Where it stands, for its details' arrow.
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(place_of, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, place_of))
             // The color whole, a bar inside the plate's corners.
             .child(div().absolute().left(px(5.)).top(px(6.)).bottom(px(6.)).w(px(3.)).rounded_full().bg(ink))
             .children(mark)

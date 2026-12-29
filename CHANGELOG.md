@@ -13,7 +13,7 @@
 9. **New icons,** and a file browser of Toki's own, which Settings can turn back to the system's.
 10. **Write in place.** Change an event's name, place or notes where its details show them.
 11. **Today at two corners.** The arrows and Today stand at the window's lower right as well as at its upper left.
-12. **Settings in four sections.** What the calendar shows is on one page with your calendars and lists, and every page fits its window.
+12. **Settings in four sections.** What the calendar shows is on one page with your calendars and lists, and every page fits its window. A list stays by its button as the window changes size.
 
 **Fixes**
 

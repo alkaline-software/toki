@@ -86,7 +86,7 @@ impl Toki {
             .cursor_pointer()
             .text_color(theme.muted_foreground)
             .lights(key, theme.foreground.opacity(0.05))
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:task-new".into(), b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, "main:task-new"))
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 this.main_anchor = Some("main:task-new".into());
@@ -191,7 +191,7 @@ impl Toki {
             .border_b_1()
             .border_color(line(&theme).opacity(0.5))
             .child(hover_layer(hover))
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(at, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, at))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 if e.click_count() == 2 {

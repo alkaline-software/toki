@@ -60,7 +60,8 @@ crates/toki-app/        the window
   assets/ themes/ locales/   icons, fonts, the app icon; the palette; the words
   macos/ windows/ linux/     what each system's package needs
 vendor/                    gpui and the toolkit, each with an UPSTREAM.md
-scripts/                   the dev build, the weather's icons (icons/tools.tsv, drawn by crates/icons/draw), the icon, the README's picture (make-readme-gif.sh, readme/), the release, the checks on a press and a corner (press-diff.R, corners.R), the notices of all that is linked in (licenses.R, the usual texts in licenses/)
+scripts/                   the dev build, the weather's icons (icons/tools.tsv, drawn by crates/icons/draw), the icon, the README's picture (make-readme-gif.sh, readme/), the release, the checks on a press and a corner (press-diff.R, corners.R), the notices of all that is linked in (licenses.R, the usual texts in licenses/), records.R (records/)
 appcast.xml                MiniCalendar's update feed, kept for the copies still installed (release.md)
-docs/                      principles.md (the rules whole), layout.md, running.md, release.md, probing.md, calendar.md (the dates and the system's calendar), design.md (how Toki looks and moves), optimize.md (the optimization passes and their log), attribution.md (the code and ideas taken from others)
+docs/                      principles.md (the rules whole), layout.md, running.md, release.md, probing.md, calendar.md (the dates and the system's calendar), design.md (how Toki looks and moves), optimize.md (the optimization passes), attribution.md (the code and ideas taken from others)
+records/                   what every optimization pass timed, looked at and left, a row a thing (optimize.csv), read and written with scripts/records.R
 ```

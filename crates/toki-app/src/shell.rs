@@ -14,7 +14,7 @@
 //! moves the card. Its rows open their details and the editor beside them
 //! in the same window the card's do (`detail.rs`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -77,6 +77,8 @@ const SIDE_LEAD: f32 = 7.;
 const SIDE_COL: f32 = 22.;
 const SIDE_GAP: f32 = 6.;
 const SIDE_INSET: f32 = 4.;
+/// At a row's right, past the scroll bar's place (4 from the edge, 6 wide).
+const SIDE_END: f32 = 8.;
 const SIDE_BAND: f32 = 36.;
 const PICTURE: f32 = 28.;
 /// A calendar or a list being dragged in the sidebar, drawn under the
@@ -185,6 +187,9 @@ impl Render for MainView {
 
 /// What the main window shows and how it stands.
 pub(crate) struct Main {
+    /// Where in the hours an event was last asked for: the day, how far across
+    /// it, and how many hours down.
+    pub(crate) asked_at: Option<(Day, f32, f32)>,
     pub window: Option<WindowHandle<Root>>,
     /// `month`, `week`, `day` or `reminders`.
     pub view: &'static str,
@@ -264,7 +269,7 @@ pub(crate) struct Main {
     pub origin: Cell<Point<Pixels>>,
     /// Where each thing a press opens the details of was drawn, in the
     /// window, by its key.
-    pub places: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    pub places: crate::widgets::Places,
     pub side_scroll: ScrollHandle,
     pub list_scroll: ScrollHandle,
     pub page_scroll: ScrollHandle,
@@ -320,6 +325,7 @@ impl Main {
             _ => "month",
         };
         Self {
+            asked_at: None,
             window: None,
             view,
             scale,
@@ -773,13 +779,9 @@ impl Toki {
     pub(crate) fn main_beside(&self, key: &str, cx: &App) -> Option<Beside> {
         let _ = (self.main.window?, cx);
         let at = self.main.places.borrow().get(key).copied()?;
-        let origin = self.main.origin.get();
-        let (left, right) = (f32::from(origin.x + at.left()), f32::from(origin.x + at.right()));
-        let row = f32::from(origin.y + at.center().y);
         // The day's panel stands at the window's right: its things open
         // over the page.
-        let leftward = key.starts_with("main:panel-");
-        Some(Beside { left, right, row, middle: point(origin.x + at.center().x, origin.y + at.center().y), leftward, main: true })
+        Some(Beside::main(self.main.origin.get(), at, key.starts_with("main:panel-")))
     }
 
     // -- the frame ---------------------------------------------------------------------------
@@ -1008,6 +1010,7 @@ impl Toki {
             .children(self.main.search_open.then(|| self.render_search(cx)))
             .children(self.render_goto(cx))
             .children(menu)
+            .children(self.detail_tie(cx))
             .into_any_element()
     }
 
@@ -1387,7 +1390,7 @@ impl Toki {
             }))
             .child({
                 let (places, place) = (self.main.places.clone(), format!("main:head-{card}"));
-                canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0()
+                crate::widgets::placed(&places, place)
             })
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 swallow_click(window, cx);
@@ -1443,7 +1446,7 @@ impl Toki {
             .cursor_pointer()
             .child(hover_layer(key))
             .child(row)
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, place))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
@@ -1473,12 +1476,12 @@ impl Toki {
             .mt(px(if first { 0. } else { 6. }))
             .mx(px(SIDE_INSET))
             .pl(px(SIDE_LEAD - SIDE_INSET))
-            .pr(px(6.))
+            .pr(px(SIDE_END))
             .items_center()
             .rounded(px(7.))
             .cursor_pointer()
             .lights(hover, theme.foreground.opacity(0.06))
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, place))
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 this.toggle_fold(&fold, cx);
@@ -1812,7 +1815,7 @@ impl Toki {
         self.draggable(row, events, s, theme, cx)
             .relative()
             .h(px(ROW_H))
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, place))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 swallow_click(window, cx);
                 this.source_menu(events, menu_id.clone(), e.position, cx);
@@ -1828,7 +1831,8 @@ impl Toki {
                 }
             }))
             .mx(px(SIDE_INSET))
-            .px(px(SIDE_LEAD - SIDE_INSET))
+            .pl(px(SIDE_LEAD - SIDE_INSET))
+            .pr(px(SIDE_END))
             .gap(px(SIDE_GAP))
             .items_center()
             .rounded(px(7.))
@@ -1924,13 +1928,14 @@ impl Toki {
         row
             .relative()
             .h(px(28.))
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, place))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 swallow_click(window, cx);
                 this.source_menu(false, menu_id.clone(), e.position, cx);
             }))
             .mx(px(SIDE_INSET))
-            .px(px(SIDE_LEAD - SIDE_INSET))
+            .pl(px(SIDE_LEAD - SIDE_INSET))
+            .pr(px(SIDE_END))
             .gap(px(SIDE_GAP))
             .items_center()
             .rounded(px(7.))
@@ -1995,7 +2000,8 @@ impl Toki {
             let nav = |tight: bool| if tight { 30. + 6. + 28. + today_w + 6. + 30. } else { 30. + 8. + 36. + today_w + 8. + 30. };
             let (long, short) = (width(&named(true), 20., FontWeight::BOLD), width(&named(false), 20., FontWeight::BOLD));
             let zone_named = (62. + width(&zone_words, 13., FontWeight::NORMAL)).min(240.);
-            let room = card_w - 2. * EDGE;
+            // A few points to spare: the parts' edges and rounded-up words come to a little more than is reckoned here, and a month's name was cut.
+            let room = card_w - 2. * EDGE - 12.;
             // A line: the zone named, the views large, the name long, short
             // or none (2, 1, 0), the views in the middle.
             let fits = |named_zone: bool, large: bool, name: u8| {
@@ -2039,7 +2045,7 @@ impl Toki {
                 .bg(theme.foreground.opacity(0.06 * on))
                 .text_size(px(13.))
                 .child(hover_layer(key))
-                .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:zone".into(), b); }, |_, _, _, _| ()).absolute().inset_0())
+                .child(crate::widgets::placed(&places, "main:zone"))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
@@ -2070,7 +2076,7 @@ impl Toki {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .lights_or(key, asked, theme.foreground.opacity(0.06), theme.foreground.opacity(0.06))
-                    .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:title".into(), b); }, |_, _, _, _| ()).absolute().inset_0())
+                    .child(crate::widgets::placed(&places, "main:title"))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when(!asked, |d| d.managed_tooltip(|window, cx| tip(crate::goto::tip_words(), window, cx)))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -2147,7 +2153,7 @@ impl Toki {
         let places = self.main.places.clone();
         h_flex()
             .relative()
-            .when(!foot, |d| d.child(canvas(move |b, _, _| { places.borrow_mut().insert("main:nav".into(), b); }, |_, _, _, _| ()).absolute().inset_0()))
+            .when(!foot, |d| d.child(crate::widgets::placed(&places, "main:nav")))
             .flex_shrink_0()
             .gap(px(if tight { 6. } else { 8. }))
             .items_center()
@@ -2376,7 +2382,7 @@ impl Toki {
                         .w(px(PANEL_W))
                         .h_full()
                         .opacity(at)
-                        .child(canvas(move |b, _, _| { places.borrow_mut().insert("main:new".into(), Bounds::new(b.origin, size(b.size.width, px(60.)))); }, |_, _, _, _| ()).absolute().inset_0())
+                        .child(crate::widgets::placed(&places, "main:new").bottom_auto().h(px(60.)))
                         .child(v_flex().flex_1().min_h_0().opacity(up).when(rising, |d| d.child(next_frame())).child(head).child(v_flex().relative().flex_1().min_h_0().child(body).children(crate::widgets::edge_fade(&self.main.panel_scroll, theme.background, false, px(0.))).vertical_scrollbar(&self.main.panel_scroll)))
                         .child(self.steps_foot(cx)),
                 )
@@ -2431,7 +2437,7 @@ impl Toki {
             .cursor_pointer()
             .child(hover_layer(hover))
             .when(shown > 0. && shown < 1., |d| d.child(next_frame()))
-            .child(canvas(move |b, _, _| { places.borrow_mut().insert(at, b); }, |_, _, _, _| ()).absolute().inset_0())
+            .child(crate::widgets::placed(&places, at))
             .child(div().absolute().left(px(5.)).top(px(6.)).bottom(px(6.)).w(px(3.)).rounded_full().bg(ink))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);

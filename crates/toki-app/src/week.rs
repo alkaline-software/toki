@@ -147,7 +147,7 @@ impl Toki {
                     .child(div().absolute().inset_0().bg(theme.primary.opacity(if today { 0.08 } else { 0. } + 0.05 * on)))
                     .child(div().absolute().inset_0().bg(theme.foreground.opacity(0.03 * lit(&key))))
                     .child(hover_layer(key))
-                    .child(canvas(move |b, _, _| { places.borrow_mut().insert(place, b); }, |_, _, _, _| ()).absolute().inset_0())
+                    .child(crate::widgets::placed(&places, place))
                     .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                         swallow_click(window, cx);
                         this.main_choose(day, cx);
