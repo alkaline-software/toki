@@ -287,6 +287,16 @@ fn since(at: Instant) -> Duration {
     clock().saturating_duration_since(at)
 }
 
+thread_local! {
+    /// How many times a window was drawn, for a script that looks at rest.
+    static DRAWS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many frames have been drawn since this was last asked.
+pub fn frames_drawn() -> u64 {
+    DRAWS.replace(0)
+}
+
 /// Said by each window's root as it begins to draw: one thing has one key
 /// in every window, and lights in the one the pointer is in.
 ///
@@ -295,6 +305,7 @@ fn since(at: Instant) -> Duration {
 /// a caller that asks for frames while it is partly there asks for none, and it
 /// went only once something else had the window drawn.
 pub fn drawing(window: &mut Window, cx: &mut App) {
+    DRAWS.set(DRAWS.get() + 1);
     STILL.set(cx.reduce_motion());
     FRAME.set(Some(Instant::now()));
     cx.defer(|_| FRAME.set(None));

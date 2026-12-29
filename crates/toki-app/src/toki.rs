@@ -99,6 +99,9 @@ pub struct Toki {
     /// alone, or everything.
     reading: bool,
     again: Option<bool>,
+    /// A page is turned to what was written, whose own reading comes after and
+    /// takes the days it is on along (`shown.rs`).
+    pub(crate) reads_held: bool,
 
     // -- what is shown
     pub(crate) today: Day,
@@ -154,7 +157,7 @@ pub struct Toki {
     /// to it waits to be written down, and what the editor about to open comes
     /// back with.
     pub(crate) begun: crate::begun::Kept,
-    pub(crate) begun_waits: bool,
+    pub(crate) begun_waits: Option<(Instant, Instant)>,
     pub(crate) reviving: Option<crate::begun::Begun>,
     /// The hand was last in the main window: what a key does shows there.
     pub(crate) near_main: bool,
@@ -402,6 +405,7 @@ impl Toki {
             denied: false,
             reading: false,
             again: None,
+            reads_held: false,
             today,
             month: month_from(today, 0),
             chosen: today,
@@ -431,7 +435,7 @@ impl Toki {
             edit_focus: None,
             edit_top: None,
             begun: crate::begun::Kept::load(&ui, Config::load().app.menu_bar),
-            begun_waits: false,
+            begun_waits: None,
             reviving: None,
             near_main: false,
             show_next: None,
@@ -510,7 +514,7 @@ impl Toki {
     /// calendars, the lists and the reminders too. One read at a time: what
     /// is asked for during one is read after it.
     pub(crate) fn read(&mut self, all: bool, cx: &mut Context<Self>) {
-        let Some(store) = self.store.clone() else { return };
+        let Some(store) = self.store.clone().filter(|_| !self.reads_held) else { return };
         if self.reading {
             self.again = Some(all || self.again == Some(true));
             return;
@@ -1335,6 +1339,29 @@ impl Toki {
         .detach();
     }
 
+    fn sweep_key(&mut self, keys: &str, times: usize, cx: &mut Context<Self>) {
+        let Some(w) = self.probed_main().or(self.window.map(AnyWindowHandle::from)) else { return };
+        let keys: Vec<Keystroke> = keys.split('+').filter_map(|k| Keystroke::parse(k).ok()).collect();
+        cx.spawn(async move |_, cx| {
+            let mut each = Vec::with_capacity(times);
+            for n in 0..times {
+                let Some(key) = keys.get(n % keys.len().max(1)).cloned() else { return };
+                let at = Instant::now();
+                let _ = w.update(cx, |_, window, cx| { window.dispatch_keystroke(key, cx); });
+                let _ = w.update(cx, |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+                each.push(at.elapsed());
+                cx.background_executor().timer(Duration::from_millis(8)).await;
+            }
+            each.sort();
+            let ms = |d: Duration| d.as_secs_f32() * 1000.;
+            eprintln!("toki: a key {:.2} ms, the median {:.2}, the longest {:.2}", ms(each.iter().sum::<Duration>() / times.max(1) as u32), ms(each[each.len() / 2]), ms(each[each.len() - 1]));
+        })
+        .detach();
+    }
+
     fn stress(&mut self, times: usize, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let steps = ["detail=0", "detail=1", "press=240,480", "month=1", "month=-1", "tab=reminders", "detail=2", "shutdetail", "tab=calendar", "day=1", "day=-1", "press=72,253", "glass=20", "wheel=180,200,-60", "glass=50", "tick=Call", "undo", "detail=3", "key=cmd-t", "key=escape", "reopen"];
@@ -1464,6 +1491,17 @@ impl Toki {
                 "wheel" => self.wheel_over(value, cx),
                 // So many made-up events today and reminders.
                 "crowd" => crate::sample::crowd(self, value.parse().unwrap_or(500)),
+                // So many made-up reminders ticked off, one in two with a day.
+                "ticked" => crate::sample::ticked(self, value.parse().unwrap_or(500)),
+                // How many frames every window has drawn since this was last
+                // asked: none, at rest.
+                "frames" => eprintln!("toki: {} frames drawn", crate::widgets::frames_drawn()),
+                // A key struck so many times in the main window, and what each
+                // cost with the frame it draws: `sweepkey=down,60`.
+                "sweepkey" => {
+                    let (key, n) = value.split_once(',').unwrap_or((value, "60"));
+                    self.sweep_key(key, n.parse().unwrap_or(60), cx);
+                }
                 // So many things done one on the other, faster than a hand
                 // does, then what is left open said.
                 "stress" => self.stress(value.parse().unwrap_or(200), cx),

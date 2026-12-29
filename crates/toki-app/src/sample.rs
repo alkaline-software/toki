@@ -151,6 +151,19 @@ pub fn crowd(toki: &mut Toki, n: usize) {
     toki.arrange();
 }
 
+/// So many reminders ticked off, the last ones first, one in two with no day.
+pub fn ticked(toki: &mut Toki, n: usize) {
+    let Some(r) = toki.reminders.first().cloned() else { return };
+    let today = toki.today;
+    let now = crate::sys::now();
+    toki.reminders.extend((0..n).map(|i| {
+        let day = today.plus(-(i as i32 % 1500));
+        let due = (i % 2 == 0).then_some(Due { year: day.year, month: day.month, day: day.day, time: None });
+        Reminder { id: format!("ticked-{i}"), title: format!("Ticked {i}, 事项"), due, done: true, done_at: Some(now - i as f64 * 3600.), rule: None, ..r.clone() }
+    }));
+    toki.arrange();
+}
+
 /// Made-up weather for nine days from now: an hour a step for two days
 /// and a half, then six, through clear, cloud, rain and a storm.
 fn weather(toki: &mut Toki) {

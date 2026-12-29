@@ -150,11 +150,10 @@ impl Toki {
         let (shown, more) = if items.len() + hidden > room { (room.saturating_sub(1).min(items.len()), items.len() + hidden - room.saturating_sub(1).min(items.len())) } else { (items.len(), 0) };
         // One just shown that the square has no room for is marked where it is
         // counted.
-        let keys: Vec<String> = items.iter().skip(shown).map(|i| match i {
-            Item::Event(e) => event_key(e),
-            Item::Reminder(r) => row_key(r),
-        }).collect();
-        let counted = self.marks_any(keys.iter().map(String::as_str)).and_then(|key| self.mark(&key, theme.link, Corners::all(px(4.))));
+        let counted = self.marked_now().filter(|key| items.iter().skip(shown).any(|i| match i {
+            Item::Event(e) => event_key(e) == *key,
+            Item::Reminder(r) => row_key(r) == *key,
+        })).and_then(|key| self.mark(key, theme.link, Corners::all(px(4.))));
         let owned: Vec<Owned> = items.iter().take(shown).map(|i| match i {
             Item::Event(e) => Owned::Event((*e).clone()),
             Item::Reminder(r) => Owned::Reminder((*r).clone()),

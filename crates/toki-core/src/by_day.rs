@@ -25,6 +25,14 @@ impl<T> Default for Watched<T> {
     }
 }
 
+impl<T> Watched<T> {
+    /// The number of its last change: what is worked out from the list holds
+    /// while this is the same.
+    pub fn change(&self) -> u64 {
+        self.change
+    }
+}
+
 impl<T> Deref for Watched<T> {
     type Target = Vec<T>;
 

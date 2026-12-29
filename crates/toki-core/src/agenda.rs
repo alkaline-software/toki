@@ -827,7 +827,20 @@ mod addresses {
 /// Whether every one of `words` is in one of the texts, case aside: what a
 /// search finds.
 pub fn matches(texts: &[Option<&str>], words: &[String]) -> bool {
-    !words.is_empty() && words.iter().all(|w| texts.iter().flatten().any(|t| t.to_lowercase().contains(w.as_str())))
+    if words.is_empty() {
+        return false;
+    }
+    // Each text in small letters once, whatever is typed, and the notes only
+    // where the ones before them do not have a word.
+    let mut small: Vec<String> = Vec::with_capacity(texts.len());
+    let mut left = texts.iter().flatten();
+    words.iter().all(|w| {
+        small.iter().any(|t| t.contains(w.as_str()))
+            || left.by_ref().any(|t| {
+                small.push(t.to_lowercase());
+                small.last().is_some_and(|t| t.contains(w.as_str()))
+            })
+    })
 }
 
 /// What is typed in a search, as the words it looks for.

@@ -43,6 +43,11 @@ impl Marked {
         Self { key, asked: Instant::now(), seen: Cell::default() }
     }
 
+    /// Whether it is on its thing still, or waits for it to be drawn.
+    fn stands(&self) -> bool {
+        self.seen.get().map_or(self.asked.elapsed() < UNSEEN, |seen| strength(seen.elapsed().as_secs_f32()).is_some())
+    }
+
     /// How strong the mark on a thing is now: none for another, or once it has
     /// gone. It begins as the thing is first drawn.
     fn on(&self, key: &str) -> Option<f32> {
@@ -328,10 +333,10 @@ impl Toki {
         Some(ring.child(next_frame()).into_any_element())
     }
 
-    /// Whether the thing marked is among these, out of the room there is.
-    pub(crate) fn marks_any<'a>(&self, mut keys: impl Iterator<Item = &'a str>) -> Option<String> {
-        let marked = self.marked.as_ref()?;
-        keys.any(|k| k == marked.key).then(|| marked.key.clone())
+    /// The thing marked, while its mark stands: a day of thousands is looked
+    /// through for it then alone.
+    pub(crate) fn marked_now(&self) -> Option<&str> {
+        self.marked.as_ref().filter(|m| m.stands()).map(|m| m.key.as_str())
     }
 }
 

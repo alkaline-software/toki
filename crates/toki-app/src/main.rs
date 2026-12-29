@@ -439,8 +439,9 @@ fn main() {
         })
         .detach();
 
-        // A script's windows are drawn though they are covered.
-        if sys::behind() {
+        // A script's windows are drawn though they are covered, but for a look
+        // at rest (`TOKI_STILL`), which this clock would be in.
+        if sys::behind() && std::env::var_os("TOKI_STILL").is_none() {
             cx.spawn(async move |cx| loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
                 let covered: Vec<sys::Unseen> = cx.update(|cx| cx.windows().into_iter().filter_map(|w| w.update(cx, |_, window, _| sys::unseen(window)).ok().flatten()).collect());

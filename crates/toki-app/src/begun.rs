@@ -9,7 +9,7 @@
 //! windows remember (`ui_state.rs`) a moment after it is changed, and as Toki
 //! quits.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::*;
 use serde::{Deserialize, Serialize};
@@ -21,8 +21,18 @@ use crate::edit::{Draft, Target};
 use crate::toki::Toki;
 use crate::ui_state::UiState;
 
-/// How long after a change it is written down.
+/// How long it is still before it is written down, and how long someone who
+/// goes on typing is waited for: a write waits for the disk, and two a second
+/// were made for as long as they typed.
 const SETTLE: Duration = Duration::from_millis(500);
+const MOST: Duration = Duration::from_secs(4);
+
+/// How much longer a change waits to be written down, so long after the first
+/// of them and after the last.
+fn still_waits(first: Duration, last: Duration) -> Option<Duration> {
+    let more = SETTLE.saturating_sub(last).min(MOST.saturating_sub(first));
+    (!more.is_zero()).then_some(more)
+}
 
 /// What the editor held, and where it stood.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -120,15 +130,32 @@ impl Toki {
 
     /// The editor changed: written down once it has been still a moment.
     pub(crate) fn begun_changed(&mut self, cx: &mut Context<Self>) {
-        if !self.detail_editing || std::mem::replace(&mut self.begun_waits, true) {
+        if !self.detail_editing {
             return;
         }
+        let now = Instant::now();
+        if let Some((_, last)) = self.begun_waits.as_mut() {
+            *last = now;
+            return;
+        }
+        self.begun_waits = Some((now, now));
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SETTLE).await;
-            let _ = this.update(cx, |this, cx| {
-                this.begun_waits = false;
-                this.write_begun(cx);
-            });
+            let mut wait = SETTLE;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let more = this.update(cx, |this, cx| {
+                    let more = this.begun_waits.and_then(|(first, last)| still_waits(first.elapsed(), last.elapsed()));
+                    if more.is_none() {
+                        this.begun_waits = None;
+                        this.write_begun(cx);
+                    }
+                    more
+                });
+                match more {
+                    Ok(Some(more)) => wait = more,
+                    _ => break,
+                }
+            }
         })
         .detach();
     }
@@ -187,7 +214,7 @@ impl Toki {
 
 #[cfg(test)]
 mod tests {
-    use super::{Begun, Kept};
+    use super::{still_waits, Begun, Kept, MOST, SETTLE};
     use crate::edit::{Draft, Target};
     use crate::ui_state::UiState;
     use toki_core::day::Day;
@@ -208,6 +235,17 @@ mod tests {
         assert_eq!(Kept::load(&read, true), Kept { card: ui.begun_card, main: None });
         // From before anything was kept.
         assert_eq!(Kept::load(&serde_json::from_str(r#"{"pinned":true}"#).unwrap(), true), Kept::default());
+    }
+
+    #[test]
+    fn it_is_written_once_it_is_still_and_in_time_for_one_who_types_on() {
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        assert_eq!(still_waits(ms(500), ms(500)), None);
+        assert_eq!(still_waits(ms(500), ms(100)), Some(SETTLE - ms(100)));
+        // Never still: at the most, all the same.
+        assert_eq!(still_waits(MOST - ms(50), ms(0)), Some(ms(50)));
+        assert_eq!(still_waits(MOST, ms(0)), None);
     }
 
     #[test]

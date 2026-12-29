@@ -252,6 +252,16 @@ pub(crate) struct Main {
     pub search_input: Option<Entity<gpui_component::input::InputState>>,
     pub search_hits: Vec<toki_core::agenda::Event>,
     pub search_asked: u64,
+    /// The same for the store's thread, which passes over a search that
+    /// another letter has made old.
+    pub search_latest: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// The list made of what was found (`pages.rs`), and of what: the answers
+    /// so far and the reminders' last change.
+    pub search_answers: u64,
+    pub search_list: std::cell::RefCell<Option<(u64, u64, Rc<Vec<crate::views::Owned>>)>>,
+    /// The reminders ticked off that the page's list has (`tasks.rs`), kept
+    /// with what they were found by.
+    pub done_list: std::cell::RefCell<Option<(crate::tasks::DoneOf, Rc<Vec<crate::tasks::Done>>)>>,
     pub search_scroll: ScrollHandle,
     /// Which of the things found the keys are on.
     pub search_at: usize,
@@ -365,6 +375,10 @@ impl Main {
             search_input: None,
             search_hits: Vec::new(),
             search_asked: 0,
+            search_latest: Default::default(),
+            search_answers: 0,
+            search_list: Default::default(),
+            done_list: Default::default(),
             search_scroll: ScrollHandle::new(),
             search_at: 0,
             tall: HashMap::new(),
@@ -516,6 +530,7 @@ impl Toki {
         // Their fields belong to the window that has gone.
         (m.search_open, m.search_input, m.search_at) = (false, None, 0);
         m.search_hits.clear();
+        (*m.search_list.borrow_mut(), *m.done_list.borrow_mut()) = (None, None);
         (m.goto, m.goto_gone) = (None, None);
         (m.rail_fly, m.side_drag, m.completed) = (false, false, false);
         m.places.borrow_mut().clear();
@@ -858,7 +873,11 @@ impl Toki {
     fn forget_places(&mut self) {
         let mut places = self.main.places.borrow_mut();
         for (key, b) in places.iter().filter(|(k, _)| k.starts_with("main:panel-") || k.starts_with("main:task-")) {
-            self.main.tall.insert(key.clone(), f32::from(b.size.height));
+            let tall = f32::from(b.size.height);
+            match self.main.tall.get_mut(key) {
+                Some(was) => *was = tall,
+                None => { self.main.tall.insert(key.clone(), tall); }
+            }
         }
         places.clear();
     }

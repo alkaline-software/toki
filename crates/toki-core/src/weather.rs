@@ -189,7 +189,15 @@ fn http_date(s: &str) -> Option<i64> {
 /// The place of a time zone: its city's latitude and longitude, from the
 /// system's table of zones.
 pub fn place_of(zone: &str) -> Option<(f64, f64)> {
-    place_in(zone_table(), zone)
+    // Asked several times a frame, and gone through once a zone.
+    static PLACES: std::sync::Mutex<Vec<(String, Option<(f64, f64)>)>> = std::sync::Mutex::new(Vec::new());
+    let mut places = PLACES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, at)) = places.iter().find(|(z, _)| z == zone) {
+        return *at;
+    }
+    let at = place_in(zone_table(), zone);
+    places.push((zone.to_string(), at));
+    at
 }
 
 /// The system's table of zones. It comes with the system and does not change

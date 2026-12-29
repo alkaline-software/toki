@@ -152,11 +152,18 @@ impl Held {
     /// seconds since 1970, the earliest first. The system answers for four
     /// years at most.
     pub fn events(&self, start: f64, end: f64, hidden: &[String]) -> Vec<Event> {
+        self.events_that(start, end, hidden, |_| true)
+    }
+
+    /// The same, of those that `keep` says, asked before an event is read
+    /// whole.
+    fn events_that(&self, start: f64, end: f64, hidden: &[String], keep: impl Fn(&EKEvent) -> bool) -> Vec<Event> {
         let Some(shown) = self.shown(Kind::Events, hidden) else { return Vec::new() };
         let (from, to) = (NSDate::dateWithTimeIntervalSince1970(start), NSDate::dateWithTimeIntervalSince1970(end));
         let found = unsafe { self.0.eventsMatchingPredicate(&self.0.predicateForEventsWithStartDate_endDate_calendars(&from, &to, Some(&shown))) };
         let mut events: Vec<Event> = found
             .iter()
+            .filter(|e| keep(e))
             .map(|e| event(&e))
             .collect();
         // Its meeting found here, on the store's thread, once.
@@ -187,7 +194,12 @@ impl Held {
     /// The events between two times, in every calendar shown, whose name,
     /// place or notes hold every one of `words`, case aside.
     pub fn search(&self, words: &[String], start: f64, end: f64, hidden: &[String]) -> Vec<Event> {
-        self.events(start, end, hidden).into_iter().filter(|e| toki_core::agenda::matches(&[Some(e.title.as_str()), e.location.as_deref(), e.notes.as_deref()], words)).collect()
+        // Its words alone are read of an event that has none of them.
+        self.events_that(start, end, hidden, |e| {
+            // SAFETY: what the system says of its own event, read.
+            let (place, notes) = unsafe { (text(e.location()), text(e.notes())) };
+            toki_core::agenda::matches(&[Some(title(e).as_str()), place.as_deref(), notes.as_deref()], words)
+        })
     }
 
     /// Every reminder, and every one ticked off: its day still shows one that

@@ -856,11 +856,14 @@ impl Toki {
                         if removing && way == Way::Done {
                             this.say_quietly(if takes_back { t("Deleted. ⌘Z brings it back.") } else { t("Deleted.") });
                         }
+                        // Read once, below, for the days gone to as well.
+                        this.reads_held = true;
                         match (show, found, left) {
                             (Some(main), Some(found), _) => this.show_thing(main, found, false, cx),
                             (Some(main), None, Some(day)) => this.show_day(main, day, cx),
                             _ => {}
                         }
+                        this.reads_held = false;
                     }
                 }
                 if this.store.is_some() {
@@ -939,9 +942,11 @@ impl Toki {
                         Way::Redone => this.undo.push(Op::Together(done)),
                     }
                 }
+                this.reads_held = true;
                 if let (Some(main), Some((found, day))) = (show, first) {
                     if away { this.show_day(main, day, cx) } else { this.show_thing(main, found, false, cx) }
                 }
+                this.reads_held = false;
                 if this.store.is_some() {
                     this.read(true, cx);
                 } else {

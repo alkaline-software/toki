@@ -3,6 +3,8 @@
 //! card has them in, each with its tick, its day and its list, and at the
 //! foot a line to write a new one on.
 
+use std::rc::Rc;
+
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::scroll::ScrollableElement as _;
@@ -29,6 +31,22 @@ const TASK_GUESS: f32 = 62.;
 const NEW_ROW_H: f32 = 46.;
 const DONE_ROW_H: f32 = 36.;
 
+/// A reminder ticked off, with its row's key and its place on the page.
+pub(crate) struct Done {
+    key: String,
+    place: String,
+    reminder: Reminder,
+}
+
+/// What the reminders ticked off were found by.
+#[derive(PartialEq)]
+pub(crate) struct DoneOf {
+    list: String,
+    today: toki_core::day::Day,
+    change: u64,
+    leaving: usize,
+}
+
 impl Toki {
     /// The reminders of the list shown, open ones and those leaving.
     fn shown_reminders(&self) -> Vec<Reminder> {
@@ -39,15 +57,25 @@ impl Toki {
     }
 
     /// Those of the list shown that are ticked off, the last first: under Today
-    /// what was ticked today, or was due on it.
-    fn completed_reminders(&self) -> Vec<Reminder> {
+    /// what was ticked today, or was due on it. They only grow in number, and
+    /// the page asks at every frame how many there are: found once for a list
+    /// and a change of the reminders.
+    fn completed_reminders(&self) -> Rc<Vec<Done>> {
+        let of = DoneOf { list: self.main.list.clone(), today: self.today, change: self.reminders.change(), leaving: self.left.len() };
+        if let Some((was, found)) = self.main.done_list.borrow().as_ref() {
+            if *was == of {
+                return found.clone();
+            }
+        }
         let list = self.main.list.as_str();
         let midnight = crate::sys::begins(self.today);
         let keep = |r: &&Reminder| match list {
             "today" => r.due.is_some_and(|d| d.on() == self.today) || r.done_at.is_some_and(|at| at >= midnight),
             _ => self.list_has(list, r.due.map(|d| d.on()), &r.source),
         };
-        completed(self.reminders.iter().filter(keep)).into_iter().filter(|r| !self.left.contains_key(&row_key(r))).cloned().collect()
+        let found: Rc<Vec<Done>> = Rc::new(completed(self.reminders.iter().filter(keep)).into_iter().map(|r| (row_key(r), r)).filter(|(key, _)| !self.left.contains_key(key)).map(|(key, r)| Done { place: format!("main:task-{key}"), key, reminder: r.clone() }).collect());
+        *self.main.done_list.borrow_mut() = Some((of, found.clone()));
+        found
     }
 
     pub(crate) fn render_tasks(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -162,11 +190,10 @@ impl Toki {
             .child(Icon::default().path("icons/chevron-down.svg").with_size(px(13.)).rotate(radians(-std::f32::consts::FRAC_PI_2 * (1. - at))));
         let mut rows = crate::sight::Rows::new(&self.main.page_scroll, top + DONE_ROW_H, 0., TASK_GUESS);
         if at > 0. {
-            for r in &all {
-                let key = row_key(r);
-                let tall = self.main.tall.get(&format!("main:task-{key}")).copied();
-                if !rows.passes(tall, self.reveals(&key) || self.detail.as_ref().is_some_and(|d| d.key == key)) {
-                    rows.row(self.render_task(r, with_list, cx));
+            for d in all.iter() {
+                let tall = self.main.tall.get(&d.place).copied();
+                if !rows.passes(tall, self.reveals(&d.key) || self.detail.as_ref().is_some_and(|o| o.key == d.key)) {
+                    rows.row(self.render_task(&d.reminder, with_list, cx));
                 }
             }
         }

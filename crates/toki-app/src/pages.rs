@@ -7,6 +7,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use toki_core::agenda::Event;
 use toki_core::day::{grid, month_from, Day};
@@ -25,6 +26,9 @@ use crate::widgets::{Lights as _, lighting, lit, next_frame, point_at, swallow_c
 /// pointer) and the colors of what is on it.
 /// The room between a month's weeks on the year's page.
 const ROW_GAP: f32 = 2.;
+/// A row of the search, and the room round them all.
+const FOUND_H: f32 = 48.;
+const FOUND_PAD: f32 = 8.;
 
 struct YearCell {
     at: usize,
@@ -243,20 +247,37 @@ impl Toki {
 
     /// What was found, as the list has it: the events from today on first, then
     /// those before, the latest first, then the reminders.
-    fn search_found(&self, cx: &App) -> Vec<Owned> {
+    /// Made once for an answer: a frame and a key ask for it, and five thousand
+    /// reminders were gone through at each.
+    fn search_found(&self, cx: &App) -> Rc<Vec<Owned>> {
+        let of = (self.main.search_answers, self.reminders.change());
+        if let Some((answers, change, list)) = self.main.search_list.borrow().as_ref() {
+            if (*answers, *change) == of {
+                return list.clone();
+            }
+        }
         let typed = self.main.search_input.as_ref().map(|i| i.read(cx).value().to_string()).unwrap_or_default();
         let words = toki_core::agenda::search_words(&typed);
         let now = crate::sys::now();
         let mut events: Vec<&Event> = self.main.search_hits.iter().collect();
         events.sort_by(|a, b| (a.end < now).cmp(&(b.end < now)).then(if a.end < now { b.start.total_cmp(&a.start) } else { a.start.total_cmp(&b.start) }));
         let reminders = self.reminders.iter().filter(|r| !r.done && toki_core::agenda::matches(&[Some(r.title.as_str()), r.notes.as_deref()], &words));
-        events.into_iter().take(60).cloned().map(Owned::Event).chain(reminders.take(30).cloned().map(Owned::Reminder)).collect()
+        let list: Rc<Vec<Owned>> = Rc::new(events.into_iter().take(60).cloned().map(Owned::Event).chain(reminders.take(30).cloned().map(Owned::Reminder)).collect());
+        *self.main.search_list.borrow_mut() = Some((of.0, of.1, list.clone()));
+        list
     }
 
     /// The keys on the nth thing found, in sight.
     fn search_go_to(&mut self, n: usize, cx: &mut Context<Self>) {
         self.main.search_at = n;
-        self.main.search_scroll.scroll_to_item(n);
+        // Its rows are one height, and those out of sight are not drawn.
+        let list = &self.main.search_scroll;
+        let (room, down) = (f32::from(list.bounds().size.height), -f32::from(list.offset().y));
+        let top = FOUND_PAD + n as f32 * FOUND_H;
+        let to = if top - FOUND_PAD < down { top - FOUND_PAD } else { down.max(top + FOUND_H + FOUND_PAD - room) };
+        if to != down && room > 0. {
+            list.set_offset(point(px(0.), px(-to)));
+        }
         cx.notify();
     }
 
@@ -272,7 +293,7 @@ impl Toki {
     /// The thing the keys are on, or the nth, pressed: the search goes, and the
     /// thing itself is opened where it is on its page.
     pub(crate) fn search_take(&mut self, n: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(thing) = self.search_found(cx).into_iter().nth(n.unwrap_or(self.main.search_at)) else { return };
+        let Some(thing) = self.search_found(cx).get(n.unwrap_or(self.main.search_at)).cloned() else { return };
         self.close_search(window, cx);
         self.show_thing(true, Found::of(&thing), true, cx);
     }
@@ -291,7 +312,10 @@ impl Toki {
         let typed = self.main.search_input.as_ref().map(|i| i.read(cx).value().to_string()).unwrap_or_default();
         let words = toki_core::agenda::search_words(&typed);
         self.main.search_asked += 1;
+        self.main.search_answers += 1;
         let asked = self.main.search_asked;
+        let latest = self.main.search_latest.clone();
+        latest.store(asked, std::sync::atomic::Ordering::Relaxed);
         let Some(store) = self.store.clone().filter(|_| !words.is_empty()) else {
             // Made-up days: what is at hand.
             self.main.search_hits = self.events.iter().filter(|e| toki_core::agenda::matches(&[Some(e.title.as_str()), e.location.as_deref(), e.notes.as_deref()], &words)).cloned().collect();
@@ -300,12 +324,14 @@ impl Toki {
         };
         let now = crate::sys::now();
         let hidden = self.cfg.calendar.hidden_calendars.clone();
-        let found = store.ask(move |s| s.search(&words, now - 2. * 365. * 86400., now + 2. * 365. * 86400., &hidden));
+        // Typed on before the store came to it: the next one is looked for.
+        let found = store.ask(move |s| if latest.load(std::sync::atomic::Ordering::Relaxed) == asked { s.search(&words, now - 2. * 365. * 86400., now + 2. * 365. * 86400., &hidden) } else { Vec::new() });
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 if this.main.search_asked == asked {
                     this.main.search_hits = found.unwrap_or_default();
+                    this.main.search_answers += 1;
                     cx.notify();
                 }
             });
@@ -322,11 +348,10 @@ impl Toki {
         let found = self.search_found(cx);
         // What was found is fewer than it was: the keys stay on one of it.
         self.main.search_at = self.main.search_at.min(found.len().saturating_sub(1));
-        let rows: Vec<AnyElement> = found
-            .into_iter()
-            .enumerate()
-            .map(|(n, thing)| {
-                let (key, title, source, when, reminder) = match &thing {
+        let mut rows = crate::sight::Rows::new(&self.main.search_scroll, FOUND_PAD, 0., FOUND_H);
+        for (n, thing) in found.iter().enumerate() {
+            if !rows.passes(Some(FOUND_H), false) {
+                let (key, title, source, when, reminder) = match thing {
                     Owned::Event(e) => {
                         let when = if e.all_day { day_text(Shape::Medium, e.from.day) } else { format!("{}  {}", day_text(Shape::Medium, e.from.day), time_text(e.from.minute)) };
                         (format!("search-e-{}-{}", e.id, e.start as i64), named(e.title.clone()), e.source.clone(), when, false)
@@ -339,9 +364,10 @@ impl Toki {
                 let ink = self.source(&source).map_or(theme.muted_foreground, |s| seen(color(s), &theme));
                 let place = self.source(&source).map(|s| s.title.clone()).unwrap_or_default();
                 let mark = if reminder { Icon::default().path("icons/circle.svg").with_size(px(15.)).text_color(ink).into_any_element() } else { div().w(px(4.)).h(px(30.)).rounded(px(2.)).bg(ink).into_any_element() };
-                self.search_row(n, key, mark, title, when, place, &theme, cx)
-            })
-            .collect();
+                rows.row(self.search_row(n, key, mark, title, when, place, &theme, cx));
+            }
+        }
+        let rows = rows.done();
         let focus = input.read(cx).focus_handle(cx);
         self.main.scrollers.name_over(&self.main.search_scroll);
         let any = !rows.is_empty();
@@ -390,7 +416,7 @@ impl Toki {
                             }))
                             .child(div().id("main-search-field").track_focus(&focus).flex_1().min_w_0().text_size(px(15.)).child(gpui_component::input::Input::new(&input).appearance(false).bordered(false))),
                     )
-                    .when(any, |d| d.child(v_flex().relative().flex_1().min_h_0().child(v_flex().id("main-search-hits").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.main.search_scroll).p(px(8.)).children(rows)).vertical_scrollbar(&self.main.search_scroll))),
+                    .when(any, |d| d.child(v_flex().relative().flex_1().min_h_0().child(v_flex().id("main-search-hits").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.main.search_scroll).p(px(FOUND_PAD)).children(rows)).vertical_scrollbar(&self.main.search_scroll))),
             )
             .into_any_element()
     }
@@ -405,7 +431,7 @@ impl Toki {
         h_flex()
             .id(ElementId::Name(key.into()))
             .relative()
-            .h(px(48.))
+            .h(px(FOUND_H))
             .flex_shrink_0()
             .px(px(10.))
             .gap(px(12.))

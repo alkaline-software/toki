@@ -11,6 +11,10 @@ About keeping Toki fast and light: the three aims of a pass, how one is done, an
 - **A path is a name, not a look at the disk.** Whatever the path's root once did to the disk is done once a run.
 - **A frame costs what it lays out,** far more than what Toki works out for it. A page of many small parts is painted on one canvas, and the pointer's place says which part it is over (`pages.rs`, `widgets::point_at`): the year laid out 1,800 elements a frame. Rows away from what shows are boxes of the height they were last drawn at (`card::Seen`, `PANEL_AROUND`).
 - **What is on a day is asked of `by_day::ByDay`,** never by going through every event and reminder: a month asks for 42 days a frame. The lists are `Watched`, which says by itself that they changed.
+- **What is found among the events or the reminders is kept with their last change** (`Watched::change`): the search's list (`Toki::search_found`) and the reminders ticked off (`Toki::completed_reminders`). A frame, a hover and an arrow key each ask for it, and the ticked off ones only grow in number.
+- **What is typed is written down once it is still** (`begun.rs`), and every four seconds for one who types on: each write waits for the disk to have it whole.
+- **A save reads the calendar once.** The page goes to the day saved to with its own reading held (`Toki::reads_held`), since the one after the write takes that day along.
+- **A search asks an event for its words alone** (`Held::search`), and reads whole the ones that have them; one that another letter has made old is passed over.
 - **What the system answers is kept until it says the answer changed** (`sys::kept`, let go in `forget_dates`): a zone's name, the languages, the first day of the week, how a time is written. Each is a call into the system, and a frame asked the same many times.
 
 ## A pass

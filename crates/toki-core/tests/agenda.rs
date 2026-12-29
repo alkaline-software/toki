@@ -1,7 +1,7 @@
 //! What stands on a day and in the list of reminders, on made-up ones.
 
 use toki_core::ics::Rule;
-use toki_core::agenda::{call_link, completed, groups, home_for, in_order, links, map_link, not_a_phone, notes, on_day, place_links, with_links, web_link, Due, Event, Every, Group, Item, Link, Moment, Reminder, Source};
+use toki_core::agenda::{call_link, completed, groups, home_for, in_order, links, map_link, matches, not_a_phone, notes, on_day, place_links, with_links, web_link, Due, Event, Every, Group, Item, Link, Moment, Reminder, Source};
 use toki_core::almanac::{festivals, solar_term, traditional, Lunar};
 use toki_core::day::Day;
 
@@ -277,4 +277,13 @@ fn something_new_never_goes_by_default_where_it_cannot_be_seen() {
     // All of them hidden: still somewhere.
     assert_eq!(home(&["work", "home", "trips"], &[None, Some("home")]), Some("home"));
     assert_eq!(home_for(&all[..1], &[], &[None]), None);
+}
+
+#[test]
+fn a_search_finds_every_word_in_any_of_the_texts() {
+    let texts = [Some("Lunch with Ana"), None, Some("12 Orchard Street"), Some("Bring the PRINT")];
+    let of = |words: &[&str]| matches(&texts, &words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+    // In any order, a word in one text and the next in one before it.
+    assert!(of(&["print", "ana"]) && of(&["orchard", "lunch", "print"]) && of(&["an", "ana"]));
+    assert!(!of(&["ana", "tides"]) && !of(&["tides"]) && !of(&[]));
 }
