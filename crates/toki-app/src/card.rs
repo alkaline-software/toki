@@ -1662,12 +1662,13 @@ mod tests {
         list.show(b);
         assert!(list.day == b && (list.now().0 - LIST_FROM).abs() < 0.05);
         // Another while it comes up: on from where it stands, no dimmer.
-        std::thread::sleep(Duration::from_millis(50));
+        // The clock is set and not waited for: a busy computer sleeps past the whole of it.
+        list.at = std::time::Instant::now().checked_sub(LIST_IN / 3);
         let (v, moving) = list.now();
         assert!(moving && v > LIST_FROM + 0.1);
         list.show(c);
         assert!(list.day == c && list.now().0 >= v - 0.01);
-        std::thread::sleep(LIST_IN + Duration::from_millis(20));
+        list.at = std::time::Instant::now().checked_sub(LIST_IN + Duration::from_millis(20));
         assert_eq!(list.now(), (1., false));
     }
 }
