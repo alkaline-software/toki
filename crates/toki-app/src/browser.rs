@@ -92,6 +92,10 @@ impl Host for Toki {
             sys::keep_on_top(window);
         }
     }
+
+    fn comes_forward(&self) -> bool {
+        !crate::sys::behind()
+    }
 }
 
 /// The pictures one panel draws, each decoded once off the main thread at
