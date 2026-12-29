@@ -47,37 +47,37 @@ date,version,commit,part,item,unit,before,after,status,note
 2026-12-22,2.0.0,78e2de7,details,The editor's table of zones the first time it opens in a run,ms,,10,checked,"The system names each zone; 0.1 after, from what was kept."
 2026-12-22,2.0.0,78e2de7,calendar,"A write of Toki's own reads the calendar, and the store's notice of it reads it again",,,,left,A probe has no calendar of the system's to time.
 2026-12-22,2.0.0,78e2de7,calendar,"Every read takes every done reminder in the lists, and works out each event's meeting and people again",,,,left,The done ones only grow in number. A probe has no calendar of the system's to time.
-2026-12-27,2.0.1,ac7b686,pages,"The year turned with 5,000 events: its first frame",ms,6.6,3.2,done,"6.4 to 6.8 before, 3.1 to 3.3 after. Every day asked for went through every event; each day's are found once and kept (by_day::ByDay). Release builds turn about, three rounds, a very busy Mac."
-2026-12-27,2.0.1,ac7b686,pages,"The month turned with 5,000 events: its first frame",ms,8.75,8.0,done,"8.6 to 8.9 before, 7.8 to 8.2 after. Every day asked for went through every event; each day's are found once and kept (by_day::ByDay). The rest is the shaping of names not seen before. Release builds turn about, three rounds, a very busy Mac."
-2026-12-27,2.0.1,ac7b686,pages,"The week turned with 5,000 events: its first frame",ms,9.3,8.85,done,"9.0 to 9.6 before, 8.5 to 9.2 after. The rest is the shaping of names not seen before. Release builds turn about, three rounds, a very busy Mac."
-2026-12-27,2.0.1,ac7b686,pages,"The month with 5,000 events: a frame",ms,3.55,3.2,done,"3.5 to 3.6 before. Every day asked for went through every event; each day's are found once and kept (by_day::ByDay). Release builds turn about, three rounds, a very busy Mac."
-2026-12-27,2.0.1,ac7b686,pages,"The reminders, 5,000 of them: a frame",ms,3.35,2.85,done,"3.3 to 3.4 before, 2.8 to 2.9 after. The page copied each twice, and the sidebar every open one at each frame to count them. Release builds turn about, three rounds, a very busy Mac."
-2026-12-27,2.0.1,ac7b686,pages,"The month's squares made with 5,000 events",ms,0.31,0.03,done,"Every day asked for went through every event; each day's are found once and kept (by_day::ByDay). Release builds turn about, three rounds, a very busy Mac."
-2026-12-27,2.0.1,ac7b686,state,"What the windows remember, written on the main thread",ms,4.85,0.02,done,"4.6 to 5.1 before, 9 at the longest; 0.02 at most after. Held in memory and written by a thread of its own, the last of several changes once (ui_state.rs). Release builds turn about, three rounds, a very busy Mac."
-2026-12-27,2.0.1,ac7b686,weather,"The year's temperatures fetched, each day but one in thirty",KB,134,13,done,The ten years before were fetched again each day; they are kept for thirty days (Climate::usual_holds).
-2026-12-27,2.0.1,ac7b686,weather,"The year's temperatures fetched, each day but one in thirty: how long it takes",s,1.2,0.7,done,The ten years before are kept for thirty days.
-2026-12-27,2.0.1,ac7b686,program,The program,MB,41.4,31.3,done,"Linked as one (lto fat, one codegen unit), a quarter smaller with the engine; and one SVG engine in place of two, whose 1,060 pictures are the same byte for byte."
-2026-12-27,2.0.1,ac7b686,weather,The weather's days worked out from the forecast,,,,done,"Again at each frame before, and the week's page copied the forecast. Once for a forecast and a zone now (Toki::by_day). Its part of a frame was not timed alone."
-2026-12-27,2.0.1,ac7b686,launch,"Start to the model made, linked as one",ms,178,177,checked,"Twelve starts each, turn about. A frame costs the same too."
-2026-12-27,2.0.1,ac7b686,card,The card from its press to its first frame,ms,,28.5,checked,"25 to 32, with 5,000 events as with a few; it is the making of the window. Release builds turn about, three rounds, a very busy Mac."
-2026-12-27,2.0.1,ac7b686,rest,"At rest with the main window, with the card and with none: the processor in 20 s",s,,0.01,checked,None to 0.02.
-2026-12-27,2.0.1,ac7b686,memory,The main window open,MB,,113.5,checked,"106 to 121, in a bare copy."
-2026-12-27,2.0.1,ac7b686,memory,The card open,MB,,77,checked,In a bare copy.
-2026-12-27,2.0.1,ac7b686,memory,No window open,MB,,60,checked,In a bare copy.
-2026-12-27,2.0.1,ac7b686,memory,"60 pages turned with 5,000 events",,,,checked,The footprint is what it was.
-2026-12-27,2.0.1,ac7b686,calendar,A new day,,,,checked,"With nothing open it reads no calendar: the zone and what was written of dates are let go, and today moves on. With a window open the calendar is read once."
-2026-12-27,2.0.1,ac7b686,settings,A setting written on the main thread at its press,ms,,5,checked,"One press, and the disk's answer is said beside it. The slider writes as it is let go."
-2026-12-27,2.0.1,ac7b686,settings,The avatar's file looked at,,,,checked,"Twice a frame, which is two looks at the disk's memory."
-2026-12-28,2.0.1,0209f9f,details,"The details with notes of 120 lines and 240 links, read: a frame",ms,1.6,1.6,checked,"sweepdetail=60, dev builds, a busy Mac."
-2026-12-28,2.0.1,0209f9f,details,"The details with notes of 120 lines and 240 links, written over: a frame",ms,28.4,2.4,done,"Every link was looked for in every row at each frame. Kept by the row's words now (fonts::split_with_links). sweepdetail=60, dev builds, a busy Mac."
-2026-12-28,2.0.1,0209f9f,engine,"Round corners told to what is in a box, scroll bars, a frame owed: the engine and the shared crates",,,,checked,Timed in Sekai. Their measures are in the standards' record.
-2026-12-28,2.0.1,2eb57c8,rest,The settings open and untouched: the processor in ten seconds,s,,0.01,checked,
-2026-12-28,2.0.1,2eb57c8,memory,The settings open,MB,,79,checked,As at the first pass.
-2026-12-28,2.0.1,2eb57c8,engine,Boxes that cut what they hold to their curves: the engine and the shared crates,,,,checked,Timed in Sekai: no frame is longer for it. Their measures are in the standards' record.
-2026-12-29,2.0.1,5c33de5,rest,"The calendars' settings on one page, open and untouched: the processor in ten seconds",s,0,0.01,checked,The build of 2eb57c8 beside this one.
-2026-12-29,2.0.1,5c33de5,memory,The calendars' settings open,MB,91,91,checked,The build of 2eb57c8 beside this one.
-2026-12-29,2.0.1,5c33de5,pages,How lit each event of a day of the month is,,,,checked,A lookup in memory for each in sight. Read and not timed.
-2026-12-29,2.0.1,5c33de5,engine,One highlight at a time: the engine and the shared crates,,,,checked,Timed for every app at once. Their measures are in the standards' record.
+2026-12-27,2.1.0,ac7b686,pages,"The year turned with 5,000 events: its first frame",ms,6.6,3.2,done,"6.4 to 6.8 before, 3.1 to 3.3 after. Every day asked for went through every event; each day's are found once and kept (by_day::ByDay). Release builds turn about, three rounds, a very busy Mac."
+2026-12-27,2.1.0,ac7b686,pages,"The month turned with 5,000 events: its first frame",ms,8.75,8.0,done,"8.6 to 8.9 before, 7.8 to 8.2 after. Every day asked for went through every event; each day's are found once and kept (by_day::ByDay). The rest is the shaping of names not seen before. Release builds turn about, three rounds, a very busy Mac."
+2026-12-27,2.1.0,ac7b686,pages,"The week turned with 5,000 events: its first frame",ms,9.3,8.85,done,"9.0 to 9.6 before, 8.5 to 9.2 after. The rest is the shaping of names not seen before. Release builds turn about, three rounds, a very busy Mac."
+2026-12-27,2.1.0,ac7b686,pages,"The month with 5,000 events: a frame",ms,3.55,3.2,done,"3.5 to 3.6 before. Every day asked for went through every event; each day's are found once and kept (by_day::ByDay). Release builds turn about, three rounds, a very busy Mac."
+2026-12-27,2.1.0,ac7b686,pages,"The reminders, 5,000 of them: a frame",ms,3.35,2.85,done,"3.3 to 3.4 before, 2.8 to 2.9 after. The page copied each twice, and the sidebar every open one at each frame to count them. Release builds turn about, three rounds, a very busy Mac."
+2026-12-27,2.1.0,ac7b686,pages,"The month's squares made with 5,000 events",ms,0.31,0.03,done,"Every day asked for went through every event; each day's are found once and kept (by_day::ByDay). Release builds turn about, three rounds, a very busy Mac."
+2026-12-27,2.1.0,ac7b686,state,"What the windows remember, written on the main thread",ms,4.85,0.02,done,"4.6 to 5.1 before, 9 at the longest; 0.02 at most after. Held in memory and written by a thread of its own, the last of several changes once (ui_state.rs). Release builds turn about, three rounds, a very busy Mac."
+2026-12-27,2.1.0,ac7b686,weather,"The year's temperatures fetched, each day but one in thirty",KB,134,13,done,The ten years before were fetched again each day; they are kept for thirty days (Climate::usual_holds).
+2026-12-27,2.1.0,ac7b686,weather,"The year's temperatures fetched, each day but one in thirty: how long it takes",s,1.2,0.7,done,The ten years before are kept for thirty days.
+2026-12-27,2.1.0,ac7b686,program,The program,MB,41.4,31.3,done,"Linked as one (lto fat, one codegen unit), a quarter smaller with the engine; and one SVG engine in place of two, whose 1,060 pictures are the same byte for byte."
+2026-12-27,2.1.0,ac7b686,weather,The weather's days worked out from the forecast,,,,done,"Again at each frame before, and the week's page copied the forecast. Once for a forecast and a zone now (Toki::by_day). Its part of a frame was not timed alone."
+2026-12-27,2.1.0,ac7b686,launch,"Start to the model made, linked as one",ms,178,177,checked,"Twelve starts each, turn about. A frame costs the same too."
+2026-12-27,2.1.0,ac7b686,card,The card from its press to its first frame,ms,,28.5,checked,"25 to 32, with 5,000 events as with a few; it is the making of the window. Release builds turn about, three rounds, a very busy Mac."
+2026-12-27,2.1.0,ac7b686,rest,"At rest with the main window, with the card and with none: the processor in 20 s",s,,0.01,checked,None to 0.02.
+2026-12-27,2.1.0,ac7b686,memory,The main window open,MB,,113.5,checked,"106 to 121, in a bare copy."
+2026-12-27,2.1.0,ac7b686,memory,The card open,MB,,77,checked,In a bare copy.
+2026-12-27,2.1.0,ac7b686,memory,No window open,MB,,60,checked,In a bare copy.
+2026-12-27,2.1.0,ac7b686,memory,"60 pages turned with 5,000 events",,,,checked,The footprint is what it was.
+2026-12-27,2.1.0,ac7b686,calendar,A new day,,,,checked,"With nothing open it reads no calendar: the zone and what was written of dates are let go, and today moves on. With a window open the calendar is read once."
+2026-12-27,2.1.0,ac7b686,settings,A setting written on the main thread at its press,ms,,5,checked,"One press, and the disk's answer is said beside it. The slider writes as it is let go."
+2026-12-27,2.1.0,ac7b686,settings,The avatar's file looked at,,,,checked,"Twice a frame, which is two looks at the disk's memory."
+2026-12-28,2.1.0,0209f9f,details,"The details with notes of 120 lines and 240 links, read: a frame",ms,1.6,1.6,checked,"sweepdetail=60, dev builds, a busy Mac."
+2026-12-28,2.1.0,0209f9f,details,"The details with notes of 120 lines and 240 links, written over: a frame",ms,28.4,2.4,done,"Every link was looked for in every row at each frame. Kept by the row's words now (fonts::split_with_links). sweepdetail=60, dev builds, a busy Mac."
+2026-12-28,2.1.0,0209f9f,engine,"Round corners told to what is in a box, scroll bars, a frame owed: the engine and the shared crates",,,,checked,Timed in Sekai. Their measures are in the standards' record.
+2026-12-28,2.1.0,2eb57c8,rest,The settings open and untouched: the processor in ten seconds,s,,0.01,checked,
+2026-12-28,2.1.0,2eb57c8,memory,The settings open,MB,,79,checked,As at the first pass.
+2026-12-28,2.1.0,2eb57c8,engine,Boxes that cut what they hold to their curves: the engine and the shared crates,,,,checked,Timed in Sekai: no frame is longer for it. Their measures are in the standards' record.
+2026-12-29,2.1.0,5c33de5,rest,"The calendars' settings on one page, open and untouched: the processor in ten seconds",s,0,0.01,checked,The build of 2eb57c8 beside this one.
+2026-12-29,2.1.0,5c33de5,memory,The calendars' settings open,MB,91,91,checked,The build of 2eb57c8 beside this one.
+2026-12-29,2.1.0,5c33de5,pages,How lit each event of a day of the month is,,,,checked,A lookup in memory for each in sight. Read and not timed.
+2026-12-29,2.1.0,5c33de5,engine,One highlight at a time: the engine and the shared crates,,,,checked,Timed for every app at once. Their measures are in the standards' record.
 2026-12-29,2.0.0,538bdc8,pages,"The search open with 5,000 events, 60 found: a frame",ms,4.2,2.7,done,"3.8 in the build of 5c33de5. Every reminder was gone through and every hit put in order at each frame; the list is made once an answer (Toki::search_found), and only the rows in sight are drawn. Release builds turn about, two or three rounds, load 7 to 35."
 2026-12-29,2.0.0,538bdc8,pages,"The search open with 5,000 events and reminders, few found: a frame",ms,3.6,2.4,done,"2.6 in the build of 5c33de5. Release builds turn about, two or three rounds, load 7 to 35."
 2026-12-29,2.0.0,538bdc8,pages,"The search with 5,000 events: ↑ or ↓ and its frame",ms,9.0,5.4,done,"Medians, sweepkey=down. The list was made three times a key. Release builds turn about, two or three rounds, load 7 to 35."
