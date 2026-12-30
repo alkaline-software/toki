@@ -37,7 +37,8 @@ if [[ -z "$state" ]]; then
   gh release create "v$v" --repo "$REPO" --verify-tag --draft --title "Toki v$v" --notes-file "$notes" > /dev/null
   rm -f "$notes"
 fi
-files=(dist/*(.))
+# Those and nothing else dist/ holds, such as what the signing read.
+files=(dist/${^need})
 gh release upload "v$v" $files --clobber --repo "$REPO"
 
 # GitHub's own checksum of each file against the one here.
