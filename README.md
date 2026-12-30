@@ -10,9 +10,9 @@ Toki shows your events, your reminders, and the Chinese calendar's dates, in a w
 
 The window has the day, the week, the month and the year, with the sidebar's small month and your calendars at the left and a panel at the right with the day's weather and what it holds. The menu bar's icon opens the month from any app, with the chosen day's events under it and every open reminder on its other tab.
 
-- **Events:** press one for its details. Links, phone numbers and addresses in them open in the browser, the Phone app and Google Maps. Make, change and delete events, with their time zone, repeats and alerts, and undo with ⌘Z.
+- **Events:** press one for its details. Links, phone numbers and addresses in them open in the browser, the Phone app and Google Maps. Make, change and delete events, with their time zone, repeats and alerts, drag one to another day or time, and undo with ⌘Z.
 - **Reminders:** tick one off in place, skip one occurrence of a repeating one, or make a new one.
-- **Calendars:** show or hide them, make, rename and recolor them, share them, and subscribe to public ones.
+- **Calendars:** show or hide them, make, rename and recolor them, share them, and subscribe to public ones. Import `.ics` files, export an event or a whole calendar, and print any page.
 - **Weather:** in your time zone's city or one you choose, the day's forecast and its hours beside the calendar, the weather of the past year, and the year's temperatures by month.
 - **Getting around:** the scroll wheel, ⌘← and ⌘→ turn a page, ⌘1 to ⌘4 are the day, the week, the month and the year, and ⌘T returns to today.
 - **Settings:** the calendars and lists shown, the day a week starts on, 12 or 24 hours, the alert new events begin with, lunar dates, units, appearance, fonts, language, and whether the menu bar icon is there.
