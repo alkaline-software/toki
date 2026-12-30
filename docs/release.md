@@ -37,6 +37,8 @@ Left to Cargo, a member's new version unlocks the members' own dependencies, and
 
 ### 2. Write the changelog section
 
+What is made and waits for this release is in the studio's list: `Rscript scripts/records.R todo toki`, run in `standards`, its rows marked `release`.
+
 `## vX.Y.Z` at the top of `CHANGELOG.md`, for the person installing the app: a numbered list, a topic in bold and one sentence, small fixes under **Fixes**, ten items at most. `scripts/release-notes.sh X.Y.Z` prints what the release page will show.
 
 When the release changes what the README's picture shows (a part, its place, its keys, how it is brought in), change the drawing in `scripts/readme/readme.html` and run `scripts/make-readme-gif.sh`, then commit `.github/readme.gif` with the rest.
@@ -109,6 +111,8 @@ scripts/release-clean.sh
 ```
 
 Every time, without being asked, once step 7 printed its line and the installed copy opens. It deletes `target/` and `dist/`, fails if Spotlight finds a second `Toki.app`, and, when the agent is the dev build's child, hands over to the installed copy once the turn is over: say so in the reply.
+
+Then what waited for the release is marked as out, in `standards`: `Rscript scripts/records.R todo --shipped toki`.
 
 ## The people still on MiniCalendar
 
