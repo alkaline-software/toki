@@ -45,16 +45,19 @@ grep -q "^## Acknowledgments" README.md || fail "README.md has no Acknowledgment
 # Everything linked in is named with its license in what the app shows.
 Rscript scripts/licenses.R --check || fail "the notices are not up to date (Rscript scripts/licenses.R)"
 
-# --locked is how CI builds: a lock that was not refreshed fails here.
+# --locked, as the release is built: a lock that was not refreshed fails here.
 cargo check --locked -p toki-app -p toki-core 2>&1 | tail -1
 [[ -z "$(git status --porcelain)" ]] || fail "uncommitted changes; the tag would not hold them"
 git rev-parse -q --verify "refs/tags/v$v" > /dev/null && fail "the tag v$v exists already (docs/release.md, redoing a release)"
 
-cargo test --locked -p toki-core 2>&1 | grep -E "^test result|FAILED|panicked" || true
-cargo test --locked -p toki-core > /dev/null 2>&1 || fail "the core tests fail"
+# Every test there is: no other machine runs them after this.
+# With a home of their own, so none can reach the person's.
+export TOKI_HOME=$(mktemp -d) ALKALINE_YOU=$(mktemp -d)
+said=$(cargo test --locked --workspace --no-fail-fast 2>&1) || { print -r -- "$said" | grep -E "^test .*FAILED|panicked|^error" | head -20; fail "the tests fail"; }
+print -r -- "$said" | awk '/^test result/ { p += $4 } END { print p " tests passed" }'
 # Again with the stack Windows gives a thread, a megabyte: a reader that
 # recurses as deep as its input is nested passes on a Mac's 8 MB and
-# overflows in CI's Windows jobs. The tests' own binaries only, as cargo's
+# overflows on Windows. The tests' own binaries only, as cargo's
 # compiler needs more than that.
 tests=$(cargo test --locked -p toki-core --no-run --message-format=json 2>/dev/null | python3 -c '
 import sys, json
@@ -76,4 +79,6 @@ if rustup target list --installed | grep -q x86_64-pc-windows-gnu && command -v 
 else
   fail "no Windows type check: brew install mingw-w64 && rustup target add x86_64-pc-windows-gnu"
 fi
+# release-publish.sh asks for this: the commit that passed.
+mkdir -p target && git rev-parse HEAD > target/release-checked
 print "release-check: v$v is ready to tag at $(git rev-parse --short HEAD)"

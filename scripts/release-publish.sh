@@ -1,10 +1,10 @@
 #!/bin/zsh
-# The last step of a release: put the notarized Mac images built here over
-# the ad-hoc ones CI attached, check them from the outside, and publish
-# the draft. Refuses until the release workflow for the tag has succeeded
-# (an upload made while it runs is overwritten by it) and unless both
-# images in dist/ are notarized, stapled and were built from the tag's
-# commit.
+# The last step of a release: put what this Mac built on a GitHub Release
+# and publish it. No build on GitHub is waited for. Refuses unless
+# release-check.sh passed on the tag's own commit and both images in dist/
+# are notarized, stapled and newer than that commit. Everything goes up to
+# a draft, each file is held to the checksum GitHub has for it, and only
+# then is the draft made public.
 #
 #   scripts/release-publish.sh 0.1.6
 set -euo pipefail
@@ -13,30 +13,38 @@ export PATH="/opt/homebrew/bin:$PATH"
 REPO="${TOKI_REPO:-alkaline-software/toki}"
 v="${1:?version, e.g. 0.1.6}"
 fail() { print -u2 "release-publish: $1"; exit 1; }
+# What the release must hold.
+need=(Toki-mac-arm64.dmg Toki-mac-x64.dmg)
 
-state=$(gh run list --repo "$REPO" --workflow release --branch "v$v" --limit 1 --json status,conclusion,headSha -q '.[0] | "\(.status) \(.conclusion) \(.headSha)"') || true
-[[ "$state" == completed\ success\ * ]] || fail "the release workflow for v$v is not done and green: ${state:-no run}"
-sha=${state##* }
-[[ "$sha" == "$(git rev-parse "v$v^{commit}")" ]] || fail "the local tag v$v is not the commit CI built ($sha)"
+sha=$(git rev-parse "v$v^{commit}" 2>/dev/null) || fail "there is no tag v$v here"
+[[ "$(git ls-remote origin "refs/tags/v$v^{}" | cut -f1)" == "$sha" ]] || fail "v$v on GitHub is not the commit it is here, or was not pushed"
+[[ "$(cat target/release-checked 2>/dev/null)" == "$sha" ]] || fail "release-check.sh has not passed on the commit v$v points at"
+running=$(gh run list --repo "$REPO" --workflow release --branch "v$v" --json status -q '[.[]|select(.status!="completed")]|length')
+[[ "$running" == 0 ]] || fail "a release workflow for v$v is running and would write over this; cancel it or let it end"
 
-for a in arm64 x64; do
-  img="dist/Toki-mac-$a.dmg"
-  [[ -f $img ]] || fail "$img is missing (docs/release.md, step 5)"
+for f in $need; do [[ -f dist/$f ]] || fail "dist/$f is missing (docs/release.md, step 5)"; done
+for img in dist/*-mac-*.dmg; do
   spctl -a -t open --context context:primary-signature -v "$img" 2>&1 | grep -q "Notarized Developer ID" || fail "$img is not notarized"
   xcrun stapler validate "$img" > /dev/null || fail "$img has no stapled ticket"
   # Built before the tag's commit was made: an image of other code.
   (( $(stat -f %m "$img") >= $(git log -1 --format=%ct "v$v") )) || fail "$img is older than the commit v$v points at; rebuild it"
 done
 
-gh release upload "v$v" dist/Toki-mac-arm64.dmg dist/Toki-mac-x64.dmg --clobber --repo "$REPO"
-# Downloaded back and compared: what a person gets is what was checked.
-check=$(mktemp -d)
-gh release download "v$v" --pattern 'Toki-mac-*.dmg' --dir "$check" --repo "$REPO"
-for a in arm64 x64; do
-  [[ "$(shasum -a 256 < "$check/Toki-mac-$a.dmg")" == "$(shasum -a 256 < "dist/Toki-mac-$a.dmg")" ]] || fail "the published Toki-mac-$a.dmg is not the one in dist/"
-  spctl -a -t open --context context:primary-signature -v "$check/Toki-mac-$a.dmg" 2>&1 | grep -q "Notarized Developer ID" || fail "the published Toki-mac-$a.dmg is not notarized"
+state=$(gh release view "v$v" --repo "$REPO" --json isDraft -q .isDraft 2>/dev/null || true)
+[[ "$state" == false ]] && fail "v$v is published already"
+if [[ -z "$state" ]]; then
+  notes=$(mktemp); scripts/release-notes.sh "$v" > "$notes"
+  gh release create "v$v" --repo "$REPO" --verify-tag --draft --title "Toki v$v" --notes-file "$notes" > /dev/null
+  rm -f "$notes"
+fi
+files=(dist/*(.))
+gh release upload "v$v" $files --clobber --repo "$REPO"
+
+# GitHub's own checksum of each file against the one here.
+held=$(gh release view "v$v" --repo "$REPO" --json assets -q '.assets[]|"\(.name) \(.digest)"')
+for f in $files; do
+  print -r -- "$held" | grep -qxF "${f:t} sha256:$(shasum -a 256 "$f" | cut -d' ' -f1)" || fail "${f:t} on the release is not the one in dist/"
 done
-rm -rf "$check"
 gh release edit "v$v" --draft=false --latest --repo "$REPO" > /dev/null
 print "release-publish: v$v is published with notarized Mac images"
 gh release view "v$v" --repo "$REPO" --json url,isDraft -q '"\(.url) draft=\(.isDraft)"'

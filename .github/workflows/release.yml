@@ -1,18 +1,10 @@
 name: release
 
-# Installers, built only when a version tag is pushed (`git tag v0.2.0 &&
-# git push --tags`). Each OS packages its own build (cargo-packager on
-# macOS and Linux, Velopack on Windows) and the files are attached to a
-# draft GitHub Release under stable names, so a site can link
-# `releases/latest/download/<name>` and never go stale. The release's notes
-# are the tag's section of CHANGELOG.md.
-#
-# Only the Mac is published, since the calendars are read through the Mac's
-# own EventKit, so the matrix has only its rows. The steps for Windows and
-# Linux stay: a row for each is all they need to run again.
+# Not part of a release: that is built, checked and published from the
+# signer's Mac (docs/release.md). By hand, on a tag, this builds the
+# installers on GitHub's runners into a draft, for when no such Mac is at
+# hand: `gh workflow run release --ref vX.Y.Z`.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
