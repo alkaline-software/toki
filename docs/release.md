@@ -59,7 +59,8 @@ The notary credential is out of reach while the screen is locked (When something
 ### 4. Push and tag
 
 ```
-git push origin HEAD:main
+git push origin HEAD                 # the branch
+git push origin HEAD:main            # main, fast-forwarded to it
 git tag -a vX.Y.Z -m "Toki vX.Y.Z"
 git push origin refs/tags/vX.Y.Z
 ```
@@ -115,6 +116,21 @@ Every time, without being asked, once step 7 printed its line and the installed 
 `vm-clean.R` empties VMPal's `Windows 11` and `Ubuntu 26`, whichever product left things there: the installers tried, the builds, the trash, the system's old updates and restore points, the machines' snapshots. The freed room goes back to the Mac. The system, the installed app and the build tools stay. A machine that has not run since it was last emptied is passed over, and one with another release's build in it is left to that release. Each is started, emptied and shut down in under a minute, or some minutes after Windows has updated itself, so `release-clean.sh` runs in the background.
 
 Then what waited for the release is marked as out, in `standards`: `Rscript scripts/records.R todo --shipped toki`.
+
+### 10. Go back to main
+
+What was written after the tag (a lesson of this release, a document) is committed first, so `git status --short` prints nothing. Then:
+
+```
+branch=$(git branch --show-current)
+git push origin HEAD
+git switch main
+git pull --ff-only
+git merge "$branch"
+git push origin main
+```
+
+`git status -sb` says `## main...origin/main` and nothing else. The next piece of work begins from there (`AGENTS.md`, Beginning and ending a piece of work).
 
 ## The people still on MiniCalendar
 

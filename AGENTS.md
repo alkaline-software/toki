@@ -36,6 +36,14 @@ This file is the map: what the product is, the rules in a line each, and which d
 
 (`docs/principles.md`, Rules that hold everywhere, has each in full.)
 
+## Beginning and ending a piece of work
+
+Work on the app begins on a new branch named for the version it will be, and ends on `main` once that version is out. The steps are the same in every product of the studio's: `docs/git.md` in the standards (`../standards/docs/git.md` where that repository is beside this one, else https://github.com/alkaline-software/standards/blob/main/docs/git.md). Read it before the first git command. In short:
+
+- Where the person has not said whether they want a plan or the work begun, ask. A plan makes no branch.
+- To begin: nothing uncommitted or unpushed is left on the branch at hand, `main` is switched to and level with GitHub (`git pull --ff-only`), and a new branch from it is pushed, `vX.Y.Z-<what it is about>`, one word or two in kebab case. A small version (小版本) adds one to the last number; a big one (大版本) adds one to the middle number and sets the last to 0.
+- To end, after the release (`docs/release.md`, its last step): the branch is committed and pushed, merged into `main`, and `main` is switched to.
+
 ## Before you edit, read
 
 | You are about to touch | Read first |
